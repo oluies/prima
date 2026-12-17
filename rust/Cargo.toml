@@ -1,0 +1,9 @@
+# The Rust implementation of Prima, held to the same fixtures as the Scala one (../fixtures).
+[workspace]
+resolver = "3"
+members = ["prima-core"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/oluies/prima"

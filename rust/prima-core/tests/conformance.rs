@@ -1,0 +1,260 @@
+//! The Rust core against what the Scala implementation exported to `../fixtures`.
+//!
+//! Regenerate the fixtures from the repository root with
+//! `sbt "primaCore/Test/runMain org.noaidi.prima.FixtureExport fixtures/lp"` and
+//! `sbt "primaValidation/Test/runMain org.noaidi.prima.validation.MpsFixtureExport fixtures/mps ..."`.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use prima_core::{LpProblem, SparseMatrix, evaluate, mps};
+use serde_json::Value;
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// `null` is an infinite bound: minus infinity in `lower`, plus infinity everywhere else.
+fn floats(v: &Value, null_as: f64) -> Vec<f64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap_or(null_as))
+        .collect()
+}
+
+fn usizes(v: &Value) -> Vec<usize> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_u64().unwrap() as usize)
+        .collect()
+}
+
+fn problem(d: &Value) -> LpProblem {
+    let rows = d["rows"].as_u64().unwrap() as usize;
+    let cols = d["cols"].as_u64().unwrap() as usize;
+    LpProblem {
+        objective: floats(&d["objective"], f64::NAN),
+        objective_offset: d["objective_offset"].as_f64().unwrap(),
+        constraint_matrix: SparseMatrix {
+            rows,
+            cols,
+            row_ptr: usizes(&d["row_ptr"]),
+            col_indices: usizes(&d["col_indices"]),
+            values: floats(&d["values"], f64::NAN),
+        },
+        rhs: floats(&d["rhs"], f64::NAN),
+        num_equalities: d["num_equalities"].as_u64().unwrap() as usize,
+        lower: floats(&d["lower"], f64::NEG_INFINITY),
+        upper: floats(&d["upper"], f64::INFINITY),
+    }
+}
+
+fn lp_fixtures() -> Vec<(String, Value)> {
+    let mut out: Vec<_> = fs::read_dir(repo().join("fixtures/lp"))
+        .expect("fixtures/lp is missing")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| {
+            (
+                p.file_stem().unwrap().to_string_lossy().into_owned(),
+                serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap(),
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn close(a: f64, b: f64, rel: f64) -> bool {
+    (a - b).abs() <= rel * a.abs().max(b.abs()).max(1.0)
+}
+
+#[test]
+fn every_lp_fixture_is_a_consistent_problem() {
+    let fixtures = lp_fixtures();
+    assert!(
+        fixtures.len() >= 17,
+        "only {} LP fixtures found",
+        fixtures.len()
+    );
+    for (name, d) in &fixtures {
+        let p = problem(d);
+        let m = &p.constraint_matrix;
+        assert_eq!(m.row_ptr.len(), m.rows + 1, "{name}");
+        assert_eq!(*m.row_ptr.last().unwrap(), m.nnz(), "{name}");
+        assert_eq!(p.objective.len(), m.cols, "{name}");
+        assert_eq!(p.rhs.len(), m.rows, "{name}");
+        assert!(p.num_equalities <= m.rows, "{name}");
+        for i in 0..p.num_variables() {
+            assert!(
+                p.lower[i] <= p.upper[i],
+                "{name}: column {i} has an empty box"
+            );
+        }
+        // Rebuilt through `from_triplets`, the matrix must come back identical: sorted rows,
+        // no duplicates, no explicit zeros -- what Scala's `fromTriplets` guarantees.
+        let mut triplets = Vec::new();
+        for r in 0..m.rows {
+            for k in m.row_ptr[r]..m.row_ptr[r + 1] {
+                triplets.push((r, m.col_indices[k], m.values[k]));
+            }
+        }
+        triplets.reverse();
+        assert_eq!(
+            &SparseMatrix::from_triplets(m.rows, m.cols, triplets),
+            m,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn kkt_of_scalas_answers_matches_scala() {
+    let mut checked = 0;
+    for (name, d) in lp_fixtures() {
+        let s = &d["scala"];
+        if s["status"] != "Optimal" {
+            continue;
+        }
+        let p = problem(&d);
+        let k = evaluate(
+            &p,
+            &floats(&s["primal"], f64::NAN),
+            &floats(&s["dual"], f64::NAN),
+        );
+        let want = &s["kkt"];
+        // The residual norms are sums of squares of tiny numbers, so they are compared with
+        // an absolute floor as well; the objectives to the last few bits.
+        let pairs = [
+            ("primal_residual_norm", k.primal_residual_norm),
+            ("dual_residual_norm", k.dual_residual_norm),
+            ("primal_objective", k.primal_objective),
+            ("dual_objective", k.dual_objective),
+        ];
+        for (field, got) in pairs {
+            let w = want[field].as_f64().unwrap();
+            assert!(
+                (got - w).abs() <= 1e-12 * w.abs().max(1.0),
+                "{name}.{field}: rust {got} scala {w}"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked >= 15, "only {checked} optimal fixtures checked");
+}
+
+#[test]
+fn hand_derived_optima_are_what_scala_reached() {
+    // A guard on the fixtures themselves: Scala's recorded answer agrees with the answer the
+    // fixture was written down with, so a Rust solver held to either is held to both.
+    for (name, d) in lp_fixtures() {
+        let Some(want) = d["expected"]["objective"].as_f64() else {
+            continue;
+        };
+        let got = d["scala"]["objective"].as_f64().unwrap();
+        assert!(
+            close(got, want, 1e-7),
+            "{name}: scala {got}, expected {want}"
+        );
+    }
+}
+
+fn read_mps(path: &Path) -> String {
+    let mut text = String::new();
+    if path.extension().is_some_and(|x| x == "gz") {
+        flate2::read::GzDecoder::new(fs::File::open(path).unwrap())
+            .read_to_string(&mut text)
+            .unwrap();
+    } else {
+        text = fs::read_to_string(path).unwrap();
+    }
+    text
+}
+
+fn weighted(a: &[f64]) -> f64 {
+    a.iter()
+        .enumerate()
+        .filter(|(_, v)| v.is_finite())
+        .map(|(i, v)| v * (i + 1) as f64)
+        .sum()
+}
+
+fn check_mps(path: &Path, summary: &Path) {
+    let inst = mps::from_str(&read_mps(path), "fixture").unwrap();
+    let p = &inst.problem;
+    let m = &p.constraint_matrix;
+    let want: Value = serde_json::from_str(&fs::read_to_string(summary).unwrap()).unwrap();
+    let name = want["name"].as_str().unwrap();
+
+    assert_eq!(
+        m.rows as u64,
+        want["rows"].as_u64().unwrap(),
+        "{name}: rows"
+    );
+    assert_eq!(
+        m.cols as u64,
+        want["cols"].as_u64().unwrap(),
+        "{name}: cols"
+    );
+    assert_eq!(m.nnz() as u64, want["nnz"].as_u64().unwrap(), "{name}: nnz");
+    assert_eq!(
+        p.num_equalities as u64,
+        want["num_equalities"].as_u64().unwrap(),
+        "{name}: equalities"
+    );
+    assert_eq!(
+        p.lower.iter().filter(|v| v.is_finite()).count() as u64,
+        want["lower_finite"].as_u64().unwrap(),
+        "{name}"
+    );
+    assert_eq!(
+        p.upper.iter().filter(|v| v.is_finite()).count() as u64,
+        want["upper_finite"].as_u64().unwrap(),
+        "{name}"
+    );
+
+    let (mut by_row, mut by_col, mut abs) = (0.0, 0.0, 0.0);
+    for r in 0..m.rows {
+        for k in m.row_ptr[r]..m.row_ptr[r + 1] {
+            let v = m.values[k];
+            by_row += v * (r + 1) as f64;
+            by_col += v * (m.col_indices[k] + 1) as f64;
+            abs += v.abs();
+        }
+    }
+    let sums = [
+        ("objective_offset", p.objective_offset),
+        ("values_weighted_by_row", by_row),
+        ("values_weighted_by_col", by_col),
+        ("values_abs_sum", abs),
+        ("objective_weighted", weighted(&p.objective)),
+        ("rhs_weighted", weighted(&p.rhs)),
+        ("lower_weighted", weighted(&p.lower)),
+        ("upper_weighted", weighted(&p.upper)),
+    ];
+    for (field, got) in sums {
+        let w = want[field].as_f64().unwrap();
+        assert!(close(got, w, 1e-12), "{name}.{field}: rust {got} scala {w}");
+    }
+}
+
+#[test]
+fn mps_reader_parses_tiny_as_scala_does() {
+    let root = repo();
+    check_mps(
+        &root.join("fixtures/mps/tiny.mps"),
+        &root.join("fixtures/mps/tiny.summary.json"),
+    );
+}
+
+#[test]
+fn mps_reader_parses_times_demo12_as_scala_does() {
+    let root = repo();
+    check_mps(
+        &root.join("modules/prima-validation/src/test/resources/times/demo12/demo12.mps.gz"),
+        &root.join("fixtures/mps/demo12.summary.json"),
+    );
+}

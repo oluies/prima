@@ -1,0 +1,15 @@
+[package]
+name = "prima-core"
+version = "0.1.0"
+description = "Restarted PDHG linear programming solver: the core, ported from Prima's Scala implementation"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Like the Scala prima-core: no dependencies. JSON and gzip are only for reading the shared
+# fixtures in tests.
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"
+flate2 = "1"

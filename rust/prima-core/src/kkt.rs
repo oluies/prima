@@ -1,0 +1,75 @@
+//! KKT error of a primal-dual pair, as the Scala `Kkt.evaluate` computes it.
+
+use crate::problem::LpProblem;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KktError {
+    pub primal_residual_norm: f64,
+    pub dual_residual_norm: f64,
+    pub primal_objective: f64,
+    pub dual_objective: f64,
+}
+
+impl KktError {
+    pub fn absolute_gap(&self) -> f64 {
+        (self.primal_objective - self.dual_objective).abs()
+    }
+}
+
+/// Evaluate `x` and `y` against `problem`.
+///
+/// `x` is assumed to lie in its box and `y` in the dual cone; neither is re-checked. The dual
+/// objective is `offset + rhs . y` plus, for each variable, its reduced cost times the bound
+/// that cost pushes it against; a reduced cost pushing towards an infinite bound cannot be
+/// absorbed and counts as dual residual instead.
+pub fn evaluate(problem: &LpProblem, x: &[f64], y: &[f64]) -> KktError {
+    let ax = problem.constraint_matrix.multiply(x);
+    let primal_sq = primal_residual_squared(problem, &ax);
+    let primal_obj = problem.primal_objective(x);
+
+    let aty = problem.constraint_matrix.transpose().multiply(y);
+    let mut dual_obj = problem.objective_offset;
+    for (q, yi) in problem.rhs.iter().zip(y) {
+        dual_obj += q * yi;
+    }
+    let mut dual_sq = 0.0;
+    for i in 0..problem.num_variables() {
+        let reduced = problem.objective[i] - aty[i];
+        if reduced > 0.0 {
+            let l = problem.lower[i];
+            if l == f64::NEG_INFINITY {
+                dual_sq += reduced * reduced
+            } else {
+                dual_obj += l * reduced
+            }
+        } else if reduced < 0.0 {
+            let u = problem.upper[i];
+            if u == f64::INFINITY {
+                dual_sq += reduced * reduced
+            } else {
+                dual_obj += u * reduced
+            }
+        }
+    }
+    KktError {
+        primal_residual_norm: primal_sq.sqrt(),
+        dual_residual_norm: dual_sq.sqrt(),
+        primal_objective: primal_obj,
+        dual_objective: dual_obj,
+    }
+}
+
+/// Equalities must hold exactly; `>=` rows contribute only their shortfall.
+pub fn primal_residual_squared(problem: &LpProblem, ax: &[f64]) -> f64 {
+    let n_eq = problem.num_equalities;
+    let mut sum = 0.0;
+    for i in 0..problem.num_constraints() {
+        let r = if i < n_eq {
+            ax[i] - problem.rhs[i]
+        } else {
+            (problem.rhs[i] - ax[i]).max(0.0)
+        };
+        sum += r * r;
+    }
+    sum
+}

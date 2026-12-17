@@ -1,0 +1,17 @@
+{
+  "name": "demo12",
+  "rows": 3233,
+  "cols": 4485,
+  "nnz": 18375,
+  "num_equalities": 685,
+  "objective_offset": 0.0,
+  "values_weighted_by_row": 4.3036589823750295E7,
+  "values_weighted_by_col": 5.846075690402071E8,
+  "values_abs_sum": 707857.2090411799,
+  "objective_weighted": 1425.0,
+  "rhs_weighted": 5.421191710011603E8,
+  "lower_weighted": 0.0,
+  "upper_weighted": 3.5914964302267447E9,
+  "lower_finite": 4476,
+  "upper_finite": 240
+}

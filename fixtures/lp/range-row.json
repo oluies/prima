@@ -1,0 +1,16 @@
+{
+  "name": "range-row",
+  "rows": 2,
+  "cols": 2,
+  "num_equalities": 0,
+  "objective": [1.0,0.0],
+  "objective_offset": 0.0,
+  "rhs": [2.0,-5.0],
+  "lower": [-10.0,0.0],
+  "upper": [10.0,0.0],
+  "row_ptr": [0,2,4],
+  "col_indices": [0,1,0,1],
+  "values": [1.0,1.0,-1.0,-1.0],
+  "expected": {"status": "Optimal", "objective": 2.0, "primal": [2.0,0.0]},
+  "scala": {"status": "Optimal", "objective": 2.0000000000206355, "primal": [2.0000000000206355,0.0], "dual": [0.9999999999947756,0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 2.0000000000206355, "dual_objective": 1.9999999999373075}}
+}

@@ -1,0 +1,16 @@
+{
+  "name": "unbounded",
+  "rows": 1,
+  "cols": 1,
+  "num_equalities": 0,
+  "objective": [-1.0],
+  "objective_offset": 0.0,
+  "rhs": [0.0],
+  "lower": [0.0],
+  "upper": [null],
+  "row_ptr": [0,1],
+  "col_indices": [0],
+  "values": [1.0],
+  "expected": {"status": "DualInfeasible"},
+  "scala": {"status": "DualInfeasible"}
+}

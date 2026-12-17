@@ -345,6 +345,34 @@ jobs:
   # invisible and the variance is unbounded. What it is good for is the *ratio*
   # between two backends measured minutes apart on the same machine, which is the
   # only comparison this job makes.
+  # The Rust port, against the fixtures the Scala implementation exports to `fixtures/`. The
+  # runner's own Rust toolchain, not a setup action: every `uses:` here is pinned to a floating
+  # major tag (see `action-pins`), and the toolchain actions are pinned to branch names.
+  rust:
+    name: Rust core against the shared fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Format, lint and test
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test 2>&1 | tee cargo-test.log
+          # As for sbt: a run that executed nothing must not pass. Every `test result` line
+          # is summed, so a suite whose fixtures went missing shows up as a short count.
+          passed=$(grep -oE 'test result: ok\. [0-9]+ passed' cargo-test.log | grep -oE '[0-9]+ passed' | awk '{ s += $1 } END { print s + 0 }')
+          MINIMUM_RUST_TESTS=5
+          if [ "$passed" -lt "$MINIMUM_RUST_TESTS" ]; then
+            echo "::error::Only $passed Rust tests passed, below the floor of $MINIMUM_RUST_TESTS"
+            exit 1
+          fi
+          echo "$passed Rust tests passed (floor $MINIMUM_RUST_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
   validation-report:
     name: Solver validation report (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest

@@ -1,0 +1,94 @@
+# Prima
+
+A first-order linear programming solver for the JVM and Scala.js, written in Scala 3: restarted
+PDHG (the PDLP family) with presolve, duals and a modelling layer on top.
+
+Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
+moved here with its git history. The packages are still `org.noaidi.prima`, `org.noaidi.prima.*`
+and `org.noaidi.model`.
+
+## Modules
+
+| Module | What it is | Published |
+| --- | --- | --- |
+| `prima-core` | LP model, sparse matrix, kernel interface, restarted PDHG, presolve and postsolve with duals, KKT checks, branch-and-bound for MILP. No third-party dependencies. | JVM and Scala.js |
+| `prima-model` | Modelling layer: named variables, linear expressions, constraints, duals in the caller's own terms. Solved by whichever `LpSolver` it is handed. | JVM and Scala.js |
+| `prima-mps` | MPS reader for the standard LP corpora. | JVM and Scala.js |
+| `prima-zio` | ZIO effect boundary: solves on the blocking pool, cooperative interruption. | JVM |
+| `prima-ojalgo` | ojAlgo behind the same solver interface, as a CPU fallback and correctness oracle. | JVM |
+| `prima-ortools` | OR-Tools (GLOP and PDLP) behind the same interface, as a further oracle. | not published: its natives are per platform |
+| `prima-validation` | Prima against ojAlgo over a ladder of instances, and the TIMES demo12 model. | no |
+| `prima-netlib` | The Netlib LP corpus, downloaded on first run. Not in the root build. | no |
+| `prima-cyfra` | GPU spike: the `Kernels` operations on Vulkan through Cyfra. Correct, and far too slow. Not in the root build. | no |
+| `prima-examples` | Runnable examples, each with a test that asserts its answer. | no |
+
+## Using it
+
+Once released, the artifacts are on Maven Central under `io.github.oluies`:
+
+```scala
+libraryDependencies += "io.github.oluies" %% "prima-core"  % "<version>"
+libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
+```
+
+A dispatch problem in the modelling layer, with the price the load sets:
+
+```scala
+import org.noaidi.model.Model
+import org.noaidi.prima.{Pdhg, PdhgParams}
+
+val m    = Model("dispatch")
+val coal = m.variable("coal", 0.0, 100.0)
+val gas  = m.variable("gas", 0.0, 50.0)
+val load = m.subjectTo("load", coal + gas === 120.0)
+m.minimise(coal * 30.0 + gas * 60.0)
+
+val answer = m.solve(Pdhg.Solver(PdhgParams(epsAbs = 1e-9, epsRel = 1e-9)))
+answer(coal)       // 100.0
+answer.dual(load)  // 60.0: gas is the marginal unit
+```
+
+`modules/prima-examples` has this and two more: the same problem through the low-level
+`LpProblem.builder`, and an LP read from MPS text, presolved, solved and restored with its KKT
+error against the original problem. Run one with:
+
+```bash
+sbt "primaExamples/runMain org.noaidi.prima.examples.ModelExample"
+```
+
+## Building and testing
+
+sbt 2 and a JDK from 21 up. The JVM tests fork with `--add-modules=jdk.incubator.vector` for the
+SIMD kernels.
+
+```bash
+sbt testFull                       # the aggregated modules
+sbt crossJs                        # the Scala.js suites
+sbt primaOrtools/testFull          # OR-Tools oracle, needs its natives for your platform
+sbt primaNetlib/testFull           # Netlib, downloads the corpus on first run
+```
+
+Use `testFull` rather than `test`: under sbt 2 `test` is incremental and can pass having run
+nothing. CI runs every suite above except Netlib under `-Werror` on JDK 21, 25 and 27, plus a
+JDK 28 early-access leg that reports without gating, and checks that the expected number of
+tests actually ran.
+
+## What it is checked against
+
+- **ojAlgo**, a simplex solver sharing no code with Prima, over a ladder of instances
+  (`prima-validation`), with the objectives compared.
+- **Netlib**, against its published optima (`prima-netlib`).
+- **TIMES demo12**, an IEA-ETSAP energy-system model of 3,233 rows: the objective against the
+  value HiGHS and GAMS/CPLEX agree on, and the dual against the original problem through presolve.
+  The model data is CC BY 4.0; see `modules/prima-validation/src/test/resources/times/demo12/`.
+
+Large TIMES models expose a known weakness of PDLP-family solvers: their objective is a single
+variable defined by a chain of equality rows, which leaves the method almost no cost signal.
+Substituting that chain away moves the costs onto the columns that incur them, and turns a
+diverging solve into a converging one. Doing that inside presolve is planned work.
+
+## Licence
+
+Apache-2.0; see `LICENSE`. Two dependencies carry other licences: Cyfra, used only by the
+unpublished `prima-cyfra` module, is LGPL-2.1; OR-Tools is Apache-2.0. The demo12 test model is
+CC BY 4.0, attributed in its own directory.

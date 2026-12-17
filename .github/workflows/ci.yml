@@ -1,0 +1,513 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Conventions this repository relies on that no compiler or linter enforces.
+  # Both checks here are for defects that leave the build green, which is the
+  # only reason either needs to exist.
+  #
+  #   action pins   Every `uses:` pin is a floating major tag, and Renovate is
+  #                 configured on that assumption -- it offers only the next major
+  #                 for such a tag, so patch and minor fixes arrive at run time and
+  #                 a commit is needed only when the major moves. A SHA or exact
+  #                 pin reverses both halves at once, silently. The job also checks
+  #                 that Renovate stays actions-only, which is one line of config
+  #                 standing in for the structural guarantee Dependabot gave by
+  #                 having no sbt ecosystem at all.
+  #
+  #   orphan docs   Scala attaches only the doc comment immediately above a
+  #                 definition. A stack of two drops the first in silence, and it
+  #                 lands when a definition moves and its comment is left behind.
+  #
+  # The logic lives in scripts rather than heredocs so each can be run against a
+  # working tree before pushing, and so they can be read.
+  #
+  # The job keeps its `action-pins` id because nothing gains by churning it, but
+  # the id is not what carries a check's identity: GitHub derives the status
+  # context from `name:`, so an earlier rename *did* retire the old
+  # "Dependabot ignore list matches the workflows" context and start the one
+  # below. That is safe here only because `main` has no branch protection and so
+  # no required check to strand -- verified rather than assumed. Adding
+  # protection later means naming the context below, not this id. The move from
+  # Dependabot to Renovate did not rename it again, for the same reason.
+  action-pins:
+    name: Source checks the compiler does not make
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # PyYAML is not part of the runner image's contract, and PEP 668 on 24.04
+      # makes a system `pip install` fail without `--break-system-packages`. A
+      # pinned interpreter with an explicit install is one less thing to be
+      # surprised by.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      # Pinned exactly, both of them. A job whose whole subject is pinning
+      # discipline should not install its own dependencies unpinned. Neither bot
+      # manages them: Renovate is actions-only here by configuration, and there is
+      # no `pip` manifest to manage anyway -- adding one to track two build-time
+      # packages would pull every future Python dependency into an arrangement
+      # that exists for GitHub Actions. Bump them by hand when it matters.
+      #
+      # `json5` is for `.github/renovate.json5`, which is json5 rather than json
+      # so that it can carry its own reasoning in comments the way every other
+      # configuration file here does. The checker parses it rather than grepping
+      # it, for the reason the workflow-pattern test below exists.
+      - run: pip install pyyaml==6.0.3 json5==0.17.3
+
+      # The check, and the tests for the check. The logic is glob matching, tree
+      # walking and a set comparison, and its failure mode is passing while the
+      # invariant it names is broken -- so the tests run first.
+      - run: python3 .github/scripts/test_check_action_pins.py
+
+      - run: python3 .github/scripts/check_action_pins.py
+
+      # Orphaned doc comments. Scala attaches only the comment immediately above
+      # a definition, so a stack of two silently drops the first -- and the
+      # compiler, `-Wunused:all` and scaladoc all accept it without a word, which
+      # is why this needs a check of its own rather than a compiler flag.
+      #
+      # It rides in this job rather than its own because it needs no dependency
+      # beyond the interpreter already set up above, and a second runner to walk
+      # 94 files would cost more to start than to run.
+      #
+      # Tests first, for the reason the pair above gives. They matter more here:
+      # the defect is invisible to every other tool, so a check that silently
+      # stopped working would leave nothing watching at all.
+      - run: python3 .github/scripts/test_check_orphan_docs.py
+
+      - run: python3 .github/scripts/check_orphan_docs.py
+
+      # Every `run:` block, parsed by the shell that will run it. Valid YAML says
+      # nothing about the script inside it: a stray quote in one is a perfectly
+      # good YAML document, and the error arrives on a runner after checkout,
+      # `setup-java` and a cache restore as `unexpected EOF` and exit code 2.
+      #
+      # That is how `pages.yml` reached `main` broken. Every command in the block
+      # had been run by hand and worked, the YAML parsed, and the job still failed
+      # on its first execution with the step never starting. `bash -n` finds it in
+      # milliseconds, and this job already has the interpreter and PyYAML.
+      #
+      # Tests first, for the reason the two pairs above give.
+      - run: python3 .github/scripts/test_check_workflow_shell.py
+
+      - run: python3 .github/scripts/check_workflow_shell.py
+      # It is here because the commit that added `test_count_tests.py` did not
+      # wire it into any job, so it had never run: every other checker in
+      # `.github/scripts/` is paired with a `- run:` line above, and that one
+      # was not. An earlier version of this comment claimed the file replaced
+      # five cases removed from the checker above; it did not. That checker's
+      # case count has only ever gone up, and the five in question were added
+      # and removed inside an unmerged branch, so a reader following the old
+      # claim would have gone looking for coverage that never existed.
+      - run: python3 .github/scripts/test_count_tests.py
+
+  test:
+    name: Test (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    # The early-access leg reports and does not gate: a red 28-ea means the next
+    # release breaks something, which is worth seeing early, but an EA build
+    # changes weekly and no user runs it. The job shows red; the run does not.
+    continue-on-error: ${{ matrix.early-access == true }}
+    # Without this the limit is GitHub's default of six hours, and on #145 the
+    # JDK 21 leg used all of it: every suite had reported "0 failed" by its
+    # sixth minute, then sbt never exited and the job sat until it was
+    # cancelled. Not reproduced since, in two runs. A leg takes five minutes,
+    # so thirty is room for a slow runner and a hang costs half an hour.
+    #
+    # A timeout cancels rather than fails, and a cancelled job takes the run to
+    # `cancelled` whatever `continue-on-error` says, so
+    # a hung 28-ea leg still reads as a red run. It did under the default too;
+    # this only makes it arrive sooner.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 21 is the current LTS floor; 25 is what the module is developed against;
+        # 27 is the newest release, so a break there shows before the next LTS.
+        java: ["21", "25", "27"]
+        # And the next one, ahead of its release. From Oracle's OpenJDK builds
+        # because setup-java offers early access from that distribution and not
+        # from Temurin. When 28 ships it replaces 27 above, on Temurin, and this
+        # moves to 29-ea.
+        include:
+          - java: "28-ea"
+            distribution: oracle-openjdk
+            early-access: true
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: ${{ matrix.distribution || 'temurin' }}
+          java-version: ${{ matrix.java }}
+          cache: sbt
+
+      # The sbt version itself comes from project/build.properties; this only
+      # installs the runner script that reads it.
+      - uses: sbt/setup-sbt@v1
+
+      # sbt 2 joins all command-line arguments into a single command and parses
+      # the result as one expression, so multiple commands must be quoted and
+      # separated with semicolons. `sbt compile testFull` is a parse error.
+      #
+      # `testFull` rather than `test`: under sbt 2 the `test` task is
+      # incremental and exits 0 having run nothing when caches are warm, which
+      # would leave this job green while executing no tests.
+      #
+      # A green sbt run does not prove tests executed, so the count is asserted
+      # from the same run's output. It has to be the same run: a second
+      # `testFull` would find its work already done and legitimately report
+      # zero, which is the very failure this guards against.
+      #
+      # `--server` on every sbt call in these workflows: sbt in the foreground,
+      # not the thin client sbt 2 defaults to. The client starts a server in the
+      # background and gives up if it is not up within 300 s, and a fresh runner's
+      # server spends that time downloading sbt itself -- the launcher's "getting
+      # org.scala-sbt sbt 2.1.2" line printed AFTER "did not start within 300
+      # seconds". Three jobs failed that way in a week (main on 9 Dec, #165 and #166),
+      # each before a single test ran, each green on rerun. In the foreground the
+      # download takes as long as it takes, nothing is left running in the
+      # background, and `timeout` around a call stops the JVM itself rather than
+      # only the client.
+      - name: Compile and test
+        run: |
+          set -euo pipefail
+          # `-Werror` here rather than in build.sbt, so the gate is visible in the
+          # command that enforces it. build.sbt sets -deprecation and -feature,
+          # which give warnings a location; this is what stops one scrolling past
+          # a green check. Passed on the command line rather than read from the
+          # environment in build.sbt because a build-load-time `sys.env` read is not
+          # stable across invocations -- the note in build.sbt has the measurements.
+          #
+          # Each of the three gated steps carries its own `set`, so each is gated
+          # independently of the others and a step moved to another job keeps its
+          # gate. They have to: with `--server` each step is its own sbt process,
+          # and no setting carries from one to the next.
+          #
+          # This covers the twelve projects in the root aggregate. The two outside
+          # it, prima-cyfra and prima-ortools, carry the same flag in their own
+          # steps below; between the three, every module compiles under -Werror.
+          sbt --server --batch 'set ThisBuild / scalacOptions += "-Werror"; Test/compile; testFull' 2>&1 | tee sbt-test.log
+          # One script, tested beside itself, rather than two hand-verified
+          # copies of a four-stage pipeline. `count_tests.sh` explains why it
+          # reads two counters and takes the larger; `test_count_tests.py` pins
+          # that against each real log state, including the replay that failed
+          # this job on JDK 25.
+          # Captured on its own line before being eval'd. `eval "$(cmd)"` of an
+          # empty string returns 0, so a script that aborted would leave the
+          # variables unset and the step would die on `set -u` two lines later
+          # with "suites: unbound variable" rather than with the script's own
+          # message.
+          counts=$(.github/scripts/count_tests.sh sbt-test.log)
+          eval "$counts"
+          echo "test count: $suites from per-suite lines, $summary from sbt's summary"
+          echo "Total tests run across all modules: $total"
+          # A floor, not a bare "more than zero". `-lt 1` catches sbt reporting
+          # success having run nothing, and nothing else: a change that silently
+          # stopped running two thirds of the suite -- a module dropped from the
+          # aggregate, a `Test/fork` setting that swallows a runner, an `assume`
+          # that starts failing everywhere -- would sail past it, and the job that
+          # exists to prove the tests ran would go green while most of them did
+          # not.
+          #
+          # A *floor* rather than an exact count, because those fail differently.
+          # An exact count breaks on every commit that adds a case, with an error
+          # saying the tests did not run -- which is both wrong and how a check
+          # gets muted. A floor only fails when coverage goes backwards, which is
+          # when someone should look. Raise it when the suite grows enough to be
+          # worth re-anchoring; it does not need to track the total.
+          #
+          # Anchored at 265 when Prima left noaidi with 282 tests: about the same 6%
+          # of slack noaidi's floor kept, so losing a whole module still fails.
+          MINIMUM_TESTS=265
+          if [ "$total" -lt "$MINIMUM_TESTS" ]; then
+            echo "::error::Only $total tests ran, below the floor of $MINIMUM_TESTS -- either the suite shrank or something stopped running."
+            exit 1
+          fi
+          echo "$total tests passed (floor $MINIMUM_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
+      # The Scala.js build is not aggregated into root, so it would not move the
+      # test count the floor above is anchored to. Its projects compile the JVM
+      # modules' own sources, so a change that reaches for `java.nio.file` or a
+      # thread in `prima-core` breaks this step and nothing else.
+      #
+      # `fullLinkJS` rather than `compile`: compiling only proves the sources are
+      # valid Scala, while linking is what fails on a JVM-only class that the
+      # reachability analysis cannot drop. That is the property being guarded.
+      # The JavaScript half: the suites that can cross-compile, then a link of everything
+      # else. Linking is what fails on a JVM-only class the reachability analysis cannot
+      # drop -- compiling alone does not -- and the suites are what say the two platforms
+      # give the same answers rather than merely both building.
+      #
+      # The count is asserted for the same reason the JVM one is: a Scala.js test project
+      # whose sources stopped being found runs nothing and reports success.
+      # Once, not once per JDK. The emitted JavaScript and its results do not depend
+      # on the host JVM, so the second matrix leg would link and run the suites
+      # again for no signal -- which was cheap when this step only linked and is
+      # not now that it runs 182 tests.
+      - name: Cross-compile and test on Scala.js
+        if: matrix.java == '25'
+        run: |
+          set -euo pipefail
+          sbt --server --batch 'set ThisBuild / scalacOptions += "-Werror"; crossJs' 2>&1 | tee sbt-js.log
+          # Through `count_tests.sh`, not a `Passed: Total` grep. That script exists
+          # because the summary alone undercounts on a partially warm sbt 2 action
+          # cache -- observed at 613 against a true 755 -- and this floor leaves 5%
+          # of slack, so the documented undercount would fail the step with the
+          # exact misleading message the script was written to prevent. It also
+          # guards each grep with `|| true`: an empty match under `pipefail` aborts
+          # the assignment, so a log with no counts at all died on an opaque
+          # pipeline failure instead of reporting zero.
+          counts=$(.github/scripts/count_tests.sh sbt-js.log)
+          eval "$counts"
+          echo "Scala.js tests run: $total ($suites from per-suite lines, $summary from the summary)"
+          # 182 today: 162 from prima-core and 20 from prima-mps. A floor rather
+          # than an exact count, for the reason the aggregate step gives.
+          #
+          # 175 and not 150. At 150 the guard did not protect the property it was
+          # raised for: reverting to excluding all of `KernelsSuite.scala` drops the
+          # 24 `ScalaKernelsSuite`/`Float32KernelsSuite` cases -- the kernel contract
+          # and the `Math.fround` float32 path -- leaving 158, which cleared the old
+          # floor. Re-anchor when the suite grows.
+          MINIMUM_JS_TESTS=175
+          if [ "$total" -lt "$MINIMUM_JS_TESTS" ]; then
+            echo "::error::Only $total Scala.js tests ran, below the floor of $MINIMUM_JS_TESTS -- either the suite shrank or something stopped running."
+            exit 1
+          fi
+          echo "$total tests passed on Scala.js (floor $MINIMUM_JS_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
+      # prima-cyfra is not aggregated into root, because running it needs a
+      # Vulkan stack no runner is guaranteed to have. Compiling it needs only
+      # the Maven artifacts, and it reaches into prima-core's package-private
+      # internals — so without this step a refactor there would break the
+      # backend silently, and only surface the next time someone with a GPU
+      # opened it.
+      - name: Compile the GPU backend
+        # -Werror: this is the module the feature warnings were in, so it is the
+        # one the gate most needs to cover.
+        run: sbt --server --batch 'set ThisBuild / scalacOptions += "-Werror"; primaCyfra/Test/compile'
+
+      # prima-ortools is out of the root aggregate for a different reason --
+      # `ortools-java` declares every platform's natives as runtime
+      # dependencies -- and unlike Vulkan, the one this runner needs is on Maven
+      # Central and loads here. So it is *run*, not merely compiled: a third
+      # backend nothing exercises is code that looks right and has never been
+      # asked the question it exists to answer, which is the failure this
+      # repository has already been caught by once.
+      - name: Test the OR-Tools backend
+        run: |
+          set -euo pipefail
+          sbt --server --batch 'set ThisBuild / scalacOptions += "-Werror"; primaOrtools/testFull' 2>&1 | tee sbt-ortools.log
+          counts=$(.github/scripts/count_tests.sh sbt-ortools.log)
+          eval "$counts"
+          echo "OR-Tools test count: $suites from per-suite lines, $summary from sbt's summary"
+          # A floor here too, and for the same reason: `testFull` exiting 0
+          # having run nothing looks exactly like a passing suite.
+          #
+          # Set at the module's whole count, not at a fraction of it. The
+          # aggregate floor above can afford 3% of slack because it covers
+          # hundreds of cases across nine modules; here there are three suites,
+          # and a floor with room for one of them to vanish would let
+          # `SolverAgreementSuite` -- which is the only thing reaching across
+          # all four backends at once -- or `PdlpComparisonSuite`, which is the
+          # only check on Prima's iteration counts, stop reporting while the
+          # step still went green. Raise it when the suite grows.
+          MINIMUM_ORTOOLS_TESTS=17
+          if [ "$total" -lt "$MINIMUM_ORTOOLS_TESTS" ]; then
+            echo "::error::Only $total OR-Tools tests ran, below the floor of $MINIMUM_ORTOOLS_TESTS -- either the suite shrank or something stopped running."
+            exit 1
+          fi
+          echo "$total OR-Tools tests passed (floor $MINIMUM_ORTOOLS_TESTS)"
+          echo "$total OR-Tools tests passed (floor $MINIMUM_ORTOOLS_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
+  # The lane-count question, which no machine here can answer.
+  #
+  # `VectorKernels` was measured on Apple Silicon, where `SPECIES_PREFERRED` is
+  # two doubles -- the narrowest useful width. Whether widening is worth enabling
+  # by default turns almost entirely on what it does at four or eight lanes, and
+  # this is the only x86_64 in the project.
+  #
+  # Reported, never gated, exactly as `validation-report` is. A benchmark on a
+  # shared runner is not a number to fail a build on: the runner's neighbours are
+  # invisible and the variance is unbounded. What it is good for is the *ratio*
+  # between two backends measured minutes apart on the same machine, which is the
+  # only comparison this job makes.
+  validation-report:
+    name: Solver validation report (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    # A backstop only, and generous on purpose. The budget that actually bites
+    # is per-invocation, inside the two steps below: exceeding `timeout-minutes` *cancels*
+    # the job, and cancellation skips `if: always()` -- which here would throw
+    # away the very report the job exists to publish. An overrun inside a step
+    # is an ordinary failure, so `Publish` still runs after it.
+    #
+    # 30, because two steps at their 10-minute caps is 20 plus setup. Both
+    # normally finish inside 90 seconds: this job ran 55, 58, 59, 75 and 86
+    # seconds over its last five green runs, and then wedged for nearly two
+    # hours in `MilpReport` on JDK 21 while its JDK 25 twin did the same work in
+    # 47 seconds. With no limit anywhere it would have held a runner until
+    # GitHub's six-hour default.
+    #
+    # `BnbParams` bounds the search at 50,000 nodes and 200,000 LP iterations,
+    # and that was once described here as protection. It is not: the product is
+    # on the order of 10^10 iterations, so a search that reaches the node budget
+    # runs for thousands of seconds and the step's `timeout` kills it. It now
+    # also carries `timeLimitMillis`, which is a bound in wall time per
+    # instance, chosen so all nine finish well inside the step budget. That
+    # turns a degenerate search into `Feasible` plus a FAIL line -- which
+    # `MilpReport` already treats as a failure -- instead of an opaque kill.
+    #
+    # That bound was at first read only between nodes, which left the degenerate
+    # case it was written for still able to get past it: the cost of one node
+    # rises a thousandfold when its relaxation stops converging, and the limit
+    # could not interrupt the node it was inside. It now goes down into each
+    # relaxation as well.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two JDKs on the same OS, so the reported objective gap has a second
+        # data point holding platform fixed. The gap differs between the macOS
+        # and Linux configurations and the natural explanation is summation
+        # order, but the two configurations differ in JDK as well as
+        # architecture — this at least separates those.
+        java: ["21", "25", "27"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: sbt
+
+      - uses: sbt/setup-sbt@v1
+
+      # `timeout` rather than the job's `timeout-minutes`, so an overrun is an
+      # ordinary step failure that `Publish` still runs after. See the job's own
+      # comment above.
+      - name: Prima vs ojAlgo
+        run: |
+          set -euo pipefail
+          status=0
+          timeout 600 sbt --server --batch "primaValidation/Test/runMain org.noaidi.prima.validation.Report" \
+            | tee report.txt || status=$?
+          if [ "$status" -eq 124 ]; then
+            echo "::error::Report exceeded its 10-minute budget -- it normally finishes in under a minute, so this is a hang rather than a slow runner."
+          fi
+          exit "$status"
+
+      # The mixed-integer counterpart. Kept as a separate step so a MILP
+      # regression is attributed to branch-and-bound rather than to the LP
+      # solver, and because this report exits non-zero on disagreement -- the
+      # search rests on an inexact bound, so a silent divergence from an exact
+      # oracle is the failure that matters most.
+      - name: Prima vs ojAlgo (mixed-integer)
+        run: |
+          set -euo pipefail
+          status=0
+          # The report writes its own file, flushing each row, rather than being
+          # piped through `tee`. A pipe between two JVMs is block-buffered, so
+          # `timeout` killed the pipeline with the buffer unwritten: three
+          # investigations of this step have had a log with the kill message, no
+          # header and no rows, which is why the per-row printing it already does
+          # has never once helped. The path is absolute so that where the file
+          # lands is stated here rather than inherited from sbt's
+          # working-directory rules -- measured, a forked run reports the
+          # workspace root, but this step should not depend on that.
+          timeout 600 sbt --server --batch \
+            "primaValidation/Test/runMain org.noaidi.prima.validation.MilpReport $GITHUB_WORKSPACE/milp-report.txt" \
+            || status=$?
+          if [ "$status" -eq 124 ]; then
+            echo "::error::MilpReport exceeded its 10-minute budget -- it normally finishes in under a minute. The search is deterministic only holding the JDK and the runner's vector width fixed: it has now diverged between the two JDK jobs on one commit, 423 nodes against a budget-exhausting search, and not reproduced on the next. Reaching this message at all means the per-instance \`timeLimitMillis\` did not fire, and it now bounds each relaxation and not only the node loop -- so the LP running to its iteration cap, which is what used to get past it, is no longer the explanation. Look below the relaxation: a solve that never returns to check its own clock. \`milp-report.txt\` is written and flushed per row, so it holds every instance that finished -- and the instance that hung is the next one after the last row, in the ladder's own order."
+            echo "::group::milp-report.txt as far as it got"
+            cat milp-report.txt || echo "(no report file was written at all)"
+            echo "::endgroup::"
+          fi
+          exit "$status"
+
+      - name: Publish report to the job summary
+        if: always()
+        run: |
+          # `sed -n` exits 0 when its address never matches, so the `|| cat`
+          # fallback is what stops the summary publishing an empty block when the
+          # header changes. It is not a hypothetical: `instance .*size .*status`
+          # matched nothing, because this report's first header carries `size` and
+          # its later ones carry `status` and no line has both. The fallback has
+          # been publishing the whole file, correctly and silently, while the
+          # comment here claimed it was dead code.
+          #
+          # `^instance ` rather than a column list, so a reordered or renamed
+          # column does not send this back to the fallback.
+          #
+          # The anchor is safe because sbt colours the lines *it* logs and passes
+          # a program's own stdout through untouched, and this table is printed
+          # by `Report`'s `println`. Not because of `Test / fork`: an earlier
+          # version of this comment said so, and `primaValidation` does not set
+          # it -- the claim was wrong about the one module that writes this file.
+          # `show primaValidation/Test/fork` answers false, where `primaCore`
+          # answers true. A later version of this comment asserted the opposite,
+          # on the strength of sbt logging `running (fork)` for `runMain` -- which
+          # is a different task from `test` and settles nothing about this one.
+          # The `|| cat` below is what covers the case where that reasoning is
+          # wrong anyway, which is the whole reason it is not dead code.
+          body=$(sed -n '/^instance /,$p' report.txt)
+          if [ -z "$body" ]; then
+            # Which path was taken, said out loud. Both produce a passing job and
+            # a plausible summary, so nothing distinguished them and the previous
+            # pattern sat here broken for as long as it took a reviewer to read
+            # it. The fallback is correct behaviour, not a failure -- it publishes
+            # the whole file -- but a fallback firing every run means the pattern
+            # above matches nothing, and that should be visible without someone
+            # going to look.
+            echo "::warning::the report summary fell back to the whole file: /^instance / matched nothing in report.txt"
+            body=$(cat report.txt)
+          else
+            echo "::notice::the report summary matched /^instance / and published the table"
+          fi
+          {
+            echo "## Prima vs ojAlgo (JDK ${{ matrix.java }})"
+            echo
+            echo '```'
+            echo "$body"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # The MILP table too, and guarded on the file existing because that
+          # step exits non-zero on disagreement -- which is exactly when someone
+          # needs to see *which* instance diverged, rather than reading raw job
+          # logs while the summary shows the LP report as if nothing happened.
+          if [ -f milp-report.txt ]; then
+            # `^instance ` for the reason the LP block above gives. This one
+            # does match today -- the MILP header happens to carry `size` and
+            # `int` in that order -- which is exactly how its sibling looked
+            # until a column moved.
+            milp=$(sed -n '/^instance /,$p' milp-report.txt)
+            if [ -z "$milp" ]; then
+              echo "::warning::the MILP summary fell back: /^instance / matched nothing in milp-report.txt"
+            else
+              echo "::notice::the MILP summary matched /^instance /"
+            fi
+            [ -n "$milp" ] || milp=$(cat milp-report.txt)
+            {
+              echo "## Prima vs ojAlgo, mixed-integer (JDK ${{ matrix.java }})"
+              echo
+              echo '```'
+              echo "$milp"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

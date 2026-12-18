@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use prima_core::{LpProblem, SparseMatrix, evaluate, mps};
+use prima_lp::{LpProblem, SparseMatrix, evaluate, mps};
 use serde_json::Value;
 
 fn repo() -> PathBuf {
@@ -265,8 +265,8 @@ fn mps_reader_parses_times_demo12_as_scala_does() {
 }
 
 /// The parameters `FixtureExport` solved with.
-fn fixture_params() -> prima_core::PdhgParams {
-    prima_core::PdhgParams {
+fn fixture_params() -> prima_lp::PdhgParams {
+    prima_lp::PdhgParams {
         eps_abs: 1e-9,
         eps_rel: 1e-9,
         max_iterations: 200_000,
@@ -280,7 +280,7 @@ fn pdhg_reaches_scalas_answer_on_every_fixture() {
     let mut report = Vec::new();
     for (name, d) in lp_fixtures() {
         let p = problem(&d);
-        let s = prima_core::solve(&p, &params);
+        let s = prima_lp::solve(&p, &params);
         let want = &d["scala"];
         assert_eq!(
             s.status.name(),
@@ -332,7 +332,7 @@ fn pdhg_takes_scalas_path_on_every_fixture() {
     let params = fixture_params();
     let mut differ = Vec::new();
     for (name, d) in lp_fixtures() {
-        let s = prima_core::solve(&problem(&d), &params);
+        let s = prima_lp::solve(&problem(&d), &params);
         let want = &d["scala"];
         let (wi, wr) = (
             want["iterations"].as_u64().unwrap() as usize,
@@ -372,7 +372,7 @@ fn presolve_reduces_every_fixture_as_scala_does() {
     let mut checked = 0;
     for (name, d) in lp_fixtures() {
         let want = &d["presolve"];
-        let r = prima_core::presolve(&problem(&d));
+        let r = prima_lp::presolve(&problem(&d));
         let st = &want["stats"];
         assert_eq!(
             r.stats.fixed_columns as u64,
@@ -458,8 +458,8 @@ fn presolve_then_restore_takes_scalas_path_and_answer() {
         if want.is_null() {
             continue;
         }
-        let r = prima_core::presolve(&problem(&d));
-        let s = r.restore(&prima_core::solve(r.reduced(), &params));
+        let r = prima_lp::presolve(&problem(&d));
+        let s = r.restore(&prima_lp::solve(r.reduced(), &params));
         assert_eq!(
             s.status.name(),
             want["status"].as_str().unwrap(),
@@ -538,8 +538,8 @@ fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
     );
     for (name, d) in &fixtures {
         let p = &d["params"];
-        let params = prima_core::BnbParams {
-            lp: prima_core::PdhgParams {
+        let params = prima_lp::BnbParams {
+            lp: prima_lp::PdhgParams {
                 eps_abs: p["eps_abs"].as_f64().unwrap(),
                 eps_rel: p["eps_rel"].as_f64().unwrap(),
                 max_iterations: p["max_iterations"].as_u64().unwrap() as usize,
@@ -553,7 +553,7 @@ fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
             time_limit_millis: None,
             warm_start: p["warm_start"].as_bool().unwrap(),
         };
-        let s = prima_core::milp::solve(&problem(d), &usizes(&d["integers"]), &params);
+        let s = prima_lp::milp::solve(&problem(d), &usizes(&d["integers"]), &params);
         let want = &d["scala"];
         assert_eq!(
             s.status.name(),
@@ -591,7 +591,7 @@ fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
 }
 
 /// One solution object against Scala's: status, path, and for an optimum every bit.
-fn assert_solution(name: &str, what: &str, s: &prima_core::LpSolution, want: &Value) {
+fn assert_solution(name: &str, what: &str, s: &prima_lp::LpSolution, want: &Value) {
     assert_eq!(
         s.status.name(),
         want["status"].as_str().unwrap(),
@@ -605,7 +605,7 @@ fn assert_solution(name: &str, what: &str, s: &prima_core::LpSolution, want: &Va
         ),
         "{name}.{what}: iterations, restarts"
     );
-    if s.status == prima_core::SolveStatus::Optimal {
+    if s.status == prima_lp::SolveStatus::Optimal {
         assert_bits(
             name,
             &format!("{what}.objective"),
@@ -629,7 +629,7 @@ fn assert_solution(name: &str, what: &str, s: &prima_core::LpSolution, want: &Va
 
 #[test]
 fn float32_kernels_take_scalas_single_precision_path() {
-    let params = prima_core::PdhgParams {
+    let params = prima_lp::PdhgParams {
         eps_abs: 1e-5,
         eps_rel: 1e-5,
         max_iterations: 20_000,
@@ -637,10 +637,10 @@ fn float32_kernels_take_scalas_single_precision_path() {
     };
     let mut checked = 0;
     for (name, d) in lp_fixtures() {
-        let s = prima_core::pdhg::solve_on(
+        let s = prima_lp::pdhg::solve_on(
             &problem(&d),
             &params,
-            &prima_core::kernels::F32Kernels,
+            &prima_lp::kernels::F32Kernels,
             None,
             &|| false,
         );
@@ -655,10 +655,10 @@ fn mixed_precision_takes_scalas_two_passes() {
     let mut checked = 0;
     for (name, d) in lp_fixtures() {
         let want = &d["mixed"];
-        let r = prima_core::mixed_precision::solve(
+        let r = prima_lp::mixed_precision::solve(
             &problem(&d),
             &fixture_params(),
-            &prima_core::kernels::F32Kernels,
+            &prima_lp::kernels::F32Kernels,
             &Default::default(),
             &|| false,
         );
@@ -689,7 +689,7 @@ fn mixed_precision_takes_scalas_two_passes() {
 // a program, so it travels as code and is compared on what it compiles to and what comes back.
 
 mod models {
-    use prima_core::model::{Expr, Linear, Model};
+    use prima_lp::model::{Expr, Linear, Model};
 
     pub fn dispatch() -> Model {
         let mut m = Model::new("dispatch");
@@ -789,7 +789,7 @@ fn models_compile_and_solve_as_scalas_do() {
         );
 
         // And what comes back through the model: sign flips, range duals, the lot.
-        let s = m.solve(|p| prima_core::solve(p, &fixture_params()));
+        let s = m.solve(|p| prima_lp::solve(p, &fixture_params()));
         let w = &d["scala"];
         assert_eq!(
             s.status.name(),
@@ -824,18 +824,18 @@ fn models_compile_and_solve_as_scalas_do() {
 /// The SIMD kernels reorder two reductions, so they cannot take Scala's exact path; what they
 /// have to do is reach the same answer. Every fixture, at every lane count: the same status,
 /// and for an optimum the same objective to the solver's own tolerance.
-fn simd_solves_every_fixture<K: prima_core::kernels::Kernels>(k: &K) {
+fn simd_solves_every_fixture<K: prima_lp::kernels::Kernels>(k: &K) {
     let params = fixture_params();
     for (name, d) in lp_fixtures() {
         let want = &d["scala"];
-        let s = prima_core::pdhg::solve_on(&problem(&d), &params, k, None, &|| false);
+        let s = prima_lp::pdhg::solve_on(&problem(&d), &params, k, None, &|| false);
         assert_eq!(
             s.status.name(),
             want["status"].as_str().unwrap(),
             "{} {name}: status",
             k.name()
         );
-        if s.status == prima_core::SolveStatus::Optimal {
+        if s.status == prima_lp::SolveStatus::Optimal {
             let w = want["objective"].as_f64().unwrap();
             assert!(
                 close(s.objective_value, w, 1e-7),
@@ -849,7 +849,7 @@ fn simd_solves_every_fixture<K: prima_core::kernels::Kernels>(k: &K) {
 
 #[test]
 fn simd_kernels_reach_scalas_answers() {
-    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<2>);
-    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<4>);
-    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<8>);
+    simd_solves_every_fixture(&prima_lp::kernels::SimdKernels::<2>);
+    simd_solves_every_fixture(&prima_lp::kernels::SimdKernels::<4>);
+    simd_solves_every_fixture(&prima_lp::kernels::SimdKernels::<8>);
 }

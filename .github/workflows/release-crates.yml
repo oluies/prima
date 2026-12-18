@@ -1,0 +1,74 @@
+name: Release (crates.io)
+
+# Publishes the Rust crate, `prima-lp`, from a `v*` tag. The same tag releases the Scala
+# modules (release.yml), the Python package (release-python.yml) and the npm package
+# (release-npm.yml).
+#
+# Trusted publishing: the job trades its OIDC token for a short-lived crates.io token, which
+# the action revokes when the job ends, so nothing is stored. crates.io lets a crate configure
+# a trusted publisher only once the crate exists, so the first version is published by hand
+# (RELEASING.md says how); after that, set it up on crates.io under the crate's Settings ->
+# Trusted Publishing: owner `oluies`, repository `prima`, workflow `release-crates.yml`,
+# environment `crates`. Create a `crates` environment in this repository's settings too.
+#
+# The tag has to match the version in rust/prima-core/Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crates
+    permissions:
+      id-token: write
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag matches Cargo.toml
+        run: |
+          set -euo pipefail
+          have=$(grep -m1 -E '^version = ' prima-core/Cargo.toml | cut -d'"' -f2)
+          if [ "$have" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but rust/prima-core/Cargo.toml says $have"
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          cargo test -p prima-lp
+          cargo publish -p prima-lp --dry-run
+
+      # crates.io never takes a version twice. One published by hand -- 0.1.0, the first, had
+      # to be -- is reported and skipped rather than failing the tag's run.
+      - name: Already published?
+        id: exists
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 -E '^version = ' prima-core/Cargo.toml | cut -d'"' -f2)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A 'prima release workflow' \
+            "https://crates.io/api/v1/crates/prima-lp/$version")
+          if [ "$code" = "200" ]; then
+            echo "::notice::prima-lp $version is already on crates.io; nothing to publish"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        if: steps.exists.outputs.skip == 'false'
+        id: auth
+
+      - name: Publish
+        if: steps.exists.outputs.skip == 'false'
+        run: cargo publish -p prima-lp
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

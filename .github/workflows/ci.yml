@@ -366,7 +366,7 @@ jobs:
           # As for sbt: a run that executed nothing must not pass. Every `test result` line
           # is summed, so a suite whose fixtures went missing shows up as a short count.
           passed=$(grep -oE 'test result: ok\. [0-9]+ passed' cargo-test.log | grep -oE '[0-9]+ passed' | awk '{ s += $1 } END { print s + 0 }')
-          MINIMUM_RUST_TESTS=30
+          MINIMUM_RUST_TESTS=31
           if [ "$passed" -lt "$MINIMUM_RUST_TESTS" ]; then
             echo "::error::Only $passed Rust tests passed, below the floor of $MINIMUM_RUST_TESTS"
             exit 1
@@ -436,7 +436,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           # Lint the code as it is compiled for the browser, not only for the host: the clock
           # is a different type there.
-          (cd ../.. && cargo clippy --target wasm32-unknown-unknown -p prima-core -p prima-wasm -- -D warnings)
+          (cd ../.. && cargo clippy --target wasm32-unknown-unknown -p prima-lp -p prima-wasm -- -D warnings)
           npm run build
           node --test --test-reporter=spec test/*.test.mjs 2>&1 | tee node-test.log
           # As for the other jobs: a run that tested nothing must not pass.

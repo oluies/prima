@@ -2,8 +2,8 @@
 //! expressions, constraints, and duals read back in the caller's own rows.
 //!
 //! ```
-//! use prima_core::model::{Model, Linear};
-//! use prima_core::{PdhgParams, pdhg};
+//! use prima_lp::model::{Model, Linear};
+//! use prima_lp::{PdhgParams, pdhg};
 //!
 //! let mut m = Model::new("dispatch");
 //! let coal = m.variable("coal", 0.0, 100.0);

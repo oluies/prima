@@ -7,15 +7,15 @@
 //! something friendly, is the Python side's job (`python/prima_lp/`), where it is easier to read
 //! and to change.
 //!
-//! The problem and parameters go through `prima_core`'s non-panicking checks
+//! The problem and parameters go through `prima_lp`'s non-panicking checks
 //! (`LpProblem::from_csr`, `PdhgParams::check`), and a failure is raised as a `ValueError`, so
 //! bad input never reaches Python as a `PanicException`.
 
 use std::sync::Mutex;
 
 use numpy::{PyArray1, PyReadonlyArray1};
-use prima_core::milp::{self, BnbParams, MilpSolution};
-use prima_core::{LpProblem, LpSolution, PdhgParams, WarmStart, presolve};
+use prima_lp::milp::{self, BnbParams, MilpSolution};
+use prima_lp::{LpProblem, LpSolution, PdhgParams, WarmStart, presolve};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -147,7 +147,7 @@ fn solve_lp<'py>(
             let r = presolve::presolve(&p);
             match r.proven_status() {
                 Some(status) => Err(status),
-                None => Ok(r.restore(&prima_core::pdhg::solve_with(
+                None => Ok(r.restore(&prima_lp::pdhg::solve_with(
                     r.reduced(),
                     &params,
                     None::<&WarmStart>,
@@ -155,7 +155,7 @@ fn solve_lp<'py>(
                 ))),
             }
         } else {
-            Ok(prima_core::pdhg::solve_with(&p, &params, None, &cancelled))
+            Ok(prima_lp::pdhg::solve_with(&p, &params, None, &cancelled))
         }
     });
     if let Some(e) = interrupt.into_inner().expect("not poisoned") {

@@ -1,10 +1,19 @@
 [package]
-name = "prima-core"
+# `prima-lp` on crates.io, where `prima-core` and `prima` are taken; the same name the Python
+# and npm packages have. The directory keeps its old name.
+name = "prima-lp"
 version = "0.1.0"
-description = "Restarted PDHG linear programming solver: the core, ported from Prima's Scala implementation"
+description = "Restarted PDHG (PDLP) linear programming: presolve, duals, branch-and-bound, mixed precision and a modelling layer"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+documentation = "https://docs.rs/prima-lp"
+readme = "README.md"
+keywords = ["linear-programming", "optimization", "pdlp", "pdhg", "solver"]
+categories = ["mathematics", "science", "algorithms"]
+# Only the library and its README. The conformance tests read `../../fixtures`, which a
+# published crate does not have; they run in this repository's CI instead.
+include = ["src/**/*.rs", "examples/**/*.rs", "Cargo.toml", "README.md"]
 
 # One dependency, and only for `pow`: `libm` ports fdlibm's `e_pow.c`, the same algorithm Java's
 # `StrictMath.pow` is, so the two implementations compute the same bits (see `reproducible.rs`).

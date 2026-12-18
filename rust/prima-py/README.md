@@ -45,10 +45,19 @@ converge.
   rows, and maps the duals back onto the original rows.
 - `time_limit` is in seconds and applies to the whole MILP search, each relaxation included.
 
-## Building
+## Installing
 
-The wheels use the stable ABI, so one wheel per platform serves CPython 3.10 and later. Nothing
-is on PyPI yet. To build from source you need a Rust toolchain:
+```bash
+pip install prima-lp       # or: uv add prima-lp
+```
+
+Wheels for Linux (x86_64, aarch64), macOS (arm64, x86_64) and Windows (x64). They use the
+stable ABI, so one wheel per platform serves CPython 3.10 and later. NumPy and SciPy come with
+it.
+
+## Building from source
+
+You need a Rust toolchain:
 
 ```bash
 cd rust/prima-py

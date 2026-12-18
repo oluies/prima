@@ -83,7 +83,7 @@ dependency bump is not evidence about the bump unless both measurements came
 from the same machine. The bound is enforced by
 `OracleAgreementSuite`, which fails if the worst gap exceeds 1e-8.
 
-Regenerate with `sbt "primaValidation/Test/runMain org.noaidi.prima.validation.Report"`.
+Regenerate with `sbt "primaValidation/Test/runMain io.github.oluies.prima.validation.Report"`.
 
 **Against Netlib.** `prima-mps` reads MPS; `prima-netlib` runs the standard LP
 corpus. This is the first oracle in the project independent of ojAlgo — every

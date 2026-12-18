@@ -19,7 +19,7 @@ Beside the problem:
 Regenerate from the repository root:
 
 ```bash
-sbt "primaCore/Test/runMain org.noaidi.prima.FixtureExport fixtures/lp"
+sbt "primaCore/Test/runMain io.github.oluies.prima.FixtureExport fixtures/lp"
 ```
 
 ## `mps/`
@@ -30,6 +30,6 @@ gets different sums. demo12's MPS lives with its licence in
 `modules/prima-validation/src/test/resources/times/demo12/`.
 
 ```bash
-sbt "primaValidation/Test/runMain org.noaidi.prima.validation.MpsFixtureExport fixtures/mps \
+sbt "primaValidation/Test/runMain io.github.oluies.prima.validation.MpsFixtureExport fixtures/mps \
   fixtures/mps/tiny.mps modules/prima-validation/src/test/resources/times/demo12/demo12.mps.gz"
 ```

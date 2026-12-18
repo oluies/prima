@@ -26,7 +26,7 @@ cargo test
 | Kernel backends (`kernels`): float64 reference and float32, behind one `Kernels` trait | done, the float32 path takes Scala's single-precision steps bit for bit |
 | Mixed precision (`mixed_precision`): a float32 pass, then a warm-started float64 refinement | done, Scala's two passes, iterations and answer on every fixture |
 | Modelling layer (`model`): named variables, expressions with operators, constraints, duals in the caller's rows, maximisation | done, compiles Scala's problems bit for bit and reads back the same answers |
-| SIMD kernels | later, for parity |
+| SIMD kernels (`SimdKernels<LANES>`): the reductions widened to 2, 4 or 8 lanes, the rest the scalar arithmetic | done, held to Scala's answers within solver tolerance on every fixture (a reordered sum cannot match bits); opt-in, see `examples/simd_bench.rs` |
 
 ## Same path, not just the same answer
 

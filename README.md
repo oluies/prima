@@ -180,10 +180,11 @@ Scala reaches -- and `rust/prima-core/tests/conformance.rs` checks the Rust code
 
 So far: the sparse matrix, `LpProblem` and its builder, the MPS reader, KKT evaluation, scaling,
 the infeasibility certificates, restarted PDHG on float64 or float32 kernels, mixed precision,
-presolve with postsolve, branch-and-bound, and the modelling layer.
+presolve with postsolve, branch-and-bound, the modelling layer and SIMD kernels.
 On every fixture the Rust solver takes **exactly** the Scala one's path, the same iterations and
 restarts, and the MILP search the same tree, not merely the same answer; `rust/README.md` says
-what that took. The SIMD kernels come next.
+what that took. The SIMD kernels are there too, opt-in and held to Scala's answers within
+tolerance rather than bit for bit, since a widened sum adds in a different order.
 
 ```bash
 cd rust && cargo test

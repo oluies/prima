@@ -1,6 +1,7 @@
 //! The vector operations PDHG runs on, behind one interface, as the Scala `Kernels` trait has
-//! them: the float64 reference ([`F64Kernels`], the Scala `ScalaKernels`) and a float32
-//! backend ([`F32Kernels`], the Scala `Float32Kernels`).
+//! them: the float64 reference ([`F64Kernels`], the Scala `ScalaKernels`), a float32
+//! backend ([`F32Kernels`], the Scala `Float32Kernels`), and the reference with its
+//! reductions widened to SIMD lanes ([`SimdKernels`], the Scala `VectorKernels`).
 //!
 //! The float32 backend stands in for an accelerator without double precision. Vectors stay
 //! `f64` storage, but every value an operation produces is rounded to single precision, and
@@ -290,6 +291,155 @@ impl Kernels for F32Kernels {
     }
 }
 
+/// The float64 kernels with their reductions widened to `LANES` independent accumulators,
+/// the Scala `VectorKernels`.
+///
+/// What Scala widens and what it leaves, kept: `dot` and `squared_norm` -- the reductions,
+/// which no compiler will vectorise on its own because floating-point addition does not
+/// associate -- and `primal_step`. The rest is [`F64Kernels`], which a compiler vectorises
+/// already. Stable Rust has no portable SIMD type, but a fixed array of `LANES` accumulators
+/// updated lane by lane is the shape LLVM turns into vector instructions; `LANES` is a
+/// parameter so each width can be measured, as the Scala notes insist it must be.
+///
+/// **Not bit-identical to the scalar kernels**, by construction. A reduction into `LANES`
+/// partial sums adds in a different order: the lanes in order, `0` to `LANES - 1`, then the
+/// tail. Java leaves the order of `reduceLanes` unspecified and picks the lane count from the
+/// machine, so there is no single Scala answer to match bit for bit either; both are held to
+/// the scalar reference within a tolerance, and so is a whole solve. `primal_step` is
+/// bit-identical: its clamp is applied per lane in the scalar order.
+///
+/// **Opt-in, and measure before choosing a width.** `examples/simd_bench.rs` on an Apple
+/// Silicon machine (two doubles per hardware vector):
+///
+/// ```text
+///             reductions   whole solve   iterations
+/// scalar        1.00x        1.00x         5,184
+/// simd-2        1.82x        1.04x         5,184
+/// simd-4        1.83x        0.80x         6,912
+/// simd-8        4.36x        1.10x         5,184
+/// ```
+///
+/// The reductions are genuinely faster -- more independent accumulators hide the latency of
+/// a floating-point add even where the hardware holds two lanes -- but a solve is dominated by
+/// the scalar sparse products, and a reordered sum can lengthen PDHG's path: four lanes took
+/// a third more iterations here, as the Scala notes record four lanes doing on `scigrid-de`
+/// (18,624 against 14,848). So nothing selects this by default.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SimdKernels<const LANES: usize>;
+
+impl<const LANES: usize> SimdKernels<LANES> {
+    /// `sum of x[i] * y[i]` in `LANES` partial sums, the lanes added in order, then the tail.
+    fn reduce(x: &[f64], y: &[f64]) -> f64 {
+        let mut acc = [0.0f64; LANES];
+        let (xs, xt) = x.as_chunks::<LANES>();
+        let (ys, yt) = y.as_chunks::<LANES>();
+        for (a, b) in xs.iter().zip(ys) {
+            for j in 0..LANES {
+                // A separate multiply and add, not `mul_add`: the scalar reference does them
+                // separately, and the tolerance it is held to is for reordering, not for that.
+                acc[j] += a[j] * b[j];
+            }
+        }
+        let mut sum = 0.0;
+        for v in acc {
+            sum += v;
+        }
+        for (a, b) in xt.iter().zip(yt) {
+            sum += a * b;
+        }
+        sum
+    }
+}
+
+impl<const LANES: usize> Kernels for SimdKernels<LANES> {
+    fn name(&self) -> &'static str {
+        match LANES {
+            2 => "simd-2",
+            4 => "simd-4",
+            8 => "simd-8",
+            _ => "simd",
+        }
+    }
+
+    fn supports_float64(&self) -> bool {
+        true
+    }
+
+    fn upload(&self, data: &[f64]) -> Vec<f64> {
+        F64Kernels.upload(data)
+    }
+
+    fn upload_matrix(&self, m: &SparseMatrix) -> SparseMatrix {
+        F64Kernels.upload_matrix(m)
+    }
+
+    /// Scalar, for the reason the Scala notes measure: a CSR row is a gather, bound by the
+    /// memory it walks, and widening its arithmetic does not move that bound.
+    fn spmv(&self, a: &SparseMatrix, x: &[f64], out: &mut [f64]) {
+        F64Kernels.spmv(a, x, out);
+    }
+
+    fn axpby(&self, alpha: f64, x: &[f64], beta: f64, y: &[f64], out: &mut [f64]) {
+        F64Kernels.axpby(alpha, x, beta, y, out);
+    }
+
+    fn axpby_into(&self, alpha: f64, x: &[f64], beta: f64, y: &mut [f64]) {
+        F64Kernels.axpby_into(alpha, x, beta, y);
+    }
+
+    fn scale(&self, alpha: f64, x: &[f64], out: &mut [f64]) {
+        F64Kernels.scale(alpha, x, out);
+    }
+
+    fn dot(&self, x: &[f64], y: &[f64]) -> f64 {
+        Self::reduce(x, y)
+    }
+
+    fn squared_norm(&self, x: &[f64]) -> f64 {
+        Self::reduce(x, x)
+    }
+
+    /// Lane by lane in fixed-size chunks, so the compiler can widen it; per element it is
+    /// exactly the scalar step and clamp, so the result is bit-identical.
+    fn primal_step(
+        &self,
+        x: &[f64],
+        kty: &[f64],
+        cost: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        tau: f64,
+        out: &mut [f64],
+    ) {
+        let n = out.len();
+        let bound = n - n % LANES;
+        let mut i = 0;
+        while i < bound {
+            for j in i..i + LANES {
+                let step = x[j] - tau * (cost[j] - kty[j]);
+                out[j] = clamp(step, lower[j], upper[j]);
+            }
+            i += LANES;
+        }
+        for j in bound..n {
+            let step = x[j] - tau * (cost[j] - kty[j]);
+            out[j] = clamp(step, lower[j], upper[j]);
+        }
+    }
+
+    fn dual_step(
+        &self,
+        y: &[f64],
+        kx_bar: &[f64],
+        rhs: &[f64],
+        sigma: f64,
+        num_equalities: usize,
+        out: &mut [f64],
+    ) {
+        F64Kernels.dual_step(y, kx_bar, rhs, sigma, num_equalities, out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +469,75 @@ mod tests {
             k.axpby_into(0.25, &x, 1.0, &mut y2);
             assert_eq!(out.map(f64::to_bits), y2.map(f64::to_bits), "{}", k.name());
         }
+    }
+
+    /// A deterministic sequence spread over several magnitudes and both signs.
+    fn values(n: usize, seed: u64) -> Vec<f64> {
+        let mut state = seed;
+        (0..n)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let u = (state >> 11) as f64 / (1u64 << 53) as f64;
+                (u - 0.5) * 10f64.powi((state % 7) as i32 - 3)
+            })
+            .collect()
+    }
+
+    fn check_lanes<const L: usize>() {
+        let simd = SimdKernels::<L>;
+        for n in [0, 1, L - 1, L, L + 1, 2 * L + 3, 1000, 1001] {
+            let (x, y) = (values(n, 1 + n as u64), values(n, 99 + n as u64));
+            // Reordering a sum of n products moves it by at most about n ulps of the sum of
+            // their magnitudes; that is the whole difference allowed, and nothing more.
+            let magnitude: f64 = x.iter().zip(&y).map(|(a, b)| (a * b).abs()).sum();
+            let bound = (n as f64 + 1.0) * f64::EPSILON * magnitude;
+            let (d, r) = (simd.dot(&x, &y), F64Kernels.dot(&x, &y));
+            assert!((d - r).abs() <= bound, "simd-{L} dot at n={n}: {d} vs {r}");
+            let (q, rq) = (simd.squared_norm(&x), F64Kernels.squared_norm(&x));
+            let mq: f64 = x.iter().map(|v| v * v).sum();
+            assert!(
+                (q - rq).abs() <= (n as f64 + 1.0) * f64::EPSILON * mq,
+                "simd-{L} norm at n={n}"
+            );
+
+            // Everything else is the scalar arithmetic per element, so it is held exactly --
+            // the primal step's clamp included, with infinite and inverted boxes in it.
+            let lower: Vec<f64> = (0..n)
+                .map(|i| match i % 4 {
+                    0 => f64::NEG_INFINITY,
+                    1 => -0.1,
+                    2 => 0.2,
+                    _ => 0.0,
+                })
+                .collect();
+            let upper: Vec<f64> = (0..n)
+                .map(|i| match i % 4 {
+                    0 => f64::INFINITY,
+                    1 => 0.1,
+                    2 => 0.1,
+                    _ => 0.0,
+                })
+                .collect();
+            let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
+            simd.primal_step(&x, &y, &x, &lower, &upper, 0.37, &mut a);
+            F64Kernels.primal_step(&x, &y, &x, &lower, &upper, 0.37, &mut b);
+            let bits = |v: &[f64]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&a), bits(&b), "simd-{L} primal_step at n={n}");
+            simd.dual_step(&x, &y, &x, 0.37, n / 2, &mut a);
+            F64Kernels.dual_step(&x, &y, &x, 0.37, n / 2, &mut b);
+            assert_eq!(bits(&a), bits(&b), "simd-{L} dual_step at n={n}");
+            simd.axpby(0.3, &x, -1.7, &y, &mut a);
+            F64Kernels.axpby(0.3, &x, -1.7, &y, &mut b);
+            assert_eq!(bits(&a), bits(&b), "simd-{L} axpby at n={n}");
+        }
+    }
+
+    #[test]
+    fn simd_reductions_agree_within_rounding_and_the_rest_exactly() {
+        check_lanes::<2>();
+        check_lanes::<4>();
+        check_lanes::<8>();
     }
 }

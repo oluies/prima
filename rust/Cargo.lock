@@ -217,7 +217,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "prima-core"
+name = "prima-lp"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -231,7 +231,7 @@ name = "prima-py"
 version = "0.1.0"
 dependencies = [
  "numpy",
- "prima-core",
+ "prima-lp",
  "pyo3",
 ]
 
@@ -240,7 +240,7 @@ name = "prima-wasm"
 version = "0.1.0"
 dependencies = [
  "js-sys",
- "prima-core",
+ "prima-lp",
  "wasm-bindgen",
 ]
 

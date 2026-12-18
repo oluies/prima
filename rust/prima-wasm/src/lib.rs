@@ -5,15 +5,15 @@
 //! the rest at least `b`, `x` in its box, `A` in CSR -- and a plain object of `Float64Array`s
 //! goes back. `js/index.js` turns a `linprog`-style call into that form.
 //!
-//! Input is checked by `prima_core`'s non-panicking checks and a failure thrown as an `Error`:
+//! Input is checked by `prima_lp`'s non-panicking checks and a failure thrown as an `Error`:
 //! a panic inside WebAssembly aborts the module rather than throwing anything a caller can catch.
 //!
 //! A solve runs to completion on the thread that called it. In a browser, call it from a Web
 //! Worker; there is no interrupt, so `timeLimit` is the way to bound one.
 
 use js_sys::{Float64Array, Object, Reflect};
-use prima_core::milp::{self, BnbParams};
-use prima_core::{LpProblem, LpSolution, PdhgParams, presolve};
+use prima_lp::milp::{self, BnbParams};
+use prima_lp::{LpProblem, LpSolution, PdhgParams, presolve};
 use wasm_bindgen::prelude::*;
 
 fn widen(a: &[u32]) -> Vec<usize> {
@@ -129,13 +129,13 @@ pub fn solve_lp(
     let params =
         lp_params(eps_abs, eps_rel, max_iterations, time_limit).map_err(|e| JsError::new(&e))?;
     if !presolve {
-        return Ok(lp_result(&prima_core::solve(&p, &params)));
+        return Ok(lp_result(&prima_lp::solve(&p, &params)));
     }
     let r = presolve::presolve(&p);
     Ok(match r.proven_status() {
         // Settled by presolve alone: a status and nothing else.
         Some(status) => object(&[("status", status.name().into())]),
-        None => lp_result(&r.restore(&prima_core::solve(r.reduced(), &params))),
+        None => lp_result(&r.restore(&prima_lp::solve(r.reduced(), &params))),
     })
 }
 

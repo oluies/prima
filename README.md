@@ -3,6 +3,7 @@
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.oluies/prima-core_3?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.oluies)
 [![PyPI](https://img.shields.io/pypi/v/prima-lp?label=PyPI)](https://pypi.org/project/prima-lp/)
 [![npm](https://img.shields.io/npm/v/prima-lp?label=npm)](https://www.npmjs.com/package/prima-lp)
+[![crates.io](https://img.shields.io/crates/v/prima-lp?label=crates.io)](https://crates.io/crates/prima-lp)
 
 A first-order linear programming solver: restarted PDHG (the PDLP family) with presolve, duals
 and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with a Rust port in
@@ -39,7 +40,7 @@ The latest release is **0.1.0** (2026-12-18), published from one tag to all thre
 | Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.1.0` |
 | Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.1.0` |
 | JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.1.0` |
-| Rust | not on crates.io; a git dependency | tag `v0.1.0` |
+| Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.1"` |
 
 ### Scala, from Maven Central
 
@@ -103,16 +104,15 @@ npm install prima-lp
 Node 20 or later, or any browser with WebAssembly; call `await init()` once before solving.
 See [JavaScript](#javascript).
 
-### Rust, from git
-
-Not on crates.io yet. Cargo takes it straight from this repository:
+### Rust, from crates.io
 
 ```toml
 [dependencies]
-prima-core = { git = "https://github.com/oluies/prima", tag = "v0.1.0" }
+prima-lp = "0.1"     # or: cargo add prima-lp
 ```
 
-See [Rust](#rust).
+It imports as `prima_lp`. One dependency, `libm`, and it builds for `wasm32-unknown-unknown`
+too. See [Rust](#rust).
 
 ## Using it
 
@@ -190,9 +190,9 @@ tolerance rather than bit for bit, since a widened sum adds in a different order
 cd rust && cargo test
 ```
 
-It is not on crates.io: `prima-core` and `prima` are taken there, and publishing waits on
-choosing a name (`prima-lp`, the name the Python and npm packages use, is free). Until then
-Cargo takes it from this repository, as [Installing](#rust-from-git) shows.
+It is on crates.io as [`prima-lp`](https://crates.io/crates/prima-lp) (`prima-core` and `prima`
+were taken), imported as `prima_lp`; the directory keeps its name. Its documentation is on
+[docs.rs](https://docs.rs/prima-lp).
 
 ## Python
 

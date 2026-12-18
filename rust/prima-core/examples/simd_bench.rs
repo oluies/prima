@@ -8,8 +8,8 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use prima_core::kernels::{F64Kernels, Kernels, SimdKernels};
-use prima_core::{LpBuilder, PdhgParams, pdhg};
+use prima_lp::kernels::{F64Kernels, Kernels, SimdKernels};
+use prima_lp::{LpBuilder, PdhgParams, pdhg};
 
 fn values(n: usize, seed: u64) -> Vec<f64> {
     let mut s = seed;
@@ -36,7 +36,7 @@ fn time_reductions(k: &dyn Kernels, x: &[f64], y: &[f64]) -> f64 {
 }
 
 /// A random feasible LP: `rows` inequality rows with `per_row` nonzeros over `cols` columns.
-fn random_lp(rows: usize, cols: usize, per_row: usize) -> prima_core::LpProblem {
+fn random_lp(rows: usize, cols: usize, per_row: usize) -> prima_lp::LpProblem {
     let mut b = LpBuilder::new(cols);
     let costs = values(cols, 7);
     let x0: Vec<f64> = values(cols, 8).iter().map(|v| v + 0.5).collect();

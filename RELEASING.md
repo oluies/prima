@@ -1,12 +1,13 @@
 # Releasing
 
-One tag publishes everything. Pushing `vX.Y.Z` runs three workflows:
+One tag publishes everything. Pushing `vX.Y.Z` runs four workflows:
 
 | Workflow | Publishes | To | Credentials |
 | --- | --- | --- | --- |
 | `release.yml` | `prima-core`, `prima-model`, `prima-mps` (JVM and Scala.js), `prima-zio`, `prima-ojalgo` | Maven Central, group `io.github.oluies` | four repository secrets |
 | `release-python.yml` | `prima-lp`: wheels for Linux (x86_64, aarch64), macOS (arm64, x86_64) and Windows (x64), plus the sdist | PyPI | trusted publishing, no secret |
 | `release-npm.yml` | `prima-lp`, the WebAssembly build | npm, with provenance | trusted publishing, no secret |
+| `release-crates.yml` | `prima-lp`, the Rust crate | crates.io | trusted publishing, no secret |
 
 They run independently. If one fails, the others are unaffected; fix the cause and re-run
 that workflow from the Actions tab, on the same tag.
@@ -88,12 +89,37 @@ tag's npm job passes without publishing twice.
 Until step 3 is done, `release-npm.yml` fails at the publish step. That is harmless: the
 other two registries are unaffected.
 
+### crates.io
+
+crates.io, like npm, lets a crate configure a trusted publisher only once it exists, so the
+first version goes up by hand:
+
+1. Sign in at <https://crates.io> with GitHub and verify an email address under *Account
+   Settings*. Create an API token there with the `publish-new` scope, and run `cargo login`,
+   pasting the token when asked.
+2. Publish 0.1.0 from your machine:
+
+   ```bash
+   cd rust
+   cargo test -p prima-lp
+   cargo publish -p prima-lp
+   ```
+
+3. On crates.io, open the crate: *Settings -> Trusted Publishing -> Add*: GitHub, owner
+   `oluies`, repository `prima`, workflow `release-crates.yml`, environment `crates`. Then
+   delete the API token from step 1; nothing needs it after this.
+4. In this repository, create an environment named `crates`, as for PyPI.
+
+`release-crates.yml` skips a version crates.io already has, so a tag naming the version
+published by hand passes rather than failing.
+
 ## Each release
 
 1. **Pick the version** (semantic versioning; `0.x` while the API settles) and set it in the two
    files the tag is checked against:
    - `rust/prima-py/Cargo.toml`: `version = "X.Y.Z"` (the Python wheels take theirs from here)
    - `rust/prima-wasm/js/package.json`: `"version": "X.Y.Z"`
+   - `rust/prima-core/Cargo.toml`: `version = "X.Y.Z"` (the Rust crate)
 
    The Scala version needs no edit: sbt-dynver reads it from the tag.
 2. **Merge that** through a pull request as usual, so `main` is green with the new version.
@@ -105,7 +131,7 @@ other two registries are unaffected.
    git push origin vX.Y.Z
    ```
 
-4. **Watch** the three workflows under *Actions*, and approve the `pypi` and `npm`
+4. **Watch** the four workflows under *Actions*, and approve the `pypi`, `npm` and `crates`
    environments if you gave them reviewers. If a tag doesn't match its file, that workflow
    stops before building anything. Delete the tag (`git push origin :vX.Y.Z`), fix the file,
    and tag again.
@@ -116,6 +142,7 @@ other two registries are unaffected.
    cs resolve io.github.oluies:prima-core_3:X.Y.Z
    uvx --from prima-lp==X.Y.Z python -c "import prima_lp; print(prima_lp.linprog(c=[1], bounds=(0, 1)).status)"
    npm view prima-lp@X.Y.Z dist.tarball
+   cargo info prima-lp@X.Y.Z
    ```
 
 6. **Draft a GitHub release** from the tag (`gh release create vX.Y.Z --generate-notes`) if you
@@ -126,8 +153,6 @@ release is fixed by publishing the next patch version, not by re-tagging.
 
 ## Not published
 
-- **The Rust crates.** `prima-core` and `prima` are taken on crates.io, so publishing would
-  need a new crate name first, such as `prima-lp`.
 - **`prima-ortools`.** Its native libraries are per platform.
 - **`prima-validation`, `prima-netlib`, `prima-cyfra` and `prima-examples`.** These are tests
   and examples, not libraries.

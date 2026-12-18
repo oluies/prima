@@ -27,3 +27,9 @@ pub use pdhg::{LpSolution, PdhgParams, SolveStatus, WarmStart, solve};
 pub use presolve::{PresolveResult, presolve};
 pub use problem::{LpBuilder, LpProblem};
 pub use sparse::SparseMatrix;
+
+/// The crate README's examples, compiled and run as doctests, so the page crates.io shows
+/// cannot drift from the API it describes.
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;

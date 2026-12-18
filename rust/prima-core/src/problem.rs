@@ -40,6 +40,84 @@ impl LpProblem {
     }
 }
 
+impl LpProblem {
+    /// A problem from its parts, the matrix in CSR, checked: the error says what is wrong
+    /// rather than a panic further in. The language bindings build their problems here.
+    ///
+    /// Duplicate entries in a row are summed and exact zeros dropped, as
+    /// [`SparseMatrix::from_triplets`] does; column indices need not be sorted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_csr(
+        objective: Vec<f64>,
+        objective_offset: f64,
+        indptr: &[usize],
+        indices: &[usize],
+        values: &[f64],
+        rhs: Vec<f64>,
+        num_equalities: usize,
+        lower: Vec<f64>,
+        upper: Vec<f64>,
+    ) -> Result<LpProblem, String> {
+        let (n, m) = (objective.len(), rhs.len());
+        if lower.len() != n || upper.len() != n {
+            return Err(format!(
+                "bounds have {} and {} entries for {n} variables",
+                lower.len(),
+                upper.len()
+            ));
+        }
+        if num_equalities > m {
+            return Err(format!("{num_equalities} equalities among {m} rows"));
+        }
+        if !objective_offset.is_finite() || objective.iter().any(|v| !v.is_finite()) {
+            return Err("the objective is not finite".into());
+        }
+        if rhs.iter().any(|v| !v.is_finite()) {
+            return Err("the right-hand side is not finite".into());
+        }
+        for (j, (&l, &u)) in lower.iter().zip(&upper).enumerate() {
+            if l.is_nan() || u.is_nan() || l > u || l == f64::INFINITY || u == f64::NEG_INFINITY {
+                return Err(format!(
+                    "variable {j} has an empty or invalid box [{l}, {u}]"
+                ));
+            }
+        }
+        if indptr.len() != m + 1 || indptr[0] != 0 || indices.len() != values.len() {
+            return Err(
+                "the matrix is not CSR with one pointer per row and one more, starting at 0".into(),
+            );
+        }
+        let mut triplets = Vec::with_capacity(values.len());
+        for r in 0..m {
+            let (start, end) = (indptr[r], indptr[r + 1]);
+            if start > end || end > values.len() {
+                return Err(format!(
+                    "row {r}'s pointers [{start}, {end}) are out of order or range"
+                ));
+            }
+            for k in start..end {
+                let (c, v) = (indices[k], values[k]);
+                if c >= n {
+                    return Err(format!("row {r} has column {c}, outside [0, {n})"));
+                }
+                if !v.is_finite() {
+                    return Err(format!("the entry at ({r}, {c}) is not finite"));
+                }
+                triplets.push((r, c, v));
+            }
+        }
+        Ok(LpProblem {
+            objective,
+            objective_offset,
+            constraint_matrix: SparseMatrix::from_triplets(m, n, triplets),
+            rhs,
+            num_equalities,
+            lower,
+            upper,
+        })
+    }
+}
+
 /// Where a row the caller added ended up in the canonical problem.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowExpansion {
@@ -224,5 +302,60 @@ impl LpBuilder {
             upper: self.upper.clone(),
         };
         (problem, expansions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `x + y >= 1` over two columns in `[0, inf)`, with the given changes.
+    fn csr(
+        indptr: &[usize],
+        indices: &[usize],
+        values: &[f64],
+        lower: Vec<f64>,
+    ) -> Result<LpProblem, String> {
+        LpProblem::from_csr(
+            vec![1.0, 1.0],
+            0.0,
+            indptr,
+            indices,
+            values,
+            vec![1.0],
+            0,
+            lower,
+            vec![f64::INFINITY; 2],
+        )
+    }
+
+    #[test]
+    fn from_csr_builds_what_it_is_given() {
+        let p = csr(&[0, 2], &[1, 0], &[2.0, 3.0], vec![0.0, 0.0]).unwrap();
+        // Unsorted columns are sorted, as from_triplets does.
+        assert_eq!(p.constraint_matrix.col_indices, vec![0, 1]);
+        assert_eq!(p.constraint_matrix.values, vec![3.0, 2.0]);
+    }
+
+    #[test]
+    fn from_csr_reports_rather_than_panics() {
+        let ok = vec![0.0, 0.0];
+        let cases: [(Result<LpProblem, String>, &str); 5] = [
+            (csr(&[0, 1], &[2], &[1.0], ok.clone()), "outside [0, 2)"),
+            (csr(&[0, 1], &[0], &[f64::NAN], ok.clone()), "not finite"),
+            (
+                csr(&[0, 3], &[0], &[1.0], ok.clone()),
+                "out of order or range",
+            ),
+            (csr(&[1, 1], &[0], &[1.0], ok.clone()), "not CSR"),
+            (
+                csr(&[0, 1], &[0], &[1.0], vec![0.0, f64::INFINITY]),
+                "empty or invalid box",
+            ),
+        ];
+        for (got, want) in cases {
+            let e = got.expect_err(want);
+            assert!(e.contains(want), "{e:?} should mention {want:?}");
+        }
     }
 }

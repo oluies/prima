@@ -15,7 +15,7 @@
 //! arithmetic (Java `min`, `max` and `round` included), so on the same problem the two explore
 //! the same nodes and return the same bits; `tests/conformance.rs` holds them to that.
 
-use std::time::Instant;
+use crate::clock::Instant;
 
 use crate::pdhg::{self, LpSolution, PdhgParams, SolveStatus, WarmStart};
 use crate::problem::LpProblem;

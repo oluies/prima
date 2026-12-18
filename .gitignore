@@ -19,3 +19,5 @@ rust/prima-py/.venv/
 rust/prima-py/pytest.log
 __pycache__/
 *.so
+rust/prima-wasm/js/node-test.log
+rust/prima-wasm/js/node_modules/

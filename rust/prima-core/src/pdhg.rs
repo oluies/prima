@@ -7,7 +7,7 @@
 //! the current point or the average, and a primal weight rebalanced at each restart. Termination
 //! is judged on the original problem, not the scaled one.
 
-use std::time::Instant;
+use crate::clock::Instant;
 
 use crate::certificates;
 use crate::kkt::{self, KktError};
@@ -78,41 +78,57 @@ impl Default for PdhgParams {
 
 impl PdhgParams {
     /// Check the parameters, as the Scala case class does on construction.
+    ///
+    /// # Panics
+    /// With the first problem [`check`](Self::check) finds.
     pub fn validate(&self) {
-        assert!(
+        if let Err(e) = self.check() {
+            panic!("{e}");
+        }
+    }
+
+    /// The first thing wrong with the parameters, for a caller that reports rather than panics.
+    pub fn check(&self) -> Result<(), String> {
+        let fail = |ok: bool, msg: String| if ok { Ok(()) } else { Err(msg) };
+        fail(
             self.eps_abs >= 0.0,
-            "eps_abs must be non-negative, got {}",
-            self.eps_abs
-        );
-        assert!(
+            format!("eps_abs must be non-negative, got {}", self.eps_abs),
+        )?;
+        fail(
             self.eps_rel >= 0.0,
-            "eps_rel must be non-negative, got {}",
-            self.eps_rel
-        );
-        assert!(self.max_iterations > 0, "max_iterations must be positive");
-        assert!(
+            format!("eps_rel must be non-negative, got {}", self.eps_rel),
+        )?;
+        fail(
+            self.max_iterations > 0,
+            "max_iterations must be positive".into(),
+        )?;
+        fail(
             self.evaluation_frequency > 0,
-            "evaluation_frequency must be positive"
-        );
-        assert!(
+            "evaluation_frequency must be positive".into(),
+        )?;
+        fail(
             (0.0..=1.0).contains(&self.primal_weight_smoothing),
-            "primal_weight_smoothing must lie in [0, 1], got {}",
-            self.primal_weight_smoothing
-        );
-        assert!(
+            format!(
+                "primal_weight_smoothing must lie in [0, 1], got {}",
+                self.primal_weight_smoothing
+            ),
+        )?;
+        fail(
             self.restart_sufficient_reduction > 0.0
                 && self.restart_sufficient_reduction <= self.restart_necessary_reduction,
-            "restart_sufficient_reduction must be positive and no greater than restart_necessary_reduction"
-        );
-        assert!(
+            "restart_sufficient_reduction must be positive and no greater than restart_necessary_reduction".into(),
+        )?;
+        fail(
             self.restart_artificial_fraction > 0.0 && self.restart_artificial_fraction <= 1.0,
-            "restart_artificial_fraction must lie in (0, 1], got {}",
-            self.restart_artificial_fraction
-        );
-        assert!(
+            format!(
+                "restart_artificial_fraction must lie in (0, 1], got {}",
+                self.restart_artificial_fraction
+            ),
+        )?;
+        fail(
             self.infeasibility_tolerance >= 0.0,
-            "infeasibility_tolerance must be non-negative"
-        );
+            "infeasibility_tolerance must be non-negative".into(),
+        )
     }
 }
 
@@ -745,5 +761,21 @@ impl<'a> Solve<'a> {
             final_step_size: self.step_size,
             final_primal_weight: self.primal_weight,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_reports_what_validate_would_panic_on() {
+        assert!(PdhgParams::default().check().is_ok());
+        let bad = PdhgParams {
+            max_iterations: 0,
+            ..PdhgParams::default()
+        };
+        assert_eq!(bad.check().unwrap_err(), "max_iterations must be positive");
+        assert!(std::panic::catch_unwind(|| bad.validate()).is_err());
     }
 }

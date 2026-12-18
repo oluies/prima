@@ -2,8 +2,9 @@
 
 A first-order linear programming solver: restarted PDHG (the PDLP family) with presolve, duals
 and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with a Rust port in
-[`rust/`](rust/) held to the Scala implementation bit for bit, and Python bindings over the Rust
-port ([`prima-lp`](rust/prima-py/)).
+[`rust/`](rust/) held to the Scala implementation bit for bit. Over the Rust port sit Python
+bindings ([`rust/prima-py`](rust/prima-py/)) and a WebAssembly build for JavaScript
+([`rust/prima-wasm`](rust/prima-wasm/js/)), both published as `prima-lp`.
 
 Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
 moved here with its git history. The packages are still `org.noaidi.prima`, `org.noaidi.prima.*`
@@ -39,8 +40,8 @@ libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
 libraryDependencies += "io.github.oluies" % "prima-core_sjs1_3" % "<version>"
 ```
 
-The Rust crate and the Python package are not published either; see [Rust](#rust) and
-[Python](#python).
+The Rust crate and the Python and JavaScript packages are not published either; see
+[Rust](#rust), [Python](#python) and [JavaScript](#javascript).
 
 A dispatch problem in the modelling layer, with the price the load sets:
 
@@ -135,11 +136,31 @@ CPython 3.10 and later. The solve releases the interpreter and stops on Ctrl-C. 
 it against scipy's HiGHS, and on the shared fixtures they require Scala's exact bits.
 `rust/prima-py/README.md` has the details. It is not on PyPI yet.
 
+## JavaScript
+
+`rust/prima-wasm` compiles the Rust port to WebAssembly, and `rust/prima-wasm/js` is an npm
+package, also `prima-lp`, with the same `linprog` as the Python one. It runs in Node 20+ and in
+browsers, and the module is about 125 KB.
+
+```js
+import { init, linprog } from "prima-lp";
+
+await init();
+const res = linprog({ c: [30, 60], A_eq: [[1, 1]], b_eq: [120], bounds: [[0, 100], [0, 50]] });
+res.eqlinMarginals;   // Float64Array [60.0000000000...]
+```
+
+A solve blocks the thread that calls it, so in a browser it belongs in a Web Worker. On the
+shared fixtures the WebAssembly build reaches Scala's bits too: WebAssembly's floating point is
+IEEE 754 throughout, and the solver's only transcendental function is fdlibm's `pow` in pure
+Rust. The `clock` module swaps `std::time::Instant`, which panics on `wasm32-unknown-unknown`,
+for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. It is not on npm yet.
+
 ## Contributing
 
 `main` is protected: changes arrive as pull requests, and the CI checks -- the source checks,
-the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job and the Python job on
-3.10 and 3.15 -- have to pass before one merges. The JDK 28 early-access leg reports without gating.
+the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job on 3.10
+and 3.15, and the JavaScript job on Node 20 and 26 -- have to pass before one merges. The JDK 28 early-access leg reports without gating.
 
 ## Licence
 

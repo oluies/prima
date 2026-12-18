@@ -49,6 +49,27 @@ pub fn min(a: f64, b: f64) -> f64 {
     }
 }
 
+/// `java.lang.Math.round(double)` as a double: the nearest whole number with ties towards
+/// positive infinity, NaN to zero, and anything beyond `Long`'s range clamped to its ends.
+///
+/// Not `f64::round`, which breaks ties away from zero: Java rounds -2.5 to -2, Rust to -3.
+pub fn java_round(x: f64) -> f64 {
+    const LONG_MAX: f64 = 9_223_372_036_854_775_807.0; // rounds to 2^63
+    const LONG_MIN: f64 = -9_223_372_036_854_775_808.0;
+    if x.is_nan() {
+        return 0.0;
+    }
+    if x >= LONG_MAX {
+        return LONG_MAX;
+    }
+    if x <= LONG_MIN {
+        return LONG_MIN;
+    }
+    let f = x.floor();
+    // Exact: `x - floor(x)` is representable for every finite x.
+    if x - f < 0.5 { f } else { f + 1.0 }
+}
+
 /// `java.lang.Math.max`: NaN if either argument is NaN, and `0.0` above `-0.0`.
 pub fn max(a: f64, b: f64) -> f64 {
     if a.is_nan() {

@@ -1,0 +1,17 @@
+{
+  "name": "best-two-of-three",
+  "rows": 1,
+  "cols": 3,
+  "num_equalities": 0,
+  "objective": [-3.0,-2.0,-4.0],
+  "objective_offset": 0.0,
+  "rhs": [-2.0],
+  "lower": [0.0,0.0,0.0],
+  "upper": [1.0,1.0,1.0],
+  "row_ptr": [0,3],
+  "col_indices": [0,1,2],
+  "values": [-1.0,-1.0,-1.0],
+  "integers": [0,1,2],
+  "params": {"eps_abs": 1.0E-9, "eps_rel": 1.0E-9, "max_iterations": 100000, "integrality_tolerance": 1.0E-6, "gap_abs": 1.0E-6, "gap_rel": 1.0E-6, "pruning_safety_factor": 10.0, "max_nodes": 100000, "warm_start": true},
+  "scala": {"status": "Optimal", "objective": -7.0, "best_bound": -7.0, "nodes": 1, "unproven": 0, "primal": [1.0,0.0,1.0]}
+}

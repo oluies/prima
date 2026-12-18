@@ -1,7 +1,8 @@
 //! The Rust core against what the Scala implementation exported to `../fixtures`.
 //!
 //! Regenerate the fixtures from the repository root with
-//! `sbt "primaCore/Test/runMain org.noaidi.prima.FixtureExport fixtures/lp"` and
+//! `sbt "primaCore/Test/runMain org.noaidi.prima.FixtureExport fixtures/lp"`,
+//! `sbt "primaCore/Test/runMain org.noaidi.prima.MilpFixtureExport fixtures/milp"` and
 //! `sbt "primaValidation/Test/runMain org.noaidi.prima.validation.MpsFixtureExport fixtures/mps ..."`.
 
 use std::fs;
@@ -53,8 +54,12 @@ fn problem(d: &Value) -> LpProblem {
 }
 
 fn lp_fixtures() -> Vec<(String, Value)> {
-    let mut out: Vec<_> = fs::read_dir(repo().join("fixtures/lp"))
-        .expect("fixtures/lp is missing")
+    fixtures_in("fixtures/lp")
+}
+
+fn fixtures_in(dir: &str) -> Vec<(String, Value)> {
+    let mut out: Vec<_> = fs::read_dir(repo().join(dir))
+        .unwrap_or_else(|e| panic!("{dir} is missing: {e}"))
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .map(|p| {
@@ -511,4 +516,76 @@ fn presolve_then_restore_takes_scalas_path_and_answer() {
         checked += 1;
     }
     assert!(checked >= 23, "only {checked} restored solutions compared");
+}
+
+/// A MILP objective or bound: a number when finite, else `"Infinity"`, `"-Infinity"` or `"NaN"`.
+fn signed(v: &Value) -> f64 {
+    match v {
+        Value::String(s) if s == "Infinity" => f64::INFINITY,
+        Value::String(s) if s == "-Infinity" => f64::NEG_INFINITY,
+        Value::String(s) if s == "NaN" => f64::NAN,
+        other => other.as_f64().unwrap(),
+    }
+}
+
+#[test]
+fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
+    let fixtures = fixtures_in("fixtures/milp");
+    assert!(
+        fixtures.len() >= 14,
+        "only {} MILP fixtures found",
+        fixtures.len()
+    );
+    for (name, d) in &fixtures {
+        let p = &d["params"];
+        let params = prima_core::BnbParams {
+            lp: prima_core::PdhgParams {
+                eps_abs: p["eps_abs"].as_f64().unwrap(),
+                eps_rel: p["eps_rel"].as_f64().unwrap(),
+                max_iterations: p["max_iterations"].as_u64().unwrap() as usize,
+                ..Default::default()
+            },
+            integrality_tolerance: p["integrality_tolerance"].as_f64().unwrap(),
+            gap_abs: p["gap_abs"].as_f64().unwrap(),
+            gap_rel: p["gap_rel"].as_f64().unwrap(),
+            pruning_safety_factor: p["pruning_safety_factor"].as_f64().unwrap(),
+            max_nodes: p["max_nodes"].as_u64().unwrap() as usize,
+            time_limit_millis: None,
+            warm_start: p["warm_start"].as_bool().unwrap(),
+        };
+        let s = prima_core::milp::solve(&problem(d), &usizes(&d["integers"]), &params);
+        let want = &d["scala"];
+        assert_eq!(
+            s.status.name(),
+            want["status"].as_str().unwrap(),
+            "{name}: status"
+        );
+        // The path: the same tree, node for node.
+        assert_eq!(
+            (s.nodes_explored as u64, s.unproven_nodes as u64),
+            (
+                want["nodes"].as_u64().unwrap(),
+                want["unproven"].as_u64().unwrap()
+            ),
+            "{name}: nodes explored, unproven"
+        );
+        assert_bits(
+            name,
+            "objective",
+            &[s.objective_value],
+            &[signed(&want["objective"])],
+        );
+        assert_bits(
+            name,
+            "best_bound",
+            &[s.best_bound],
+            &[signed(&want["best_bound"])],
+        );
+        assert_bits(
+            name,
+            "primal",
+            &s.primal,
+            &floats(&want["primal"], f64::NAN),
+        );
+    }
 }

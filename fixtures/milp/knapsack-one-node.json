@@ -1,0 +1,17 @@
+{
+  "name": "knapsack-one-node",
+  "rows": 2,
+  "cols": 2,
+  "num_equalities": 0,
+  "objective": [-5.0,-4.0],
+  "objective_offset": 0.0,
+  "rhs": [-24.0,-6.0],
+  "lower": [0.0,0.0],
+  "upper": [10.0,10.0],
+  "row_ptr": [0,2,4],
+  "col_indices": [0,1,0,1],
+  "values": [-6.0,-4.0,-1.0,-2.0],
+  "integers": [0,1],
+  "params": {"eps_abs": 1.0E-9, "eps_rel": 1.0E-9, "max_iterations": 100000, "integrality_tolerance": 1.0E-6, "gap_abs": 1.0E-6, "gap_rel": 1.0E-6, "pruning_safety_factor": 10.0, "max_nodes": 1, "warm_start": true},
+  "scala": {"status": "NoSolutionFound", "objective": "Infinity", "best_bound": -21.000000072781173, "nodes": 1, "unproven": 0, "primal": []}
+}

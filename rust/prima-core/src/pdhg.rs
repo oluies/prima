@@ -176,7 +176,22 @@ pub fn solve_with(
     cancelled: &dyn Fn() -> bool,
 ) -> LpSolution {
     params.validate();
-    Solve::new(problem, params, warm_start, cancelled).run()
+    let scaled = scaling::scale(problem, &params.scaling);
+    Solve::new(problem, params, scaled, warm_start, cancelled).run()
+}
+
+/// As [`solve_with`], with the equilibration derived beforehand from the same matrix.
+pub(crate) fn solve_planned(
+    problem: &LpProblem,
+    params: &PdhgParams,
+    plan: &scaling::ScalingPlan,
+    warm_start: Option<&WarmStart>,
+) -> LpSolution {
+    params.validate();
+    Solve::new(problem, params, plan.apply_to(problem), warm_start, &|| {
+        false
+    })
+    .run()
 }
 
 /// Accepted steps before the step size is taken regardless of the curvature limit.
@@ -305,12 +320,12 @@ impl<'a> Solve<'a> {
     fn new(
         problem: &'a LpProblem,
         params: &'a PdhgParams,
+        scaled: ScaledProblem,
         warm_start: Option<&WarmStart>,
         cancelled: &'a dyn Fn() -> bool,
     ) -> Self {
         let n = problem.num_variables();
         let m = problem.num_constraints();
-        let scaled = scaling::scale(problem, &params.scaling);
         let matrix_t = scaled.problem.constraint_matrix.transpose();
         let mut s = Solve {
             problem,

@@ -820,3 +820,36 @@ fn models_compile_and_solve_as_scalas_do() {
         );
     }
 }
+
+/// The SIMD kernels reorder two reductions, so they cannot take Scala's exact path; what they
+/// have to do is reach the same answer. Every fixture, at every lane count: the same status,
+/// and for an optimum the same objective to the solver's own tolerance.
+fn simd_solves_every_fixture<K: prima_core::kernels::Kernels>(k: &K) {
+    let params = fixture_params();
+    for (name, d) in lp_fixtures() {
+        let want = &d["scala"];
+        let s = prima_core::pdhg::solve_on(&problem(&d), &params, k, None, &|| false);
+        assert_eq!(
+            s.status.name(),
+            want["status"].as_str().unwrap(),
+            "{} {name}: status",
+            k.name()
+        );
+        if s.status == prima_core::SolveStatus::Optimal {
+            let w = want["objective"].as_f64().unwrap();
+            assert!(
+                close(s.objective_value, w, 1e-7),
+                "{} {name}: objective {} against Scala's {w}",
+                k.name(),
+                s.objective_value
+            );
+        }
+    }
+}
+
+#[test]
+fn simd_kernels_reach_scalas_answers() {
+    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<2>);
+    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<4>);
+    simd_solves_every_fixture(&prima_core::kernels::SimdKernels::<8>);
+}

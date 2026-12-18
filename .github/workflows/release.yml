@@ -10,9 +10,24 @@ name: Release
 #   SONATYPE_PASSWORD   and its password
 #
 # The group, `io.github.oluies`, has to be a verified namespace on the Central Portal first.
+#
+# The Scala.js projects are not in the root aggregate (their tests run through `crossJs`), so
+# the default `+publishSigned` would skip them, as it did for v0.1.0. CI_RELEASE names them.
+#
+# Run by hand (Actions -> Release -> Run workflow), it publishes from an existing tag with a
+# command of your choosing: how v0.1.0's Scala.js artifacts were published after its JVM ones,
+# without re-sending artifacts Central already has and would reject.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to publish from, such as v0.1.0"
+        required: true
+      command:
+        description: "The sbt publishing command, such as primaCoreJs/publishSigned; primaModelJs/publishSigned"
+        required: true
 
 jobs:
   release:
@@ -21,6 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # The tag pushed, or the one asked for by hand.
+          ref: ${{ inputs.tag || github.ref }}
           # sbt-dynver reads the version from the tag, so the history has to be there.
           fetch-depth: 0
 
@@ -36,6 +53,10 @@ jobs:
       # matrix tests. `--server` for the reason ci.yml gives.
       - run: sbt --server --batch ci-release
         env:
+          CI_RELEASE: ${{ inputs.command || '+publishSigned; primaCoreJs/publishSigned; primaModelJs/publishSigned; primaMpsJs/publishSigned' }}
+          # sbt-ci-release publishes a release only from a tag, which it reads from GITHUB_REF --
+          # a branch on a manual run -- or from CI_COMMIT_TAG, which a manual run sets to its tag.
+          CI_COMMIT_TAG: ${{ inputs.tag }}
           PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           PGP_SECRET: ${{ secrets.PGP_SECRET }}
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}

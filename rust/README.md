@@ -20,7 +20,8 @@ cargo test
 | Infeasibility and unboundedness certificates | done |
 | Restarted PDHG: adaptive step, averages, restarts, primal weight, warm start, time limit | done, takes Scala's exact path on every fixture |
 | Presolve and postsolve with duals | done, same reduced problem and restored answer as Scala, bit for bit |
-| Modelling layer, branch-and-bound MILP, SIMD kernels | later, for parity |
+| Branch-and-bound MILP: margin-corrected pruning, warm-started children, time limit | done, explores Scala's tree node for node on every MILP fixture |
+| Modelling layer, mixed precision, SIMD kernels | later, for parity |
 
 ## Same path, not just the same answer
 
@@ -35,6 +36,8 @@ iterations and restarts as the Scala one on each fixture. Two things had to be t
   (`reproducible::{min, max}`). Rust's `f64::min(NaN, x)` returns `x`; Java's returns NaN. The
   step-size rule meets that case on its first iteration, `0 * inf` when the curvature limit is
   infinite, and Rust doubled the step where Java kept it.
+- Branch-and-bound rounds the way `java.lang.Math.round` does, ties towards positive infinity
+  (`reproducible::java_round`); `f64::round` breaks them away from zero.
 - The fixtures are read with serde_json's `float_roundtrip`, without which a coefficient can
   come in an ulp off.
 

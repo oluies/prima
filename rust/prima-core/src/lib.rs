@@ -1,11 +1,13 @@
 //! Prima's core in Rust: the LP model, sparse matrix, MPS reader, KKT checks, scaling,
-//! infeasibility certificates, the restarted PDHG solver, and presolve with postsolve.
+//! infeasibility certificates, the restarted PDHG solver, presolve with postsolve, and
+//! branch-and-bound for mixed-integer problems.
 //!
 //! A port of the Scala `prima-core`, held to the same answers by the fixtures in `../fixtures`:
 //! every fixture the Scala side exports is read here and checked against what Scala computed.
 
 pub mod certificates;
 pub mod kkt;
+pub mod milp;
 pub mod mps;
 pub mod pdhg;
 pub mod presolve;
@@ -15,6 +17,7 @@ pub mod scaling;
 pub mod sparse;
 
 pub use kkt::{KktError, evaluate};
+pub use milp::{BnbParams, MilpSolution, MilpStatus};
 pub use pdhg::{LpSolution, PdhgParams, SolveStatus, WarmStart, solve};
 pub use presolve::{PresolveResult, presolve};
 pub use problem::{LpBuilder, LpProblem};

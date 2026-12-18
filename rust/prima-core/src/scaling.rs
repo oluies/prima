@@ -53,6 +53,55 @@ impl ScaledProblem {
 }
 
 pub fn scale(problem: &LpProblem, params: &ScalingParams) -> ScaledProblem {
+    plan(problem, params).apply_to(problem)
+}
+
+/// The half of a scaling that reads only the constraint matrix: the equilibrated matrix and
+/// the accumulated factors. Branch-and-bound solves the same matrix under many boxes, so it
+/// derives this once and applies it per node, as the Scala `ScalingPlan` does.
+pub(crate) struct ScalingPlan {
+    matrix: SparseMatrix,
+    row_scale: Vec<f64>,
+    col_scale: Vec<f64>,
+}
+
+impl ScalingPlan {
+    /// This equilibration applied to a problem over the matrix it was derived from. The
+    /// factors mean nothing for another matrix, and the failure would be silent; only the
+    /// shape is checked here, so this stays crate-private, and its one caller, the
+    /// branch-and-bound search, hands every node the root's matrix by construction.
+    pub(crate) fn apply_to(&self, problem: &LpProblem) -> ScaledProblem {
+        let (row_scale, col_scale) = (&self.row_scale, &self.col_scale);
+        let n = problem.num_variables();
+        let m = problem.num_constraints();
+        assert!(
+            n == col_scale.len() && m == row_scale.len(),
+            "a scaling plan was applied to a problem of another shape"
+        );
+        let objective = (0..n)
+            .map(|i| problem.objective[i] * col_scale[i])
+            .collect();
+        // The factors are strictly positive, so infinite bounds pass through with their sign.
+        let lower = (0..n).map(|i| problem.lower[i] / col_scale[i]).collect();
+        let upper = (0..n).map(|i| problem.upper[i] / col_scale[i]).collect();
+        let rhs = (0..m).map(|r| problem.rhs[r] * row_scale[r]).collect();
+        ScaledProblem {
+            problem: LpProblem {
+                objective,
+                objective_offset: problem.objective_offset,
+                constraint_matrix: self.matrix.clone(),
+                rhs,
+                num_equalities: problem.num_equalities,
+                lower,
+                upper,
+            },
+            row_scale: row_scale.clone(),
+            col_scale: col_scale.clone(),
+        }
+    }
+}
+
+pub(crate) fn plan(problem: &LpProblem, params: &ScalingParams) -> ScalingPlan {
     let m = problem.num_constraints();
     let n = problem.num_variables();
     let mut row_scale = vec![1.0; m];
@@ -91,23 +140,8 @@ pub fn scale(problem: &LpProblem, params: &ScalingParams) -> ScaledProblem {
         accumulate(&mut col_scale, &col_factor);
     }
 
-    let objective = (0..n)
-        .map(|i| problem.objective[i] * col_scale[i])
-        .collect();
-    // The factors are strictly positive, so infinite bounds pass through with their sign.
-    let lower = (0..n).map(|i| problem.lower[i] / col_scale[i]).collect();
-    let upper = (0..n).map(|i| problem.upper[i] / col_scale[i]).collect();
-    let rhs = (0..m).map(|r| problem.rhs[r] * row_scale[r]).collect();
-    ScaledProblem {
-        problem: LpProblem {
-            objective,
-            objective_offset: problem.objective_offset,
-            constraint_matrix: matrix,
-            rhs,
-            num_equalities: problem.num_equalities,
-            lower,
-            upper,
-        },
+    ScalingPlan {
+        matrix,
         row_scale,
         col_scale,
     }

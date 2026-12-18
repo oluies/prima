@@ -1,0 +1,17 @@
+{
+  "name": "two-x-is-one",
+  "rows": 1,
+  "cols": 1,
+  "num_equalities": 1,
+  "objective": [1.0],
+  "objective_offset": 0.0,
+  "rhs": [1.0],
+  "lower": [0.0],
+  "upper": [1.0],
+  "row_ptr": [0,1],
+  "col_indices": [0],
+  "values": [2.0],
+  "integers": [0],
+  "params": {"eps_abs": 1.0E-9, "eps_rel": 1.0E-9, "max_iterations": 100000, "integrality_tolerance": 1.0E-6, "gap_abs": 1.0E-6, "gap_rel": 1.0E-6, "pruning_safety_factor": 10.0, "max_nodes": 100000, "warm_start": true},
+  "scala": {"status": "Infeasible", "objective": "Infinity", "best_bound": "Infinity", "nodes": 3, "unproven": 0, "primal": []}
+}

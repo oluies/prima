@@ -20,13 +20,13 @@ object FixtureExport:
 
   private val params = PdhgParams(epsAbs = 1e-9, epsRel = 1e-9, maxIterations = 200_000)
 
-  private def num(d: Double): String = if d.isFinite then d.toString else "null"
-  private def nums(a: Iterable[Double]): String = a.map(num).mkString("[", ",", "]")
-  private def ints(a: Iterable[Int]): String = a.mkString("[", ",", "]")
-  private def str(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+  private[prima] def num(d: Double): String = if d.isFinite then d.toString else "null"
+  private[prima] def nums(a: Iterable[Double]): String = a.map(num).mkString("[", ",", "]")
+  private[prima] def ints(a: Iterable[Int]): String = a.mkString("[", ",", "]")
+  private[prima] def str(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
   /** A problem's fields as JSON members, each line indented by `pad`. */
-  private def problemFields(p: LpProblem, pad: String): String =
+  private[prima] def problemFields(p: LpProblem, pad: String): String =
     val m = p.constraintMatrix
     Seq(
       s"\"rows\": ${p.numConstraints}",

@@ -27,10 +27,9 @@ and `org.noaidi.model`.
 
 ## Using it
 
-**Nothing is published yet.** One `v*` tag will publish all of it: the Scala modules to Maven
-Central under `io.github.oluies` (JVM and Scala.js alike), and `prima-lp` to PyPI and to npm.
-The workflows are in place; the first release is waiting on the registry accounts and keys
-that [RELEASING.md](RELEASING.md) lists. Once released:
+**`prima-lp` 0.1.0 is on npm.** The Scala modules (to Maven Central under `io.github.oluies`,
+JVM and Scala.js alike) and the Python package (to PyPI) follow with the first `v*` tag, which
+publishes all three; [RELEASING.md](RELEASING.md) says how. Once released:
 
 ```scala
 // JVM
@@ -159,7 +158,7 @@ A solve blocks the thread that calls it, so in a browser it belongs in a Web Wor
 shared fixtures the WebAssembly build reaches Scala's bits too: WebAssembly's floating point is
 IEEE 754 throughout, and the solver's only transcendental function is fdlibm's `pow` in pure
 Rust. The `clock` module swaps `std::time::Instant`, which panics on `wasm32-unknown-unknown`,
-for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. It is not on npm yet.
+for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install it with `npm install prima-lp`.
 
 ## Contributing
 

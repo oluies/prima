@@ -60,5 +60,12 @@ jobs:
       - name: Publish
         run: |
           set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          # npm never accepts a version twice. One published by hand -- 0.1.0, the first, had to
+          # be -- is reported and skipped rather than failing the tag's run.
+          if npm view "prima-lp@$version" version >/dev/null 2>&1; then
+            echo "::notice::prima-lp@$version is already on npm; nothing to publish"
+            exit 0
+          fi
           npm publish --dry-run
           npm publish --provenance --access public

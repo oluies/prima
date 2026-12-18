@@ -403,10 +403,41 @@ fn presolve_reduces_every_fixture_as_scala_does() {
             continue;
         }
         // The reduced problem bit for bit: same rows in the same order, same matrix, same box.
+        // Compared as bits, not with `==`, which takes -0.0 for +0.0.
+        let (got, w) = (r.reduced(), reduced_problem(&want["reduced"]));
+        assert_bits(&name, "reduced.objective", &got.objective, &w.objective);
+        assert_bits(
+            &name,
+            "reduced.objective_offset",
+            &[got.objective_offset],
+            &[w.objective_offset],
+        );
+        assert_bits(&name, "reduced.rhs", &got.rhs, &w.rhs);
+        assert_bits(&name, "reduced.lower", &got.lower, &w.lower);
+        assert_bits(&name, "reduced.upper", &got.upper, &w.upper);
+        assert_bits(
+            &name,
+            "reduced.matrix.values",
+            &got.constraint_matrix.values,
+            &w.constraint_matrix.values,
+        );
+        let (gm, wm) = (&got.constraint_matrix, &w.constraint_matrix);
         assert_eq!(
-            r.reduced(),
-            &reduced_problem(&want["reduced"]),
-            "{name}: reduced problem"
+            (
+                gm.rows,
+                gm.cols,
+                &gm.row_ptr,
+                &gm.col_indices,
+                got.num_equalities
+            ),
+            (
+                wm.rows,
+                wm.cols,
+                &wm.row_ptr,
+                &wm.col_indices,
+                w.num_equalities
+            ),
+            "{name}: reduced problem structure"
         );
         checked += 1;
     }

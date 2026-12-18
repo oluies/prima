@@ -174,7 +174,18 @@ object Presolve:
           // is not pressing against; it is slack in the dual sense and the other
           // row claims the cost when its turn comes.
           val inCone = index < original.numEqualities || price >= 0.0
-          if onBound && coefficient != 0.0 && !rc.isNaN && rc != 0.0 && inCone then
+          // A `>=` row whose bound the column's own original bound beats never held the
+          // column: `x >= -5e-8` beside `x >= 0` is slack at x = 0, yet x = 0 sits within the
+          // tolerance above of -5e-8. Pricing it put a dual on a row with a different
+          // right-hand side from the bound actually binding, and the dual objective off by
+          // `price * (bound - lower)` -- -50 against a primal of 0 in the PresolveSuite case,
+          // still reported Optimal. Left unpriced, the cost stays on the column's reduced
+          // cost, where KKT values it at the column's own bound. An equality row binds always.
+          val dominated =
+            index >= original.numEqualities &&
+              (if coefficient > 0.0 then bound < original.lowerRaw(column)
+               else bound > original.upperRaw(column))
+          if onBound && !dominated && coefficient != 0.0 && !rc.isNaN && rc != 0.0 && inCone then
             dual(index) = price
             // Transfer the reduced cost to the row rather than counting it in
             // both places. A second singleton row on the same column then sees

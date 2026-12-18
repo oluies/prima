@@ -1,5 +1,9 @@
 # Prima
 
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.oluies/prima-core_3?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.oluies)
+[![PyPI](https://img.shields.io/pypi/v/prima-lp?label=PyPI)](https://pypi.org/project/prima-lp/)
+[![npm](https://img.shields.io/npm/v/prima-lp?label=npm)](https://www.npmjs.com/package/prima-lp)
+
 A first-order linear programming solver: restarted PDHG (the PDLP family) with presolve, duals
 and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with a Rust port in
 [`rust/`](rust/) held to the Scala implementation bit for bit. Over the Rust port sit Python
@@ -25,27 +29,92 @@ are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching t
 | `prima-cyfra` | GPU spike: the `Kernels` operations on Vulkan through Cyfra. Correct, and far too slow. Not in the root build. | no |
 | `prima-examples` | Runnable examples, each with a test that asserts its answer. | no |
 
-## Using it
+## Installing
 
-**`prima-lp` 0.1.0 is on npm.** The Scala modules (to Maven Central under `io.github.oluies`,
-JVM and Scala.js alike) and the Python package (to PyPI) follow with the first `v*` tag, which
-publishes all three; [RELEASING.md](RELEASING.md) says how. Once released:
+The latest release is **0.1.0** (2026-12-18), published from one tag to all three registries.
+
+| For | Package | Coordinates |
+| --- | --- | --- |
+| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.1.0` |
+| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.1.0` |
+| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.1.0` |
+| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.1.0` |
+| Rust | not on crates.io; a git dependency | tag `v0.1.0` |
+
+### Scala, from Maven Central
+
+Needs **Scala 3.10 or later**, because the artifacts carry 3.10 TASTy and an older compiler
+cannot read it, and **JDK 21 or later**.
 
 ```scala
-// JVM
-libraryDependencies += "io.github.oluies" %% "prima-core"  % "<version>"
-libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
-// Scala.js: the same modules, published as prima-core_sjs1_3 and so on
-libraryDependencies += "io.github.oluies" % "prima-core_sjs1_3" % "<version>"
+// sbt
+libraryDependencies ++= Seq(
+  "io.github.oluies" %% "prima-core"  % "0.1.0",
+  "io.github.oluies" %% "prima-model" % "0.1.0",   // the modelling layer, optional
+)
 ```
+
+```scala
+//> using dep io.github.oluies::prima-core:0.1.0   // scala-cli
+```
+
+| Module | What it adds | JVM | Scala.js |
+| --- | --- | --- | --- |
+| `prima-core` | the solver: PDHG, presolve, duals, branch-and-bound | `prima-core_3` | `prima-core_sjs1_3` |
+| `prima-model` | named variables, expressions, constraints, duals | `prima-model_3` | `prima-model_sjs1_3` |
+| `prima-mps` | MPS reader | `prima-mps_3` | `prima-mps_sjs1_3` |
+| `prima-zio` | ZIO effects, interruption | `prima-zio_3` | |
+| `prima-ojalgo` | ojAlgo behind the same `LpSolver` | `prima-ojalgo_3` | |
+
+`prima-core` has no third-party dependencies. Its SIMD kernels use `jdk.incubator.vector` and
+are opt-in: only a caller that constructs `VectorKernels` needs
+`--add-modules=jdk.incubator.vector` on the JVM.
+
+**Scala.js** needs **Scala.js 1.23.0 or later**, which the artifacts are built with; an older
+linker fails with missing classes. Name the platform artifact: `%%%` in sbt where the Scala.js
+plugin provides it, the explicit suffix where it does not, and `::` before the version in
+scala-cli.
+
+```scala
+libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.1.0"           // sbt with %%%
+libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.1.0"    // sbt without it
+```
+
+```scala
+//> using dep io.github.oluies::prima-core::0.1.0   // scala-cli, with --js
+//> using jsVersion 1.23.0
+```
+
+### Python, from PyPI
 
 ```bash
-pip install prima-lp     # Python 3.10+, wheels for Linux, macOS and Windows
-npm install prima-lp     # Node 20+ and browsers
+pip install prima-lp       # or: uv add prima-lp
 ```
 
-The Rust crate stays unpublished for now; see [Rust](#rust). The Python and JavaScript
-packages are described under [Python](#python) and [JavaScript](#javascript).
+Wheels for Linux (x86_64, aarch64), macOS (arm64, x86_64) and Windows (x64), one per platform
+for every CPython from 3.10. It imports as `prima_lp`; see [Python](#python).
+
+### JavaScript, from npm
+
+```bash
+npm install prima-lp
+```
+
+Node 20 or later, or any browser with WebAssembly; call `await init()` once before solving.
+See [JavaScript](#javascript).
+
+### Rust, from git
+
+Not on crates.io yet. Cargo takes it straight from this repository:
+
+```toml
+[dependencies]
+prima-core = { git = "https://github.com/oluies/prima", tag = "v0.1.0" }
+```
+
+See [Rust](#rust).
+
+## Using it
 
 A dispatch problem in the modelling layer, with the price the load sets:
 
@@ -119,8 +188,9 @@ what that took. The modelling layer, mixed precision and the SIMD kernels come n
 cd rust && cargo test
 ```
 
-It is not on crates.io. `prima-core` and `prima` are taken there, so publishing it means a new
-crate name first.
+It is not on crates.io: `prima-core` and `prima` are taken there, and publishing waits on
+choosing a name (`prima-lp`, the name the Python and npm packages use, is free). Until then
+Cargo takes it from this repository, as [Installing](#rust-from-git) shows.
 
 ## Python
 
@@ -138,7 +208,7 @@ res.x, res.eqlin_marginals   # (array([100., 20.]), array([60.]))
 It is built with PyO3 and maturin against the stable ABI, so one wheel per platform covers
 CPython 3.10 and later. The solve releases the interpreter and stops on Ctrl-C. Its tests check
 it against scipy's HiGHS, and on the shared fixtures they require Scala's exact bits.
-`rust/prima-py/README.md` has the details. It is not on PyPI yet.
+`rust/prima-py/README.md` has the details. Install it with `pip install prima-lp`.
 
 ## JavaScript
 

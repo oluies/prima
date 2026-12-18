@@ -258,3 +258,75 @@ fn mps_reader_parses_times_demo12_as_scala_does() {
         &root.join("fixtures/mps/demo12.summary.json"),
     );
 }
+
+/// The parameters `FixtureExport` solved with.
+fn fixture_params() -> prima_core::PdhgParams {
+    prima_core::PdhgParams {
+        eps_abs: 1e-9,
+        eps_rel: 1e-9,
+        max_iterations: 200_000,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn pdhg_reaches_scalas_answer_on_every_fixture() {
+    let params = fixture_params();
+    let mut report = Vec::new();
+    for (name, d) in lp_fixtures() {
+        let p = problem(&d);
+        let s = prima_core::solve(&p, &params);
+        let want = &d["scala"];
+        assert_eq!(
+            s.status.name(),
+            want["status"].as_str().unwrap(),
+            "{name}: status"
+        );
+        if let Some(obj) = want["objective"].as_f64() {
+            assert!(
+                close(s.objective_value, obj, 1e-9),
+                "{name}: rust objective {} scala {obj}",
+                s.objective_value
+            );
+        }
+        if let Some(obj) = d["expected"]["objective"].as_f64() {
+            assert!(
+                close(s.objective_value, obj, 1e-7),
+                "{name}: rust objective {} expected {obj}",
+                s.objective_value
+            );
+        }
+        report.push(format!(
+            "{name}: iterations rust {} scala {}, restarts rust {} scala {}",
+            s.iterations, want["iterations"], s.restarts, want["restarts"]
+        ));
+    }
+    println!("{}", report.join("\n"));
+}
+
+#[test]
+fn pdhg_takes_scalas_path_on_every_fixture() {
+    // Same algorithm, same operations in the same order: the iteration and restart counts
+    // should agree exactly, not merely the answer.
+    let params = fixture_params();
+    let mut differ = Vec::new();
+    for (name, d) in lp_fixtures() {
+        let s = prima_core::solve(&problem(&d), &params);
+        let want = &d["scala"];
+        let (wi, wr) = (
+            want["iterations"].as_u64().unwrap() as usize,
+            want["restarts"].as_u64().unwrap() as usize,
+        );
+        if s.iterations != wi || s.restarts != wr {
+            differ.push(format!(
+                "{name}: rust {}/{} scala {wi}/{wr}",
+                s.iterations, s.restarts
+            ));
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "iterations/restarts differ from Scala:\n{}",
+        differ.join("\n")
+    );
+}

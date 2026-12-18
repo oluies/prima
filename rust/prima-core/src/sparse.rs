@@ -89,4 +89,105 @@ impl SparseMatrix {
         }
         SparseMatrix::from_triplets(self.cols, self.rows, entries)
     }
+    /// Largest absolute value in row `r`.
+    pub fn row_max_abs(&self, r: usize) -> f64 {
+        self.values[self.row_ptr[r]..self.row_ptr[r + 1]]
+            .iter()
+            .fold(0.0, |m, v| if v.abs() > m { v.abs() } else { m })
+    }
+
+    /// `sum |a|^alpha` over row `r`, for Pock-Chambolle scaling.
+    pub fn row_abs_pow_sum(&self, r: usize, alpha: f64) -> f64 {
+        let mut s = 0.0;
+        for v in &self.values[self.row_ptr[r]..self.row_ptr[r + 1]] {
+            s += crate::reproducible::pow(v.abs(), alpha);
+        }
+        s
+    }
+
+    /// `diag(row_scale) * self * diag(col_scale)`, same sparsity.
+    pub fn scaled_by(&self, row_scale: &[f64], col_scale: &[f64]) -> SparseMatrix {
+        let mut values = vec![0.0; self.nnz()];
+        for r in 0..self.rows {
+            let rs = row_scale[r];
+            for p in self.row_ptr[r]..self.row_ptr[r + 1] {
+                values[p] = self.values[p] * rs * col_scale[self.col_indices[p]];
+            }
+        }
+        SparseMatrix {
+            values,
+            ..self.clone()
+        }
+    }
+
+    /// Largest absolute row sum.
+    pub fn norm_inf(&self) -> f64 {
+        let mut m = 0.0;
+        for r in 0..self.rows {
+            let mut s = 0.0;
+            for v in &self.values[self.row_ptr[r]..self.row_ptr[r + 1]] {
+                s += v.abs();
+            }
+            if s > m {
+                m = s;
+            }
+        }
+        m
+    }
+
+    /// Largest absolute column sum.
+    pub fn norm1(&self) -> f64 {
+        self.transpose().norm_inf()
+    }
+
+    /// `sqrt(||A||_1 ||A||_inf)`, an upper bound on the spectral norm.
+    pub fn spectral_norm_bound(&self) -> f64 {
+        (self.norm1() * self.norm_inf()).sqrt()
+    }
+
+    /// Euclidean norm of each row, computed as `max * ||row / max||` so it does not overflow.
+    pub fn row_norms(&self) -> Vec<f64> {
+        (0..self.rows)
+            .map(|r| {
+                let mx = self.row_max_abs(r);
+                if mx > 0.0 {
+                    let mut s = 0.0;
+                    for v in &self.values[self.row_ptr[r]..self.row_ptr[r + 1]] {
+                        let t = v / mx;
+                        s += t * t;
+                    }
+                    mx * s.sqrt()
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// Euclidean norm of each column, the same overflow-safe way.
+    pub fn column_norms(&self) -> Vec<f64> {
+        let mut maxima = vec![0.0f64; self.cols];
+        for (k, &c) in self.col_indices.iter().enumerate() {
+            let a = self.values[k].abs();
+            if a > maxima[c] {
+                maxima[c] = a;
+            }
+        }
+        let mut acc = vec![0.0f64; self.cols];
+        for (k, &c) in self.col_indices.iter().enumerate() {
+            let mx = maxima[c];
+            if mx > 0.0 {
+                let t = self.values[k] / mx;
+                acc[c] += t * t;
+            }
+        }
+        for c in 0..self.cols {
+            acc[c] = if maxima[c] > 0.0 {
+                maxima[c] * acc[c].sqrt()
+            } else {
+                0.0
+            };
+        }
+        acc
+    }
 }

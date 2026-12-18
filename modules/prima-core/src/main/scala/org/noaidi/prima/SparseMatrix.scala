@@ -108,7 +108,7 @@ final class SparseMatrix private (
     var p = rowPtrRaw(r)
     val e = rowPtrRaw(r + 1)
     while p < e do
-      s += math.pow(math.abs(valuesRaw(p)), alpha)
+      s += Reproducible.pow(math.abs(valuesRaw(p)), alpha)
       p += 1
     s
 

@@ -381,8 +381,8 @@ object Pdhg:
           // measured curvature allows, but never grow faster than the second
           // factor, so a single lucky iteration cannot blow the step size up.
           val t          = (iteration + 1).toDouble
-          val nextByRule = (1.0 - math.pow(t, -0.3)) * limit
-          val nextByCap  = (1.0 + math.pow(t, -0.6)) * stepSize
+          val nextByRule = (1.0 - Reproducible.pow(t, -0.3)) * limit
+          val nextByCap  = (1.0 + Reproducible.pow(t, -0.6)) * stepSize
           val proposed   = math.min(nextByRule, nextByCap)
 
           if stepSize <= limit || trials >= MaxStepTrials then
@@ -519,7 +519,9 @@ object Pdhg:
       if primalMoved > 0.0 && dualMoved > 0.0 then
         val theta = params.primalWeightSmoothing
         val next =
-          math.exp(theta * math.log(dualMoved / primalMoved) + (1.0 - theta) * math.log(primalWeight))
+          // A power mean of the measured ratio and the current weight, the same quantity as
+          // exp(theta ln a + (1 - theta) ln w) without a logarithm. See `Reproducible`.
+          Reproducible.pow(dualMoved / primalMoved, theta) * Reproducible.pow(primalWeight, 1.0 - theta)
         if next.isFinite && next > 0.0 then primalWeight = next
 
       k.copy(x, xRestart)

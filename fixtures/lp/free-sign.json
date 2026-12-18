@@ -12,5 +12,5 @@
   "col_indices": [0,1],
   "values": [1.0,1.0],
   "expected": {"status": "Optimal", "objective": -2.0, "primal": [-1.0,1.0]},
-  "scala": {"status": "Optimal", "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}}
+  "scala": {"status": "Optimal", "iterations": 2, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}}
 }

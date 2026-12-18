@@ -12,5 +12,5 @@
   "col_indices": [0],
   "values": [1.0],
   "expected": {"status": "DualInfeasible"},
-  "scala": {"status": "DualInfeasible"}
+  "scala": {"status": "DualInfeasible", "iterations": 64, "restarts": 0}
 }

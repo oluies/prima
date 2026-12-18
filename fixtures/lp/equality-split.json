@@ -12,5 +12,5 @@
   "col_indices": [0,1],
   "values": [1.0,1.0],
   "expected": {"status": "Optimal", "objective": 24.0, "primal": [6.0,4.0]},
-  "scala": {"status": "Optimal", "objective": 23.99999999999635, "primal": [6.0,3.9999999999987836], "dual": [3.0000000000006652], "kkt": {"primal_residual_norm": 1.2168044349891716E-12, "dual_residual_norm": 0.0, "primal_objective": 23.99999999999635, "dual_objective": 23.999999999996007}}
+  "scala": {"status": "Optimal", "iterations": 64, "restarts": 0, "objective": 23.99999999999635, "primal": [6.0,3.9999999999987836], "dual": [3.0000000000006652], "kkt": {"primal_residual_norm": 1.2168044349891716E-12, "dual_residual_norm": 0.0, "primal_objective": 23.99999999999635, "dual_objective": 23.999999999996007}}
 }

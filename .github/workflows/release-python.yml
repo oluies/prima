@@ -1,0 +1,115 @@
+name: Release (PyPI)
+
+# Builds prima-lp's wheels and source distribution from a `v*` tag and publishes them to PyPI.
+# The same tag releases the Scala modules (release.yml) and the npm package (release-npm.yml).
+#
+# Publishing uses PyPI's trusted publishing: no token is stored. Set up once on pypi.org, under
+# Publishing, as a pending publisher for the project `prima-lp`: owner `oluies`, repository
+# `prima`, workflow `release-python.yml`, environment `pypi`. Create a `pypi` environment in this
+# repository's settings too; giving it required reviewers makes every release wait for approval.
+#
+# The tag has to match the version in rust/prima-py/Cargo.toml, which maturin uses for the
+# wheels: `v0.1.0` for `version = "0.1.0"`.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag matches rust/prima-py/Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          set -euo pipefail
+          want="${GITHUB_REF_NAME#v}"
+          have=$(grep -m1 -E '^version = ' rust/prima-py/Cargo.toml | cut -d'"' -f2)
+          if [ "$have" != "$want" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but rust/prima-py/Cargo.toml says $have"
+            exit 1
+          fi
+
+  wheels:
+    name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64 }
+          - { os: macos-latest, target: aarch64 }
+          - { os: macos-latest, target: x86_64 }
+          - { os: windows-latest, target: x64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # One abi3 wheel per platform serves CPython 3.10 and later; manylinux `auto` picks the
+      # oldest glibc the build allows.
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          args: --release --out dist --manifest-path rust/prima-py/Cargo.toml
+          manylinux: auto
+      # A wheel that builds but does not import is worse than none. Run it where the runner
+      # can: the x86_64 macOS wheel is cross-built on an arm64 runner.
+      - name: Smoke test
+        if: ${{ !(matrix.os == 'macos-latest' && matrix.target == 'x86_64') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --find-links dist prima-lp
+          python -c "
+          from prima_lp import linprog
+          r = linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)])
+          assert r.status == 'Optimal' and abs(r.eqlin_marginals[0] - 60) < 1e-6, r
+          print('ok', r.x)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist --manifest-path rust/prima-py/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Trusted publishing: the job proves to PyPI which repository and workflow it is.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: |
+          set -euo pipefail
+          ls -l dist
+          python -m pip install --quiet uv
+          uv publish --trusted-publishing always dist/*

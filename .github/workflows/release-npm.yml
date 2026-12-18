@@ -1,0 +1,64 @@
+name: Release (npm)
+
+# Builds the WebAssembly module from a `v*` tag, tests it, and publishes prima-lp to npm with
+# provenance. The same tag releases the Scala modules (release.yml) and the Python package
+# (release-python.yml).
+#
+# Publishing uses npm's trusted publishing, so no token is stored. npm lets a package configure
+# a trusted publisher only once the package exists, so the very first version is published by
+# hand (RELEASING.md says how); after that, set it up on npmjs.com under the package's
+# Settings -> Trusted publishing: GitHub Actions, owner `oluies`, repository `prima`, workflow
+# `release-npm.yml`, environment `npm`. Create an `npm` environment in this repository's
+# settings too.
+#
+# The tag has to match the version in rust/prima-wasm/js/package.json.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      # Trusted publishing and the provenance statement both need the job's OIDC token.
+      id-token: write
+    defaults:
+      run:
+        working-directory: rust/prima-wasm/js
+    steps:
+      - uses: actions/checkout@v7
+      # Node 24 carries npm 11, which trusted publishing needs.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Tag matches package.json
+        run: |
+          set -euo pipefail
+          have=$(node -p 'require("./package.json").version')
+          if [ "$have" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but package.json says $have"
+            exit 1
+          fi
+
+      - name: Build and test
+        run: |
+          set -euo pipefail
+          rustup target add wasm32-unknown-unknown
+          npm run build
+          npm test
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          npm publish --dry-run
+          npm publish --provenance --access public

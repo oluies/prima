@@ -5,8 +5,9 @@
 // modeling layer never names a solver.
 
 ThisBuild / scalaVersion := "3.10.1"
-// The Maven group. `io.github.oluies` is verified on Maven Central through the GitHub account;
-// `org.noaidi` would need DNS proof of noaidi.org. Packages stay `org.noaidi.*` either way.
+// The Maven group. `io.github.oluies` is verified on Maven Central through the GitHub account,
+// where `org.noaidi` would have needed DNS proof of noaidi.org. The packages match it:
+// `io.github.oluies.prima` and below.
 ThisBuild / organization := "io.github.oluies"
 // No `version` here: sbt-dynver derives it from the nearest `v*` tag, and a build between
 // tags gets a snapshot version naming the commit.
@@ -419,7 +420,7 @@ lazy val primaOrtools = project
 
 
 // Runnable examples, each with a suite that asserts its answer so it cannot rot. Run one with
-// `sbt "primaExamples/runMain org.noaidi.prima.examples.ModelExample"`.
+// `sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"`.
 lazy val primaExamples = project
   .in(file("modules/prima-examples"))
   .dependsOn(primaCore, primaModel, primaMps)

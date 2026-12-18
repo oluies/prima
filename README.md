@@ -7,8 +7,8 @@ bindings ([`rust/prima-py`](rust/prima-py/)) and a WebAssembly build for JavaScr
 ([`rust/prima-wasm`](rust/prima-wasm/js/)), both published as `prima-lp`.
 
 Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
-moved here with its git history. The packages are still `org.noaidi.prima`, `org.noaidi.prima.*`
-and `org.noaidi.model`.
+moved here with its git history. Its packages, `org.noaidi.prima` and `org.noaidi.model` there,
+are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching the Maven group.
 
 ## Modules
 
@@ -50,8 +50,8 @@ packages are described under [Python](#python) and [JavaScript](#javascript).
 A dispatch problem in the modelling layer, with the price the load sets:
 
 ```scala
-import org.noaidi.model.Model
-import org.noaidi.prima.{Pdhg, PdhgParams}
+import io.github.oluies.prima.model.Model
+import io.github.oluies.prima.{Pdhg, PdhgParams}
 
 val m    = Model("dispatch")
 val coal = m.variable("coal", 0.0, 100.0)
@@ -69,7 +69,7 @@ answer.dual(load)  // 60.0: gas is the marginal unit
 error against the original problem. Run one with:
 
 ```bash
-sbt "primaExamples/runMain org.noaidi.prima.examples.ModelExample"
+sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"
 ```
 
 ## Building and testing

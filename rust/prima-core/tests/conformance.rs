@@ -1,9 +1,9 @@
 //! The Rust core against what the Scala implementation exported to `../fixtures`.
 //!
 //! Regenerate the fixtures from the repository root with
-//! `sbt "primaCore/Test/runMain org.noaidi.prima.FixtureExport fixtures/lp"`,
-//! `sbt "primaCore/Test/runMain org.noaidi.prima.MilpFixtureExport fixtures/milp"` and
-//! `sbt "primaValidation/Test/runMain org.noaidi.prima.validation.MpsFixtureExport fixtures/mps ..."`.
+//! `sbt "primaCore/Test/runMain io.github.oluies.prima.FixtureExport fixtures/lp"`,
+//! `sbt "primaCore/Test/runMain io.github.oluies.prima.MilpFixtureExport fixtures/milp"` and
+//! `sbt "primaValidation/Test/runMain io.github.oluies.prima.validation.MpsFixtureExport fixtures/mps ..."`.
 
 use std::fs;
 use std::io::Read;

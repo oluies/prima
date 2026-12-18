@@ -508,7 +508,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          timeout 600 sbt --server --batch "primaValidation/Test/runMain org.noaidi.prima.validation.Report" \
+          timeout 600 sbt --server --batch "primaValidation/Test/runMain io.github.oluies.prima.validation.Report" \
             | tee report.txt || status=$?
           if [ "$status" -eq 124 ]; then
             echo "::error::Report exceeded its 10-minute budget -- it normally finishes in under a minute, so this is a hang rather than a slow runner."
@@ -534,7 +534,7 @@ jobs:
           # working-directory rules -- measured, a forked run reports the
           # workspace root, but this step should not depend on that.
           timeout 600 sbt --server --batch \
-            "primaValidation/Test/runMain org.noaidi.prima.validation.MilpReport $GITHUB_WORKSPACE/milp-report.txt" \
+            "primaValidation/Test/runMain io.github.oluies.prima.validation.MilpReport $GITHUB_WORKSPACE/milp-report.txt" \
             || status=$?
           if [ "$status" -eq 124 ]; then
             echo "::error::MilpReport exceeded its 10-minute budget -- it normally finishes in under a minute. The search is deterministic only holding the JDK and the runner's vector width fixed: it has now diverged between the two JDK jobs on one commit, 423 nodes against a budget-exhausting search, and not reproduced on the next. Reaching this message at all means the per-instance \`timeLimitMillis\` did not fire, and it now bounds each relaxation and not only the node loop -- so the LP running to its iteration cap, which is what used to get past it, is no longer the explanation. Look below the relaxation: a solve that never returns to check its own clock. \`milp-report.txt\` is written and flushed per row, so it holds every instance that finished -- and the instance that hung is the next one after the last row, in the ladder's own order."

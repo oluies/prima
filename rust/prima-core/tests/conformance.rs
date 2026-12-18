@@ -298,6 +298,12 @@ fn pdhg_reaches_scalas_answer_on_every_fixture() {
                 &floats(&want["primal"], f64::NAN),
             );
             assert_bits(&name, "dual", &s.dual, &floats(&want["dual"], f64::NAN));
+            assert_bits(
+                &name,
+                "reduced_costs",
+                &s.reduced_costs,
+                &floats(&want["reduced_costs"], f64::NAN),
+            );
         }
         if let Some(obj) = d["expected"]["objective"].as_f64() {
             assert!(

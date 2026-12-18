@@ -186,11 +186,13 @@ impl PresolveResult {
     }
 }
 
-/// Reduce `problem` as far as the exact rules allow, in at most `max_passes` passes.
+/// Reduce `problem` as far as the exact rules allow, in at most 20 passes -- the Scala default.
 pub fn presolve(problem: &LpProblem) -> PresolveResult {
     presolve_with(problem, 20)
 }
 
+/// [`presolve`] with the pass limit given: passes stop once one changes nothing, or after
+/// `max_passes`.
 pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
     let n = problem.num_variables();
     let m = problem.num_constraints();

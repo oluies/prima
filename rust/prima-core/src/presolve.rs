@@ -155,7 +155,22 @@ impl PresolveResult {
                         0.0
                     };
                     let in_cone = index < original.num_equalities || price >= 0.0;
-                    if on_bound && coefficient != 0.0 && !rc.is_nan() && rc != 0.0 && in_cone {
+                    // A `>=` row its column's own bound beats never held the column: pricing
+                    // it would put the dual on a right-hand side other than the binding one.
+                    // Left unpriced, the cost stays on the column's reduced cost.
+                    let dominated = index >= original.num_equalities
+                        && if coefficient > 0.0 {
+                            bound < original.lower[column]
+                        } else {
+                            bound > original.upper[column]
+                        };
+                    if on_bound
+                        && !dominated
+                        && coefficient != 0.0
+                        && !rc.is_nan()
+                        && rc != 0.0
+                        && in_cone
+                    {
                         dual[index] = price;
                         // The cost moves to the row rather than being counted twice; a second
                         // row on the same column finds nothing left to claim.

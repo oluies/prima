@@ -125,6 +125,17 @@ object FixtureExport:
       val name = s"pinned-by-rows-cost${if cost > 0 then "pos" else "neg"}-" +
         s"${if upperFirst then "upper" else "lower"}-first-${if free then "free" else "bounded"}"
       write(name, json(name, pinnedByRows(cost, upperFirst, if free then Double.NegativeInfinity else 0.0), None))
+    // PresolveSuite's regression for a singleton row the column's own bound dominates:
+    // restore must leave `x >= -5e-8` unpriced beside `x >= 0`.
+    write("dominated-singleton-row", json("dominated-singleton-row", dominatedSingletonRow, None))
+
+  /** min 1e9*x over x in [0, inf) and the singleton row x >= -5e-8, which x's bound beats. */
+  private def dominatedSingletonRow: LpProblem =
+    val b = LpProblem.builder(1)
+    b.objectiveCoefficient(0, 1e9)
+    b.bounds(0, 0.0, Double.PositiveInfinity)
+    b.greaterThan(Seq(0 -> 1.0), -5e-8)
+    b.build()._1
 
   /** min cost*x + y over x + y >= 2 and two singleton rows pinning x at 1.5. */
   private def pinnedByRows(cost: Double, upperFirst: Boolean, xLower: Double): LpProblem =

@@ -200,6 +200,32 @@ class PresolveSuite extends munit.FunSuite:
       agrees(problem, hint)
     }
 
+  /** `min 1e9 x` over `x >= 0`, with a singleton row `x >= -5e-8` the column's own bound beats.
+    *
+    * Presolve folds the row into x's bounds, where it changes nothing, and sets x to 0 by its
+    * cost. x = 0 is within restore's 1e-7 of the row's bound, so restore used to price the row:
+    * a dual of 1e9 on a row whose right-hand side is -5e-8 puts the dual objective at -50 while
+    * the primal is 0, and the status stayed Optimal. The row never held x -- its own lower bound
+    * did -- so the cost belongs on x's reduced cost. Found by CodeRabbit on the Rust port, which
+    * had faithfully copied it.
+    */
+  private def dominatedSingletonRow: LpProblem =
+    val b = LpProblem.builder(1)
+    b.objectiveCoefficient(0, 1e9)
+    b.bounds(0, 0.0, Double.PositiveInfinity)
+    b.greaterThan(Seq(0 -> 1.0), -5e-8)
+    b.build()._1
+
+  test("a singleton row its column's own bound dominates is not priced") {
+    val problem  = dominatedSingletonRow
+    val result   = Presolve(problem)
+    val restored = result.restore(Pdhg.solve(result.reduced, params))
+    assertEqualsDouble(restored.objectiveValue, 0.0, 1e-9)
+    assertEqualsDouble(restored.dual(0), 0.0, 0.0, s"the slack row was priced: ${restored.dual(0)}")
+    assertEqualsDouble(restored.kkt.dualObjective, 0.0, 1e-9, s"dual objective: ${restored.kkt}")
+    agrees(problem, "dominated singleton row")
+  }
+
   test("presolve preserves the answer on random sparse instances") {
     (1L to 8L).foreach { seed =>
       agrees(LpFixtures.randomFeasible(seed, 40, 8, 14, 0.25), s"random seed $seed")

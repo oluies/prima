@@ -27,10 +27,10 @@ and `org.noaidi.model`.
 
 ## Using it
 
-**Nothing is published yet.** Releases go to Maven Central under `io.github.oluies`, JVM and
-Scala.js alike, from a `v*` tag (`.github/workflows/release.yml`); the first one is waiting on the
-Central Portal namespace, a signing key and the repository secrets the workflow lists. Once
-released:
+**Nothing is published yet.** One `v*` tag will publish all of it: the Scala modules to Maven
+Central under `io.github.oluies` (JVM and Scala.js alike), and `prima-lp` to PyPI and to npm.
+The workflows are in place; the first release is waiting on the registry accounts and keys
+that [RELEASING.md](RELEASING.md) lists. Once released:
 
 ```scala
 // JVM
@@ -40,8 +40,13 @@ libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
 libraryDependencies += "io.github.oluies" % "prima-core_sjs1_3" % "<version>"
 ```
 
-The Rust crate and the Python and JavaScript packages are not published either; see
-[Rust](#rust), [Python](#python) and [JavaScript](#javascript).
+```bash
+pip install prima-lp     # Python 3.10+, wheels for Linux, macOS and Windows
+npm install prima-lp     # Node 20+ and browsers
+```
+
+The Rust crate stays unpublished for now; see [Rust](#rust). The Python and JavaScript
+packages are described under [Python](#python) and [JavaScript](#javascript).
 
 A dispatch problem in the modelling layer, with the price the load sets:
 
@@ -161,6 +166,13 @@ for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. It is n
 `main` is protected: changes arrive as pull requests, and the CI checks -- the source checks,
 the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job on 3.10
 and 3.15, and the JavaScript job on Node 20 and 26 -- have to pass before one merges. The JDK 28 early-access leg reports without gating.
+
+## Releasing
+
+A `vX.Y.Z` tag on `main` runs `release.yml`, `release-python.yml` and `release-npm.yml`, which
+publish to Maven Central, PyPI and npm. PyPI and npm use trusted publishing, so no token is
+stored for them. [RELEASING.md](RELEASING.md) covers the one-time setup for each registry and
+the steps for each release.
 
 ## Licence
 

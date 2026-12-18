@@ -28,14 +28,15 @@ impl LpProblem {
         self.rhs.len()
     }
 
+    /// `offset + c . x`, summed starting from the offset as the Scala `primalObjective` does.
+    /// Adding the offset last gives the same number mathematically but not always the same
+    /// bits, and presolve makes the offset non-zero.
     pub fn primal_objective(&self, x: &[f64]) -> f64 {
-        self.objective_offset
-            + self
-                .objective
-                .iter()
-                .zip(x)
-                .map(|(c, v)| c * v)
-                .sum::<f64>()
+        let mut s = self.objective_offset;
+        for (c, v) in self.objective.iter().zip(x) {
+            s += c * v;
+        }
+        s
     }
 }
 

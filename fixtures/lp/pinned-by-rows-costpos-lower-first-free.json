@@ -1,0 +1,34 @@
+{
+  "name": "pinned-by-rows-costpos-lower-first-free",
+  "rows": 3,
+  "cols": 2,
+  "num_equalities": 0,
+  "objective": [3.0,1.0],
+  "objective_offset": 0.0,
+  "rhs": [2.0,1.5,-1.5],
+  "lower": [null,0.0],
+  "upper": [null,null],
+  "row_ptr": [0,2,3,4],
+  "col_indices": [0,1,0,0],
+  "values": [1.0,1.0,1.0,-1.0],
+  "scala": {"status": "Optimal", "iterations": 128, "restarts": 1, "objective": 5.000000000000003, "primal": [1.5000000000000002,0.5000000000000021], "dual": [1.0,2.8926700676260952,0.8926700676260966], "reduced_costs": [1.3322676295501878E-15,0.0], "kkt": {"primal_residual_norm": 2.220446049250313E-16, "dual_residual_norm": 1.3322676295501878E-15, "primal_objective": 5.000000000000003, "dual_objective": 4.999999999999998}},
+  "presolve": {
+    "stats": {"fixed_columns": 1, "empty_columns": 1, "empty_rows": 0, "singleton_rows": 3},
+    "proven_infeasible": false,
+    "unbounded_if_feasible": false,
+    "reduced": {
+      "rows": 0,
+      "cols": 0,
+      "num_equalities": 0,
+      "objective": [],
+      "objective_offset": 5.0,
+      "rhs": [],
+      "lower": [],
+      "upper": [],
+      "row_ptr": [0],
+      "col_indices": [],
+      "values": []
+    },
+    "restored": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 5.0, "primal": [1.5,0.5], "dual": [1.0,2.0,0.0], "reduced_costs": [0.0,0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 5.0, "dual_objective": 5.0}}
+  }
+}

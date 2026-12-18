@@ -30,3 +30,34 @@ pub fn hypot(a: f64, b: f64) -> f64 {
     let q = y / m;
     m * (p * p + q * q).sqrt()
 }
+
+/// `java.lang.Math.min`: NaN if either argument is NaN, and `-0.0` below `0.0`.
+///
+/// Not `f64::min`, which returns the other argument when one is NaN. The step-size rule meets
+/// exactly that case on its first iteration -- `(1 - 1^-0.3) * limit` is `0 * inf` when the
+/// measured limit is infinite -- and Java keeps the old step where Rust's `min` doubled it,
+/// sending a run down a different path from there on.
+pub fn min(a: f64, b: f64) -> f64 {
+    if a.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 && b.is_sign_negative() {
+        b
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// `java.lang.Math.max`: NaN if either argument is NaN, and `0.0` above `-0.0`.
+pub fn max(a: f64, b: f64) -> f64 {
+    if a.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 && a.is_sign_negative() {
+        b
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}

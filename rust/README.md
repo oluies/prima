@@ -19,7 +19,7 @@ cargo test
 | Ruiz and Pock-Chambolle scaling | done |
 | Infeasibility and unboundedness certificates | done |
 | Restarted PDHG: adaptive step, averages, restarts, primal weight, warm start, time limit | done, takes Scala's exact path on every fixture |
-| Presolve and postsolve with duals | next |
+| Presolve and postsolve with duals | done, same reduced problem and restored answer as Scala, bit for bit |
 | Modelling layer, branch-and-bound MILP, SIMD kernels | later, for parity |
 
 ## Same path, not just the same answer
@@ -31,5 +31,12 @@ iterations and restarts as the Scala one on each fixture. Two things had to be t
   fdlibm (Java's `StrictMath.pow`, the `libm` crate here), `hypot` from correctly rounded IEEE
   operations, and no logarithm. `Math.pow` and `f64::powf` differ in the last bit often enough to
   send six of seventeen fixtures down a different path. See `src/reproducible.rs`.
+- `min` and `max` follow Java's `Math.min` and `Math.max`, NaN and signed zeros included
+  (`reproducible::{min, max}`). Rust's `f64::min(NaN, x)` returns `x`; Java's returns NaN. The
+  step-size rule meets that case on its first iteration, `0 * inf` when the curvature limit is
+  infinite, and Rust doubled the step where Java kept it.
 - The fixtures are read with serde_json's `float_roundtrip`, without which a coefficient can
   come in an ulp off.
+
+The conformance tests now compare objectives, primal, dual and reduced-cost vectors bit for bit,
+not to a tolerance: a 1e-9 tolerance is what let the `min` difference through.

@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::certificates;
 use crate::kkt::{self, KktError};
 use crate::problem::LpProblem;
-use crate::reproducible::pow;
+use crate::reproducible::{min, pow};
 use crate::scaling::{self, ScaledProblem, ScalingParams};
 use crate::sparse::SparseMatrix;
 
@@ -544,7 +544,7 @@ impl<'a> Solve<'a> {
             let t = (self.iteration + 1) as f64;
             let next_by_rule = (1.0 - pow(t, -0.3)) * limit;
             let next_by_cap = (1.0 + pow(t, -0.6)) * self.step_size;
-            let proposed = next_by_rule.min(next_by_cap);
+            let proposed = min(next_by_rule, next_by_cap);
             let accepted = self.step_size <= limit || trials >= MAX_STEP_TRIALS;
             if accepted {
                 // K xNext = (K xBar + K x) / 2, again from the extrapolation.
@@ -603,7 +603,7 @@ impl<'a> Solve<'a> {
         }
         let average_error = average.map_or(f64::INFINITY, |a| a.weighted(self.primal_weight));
         let use_average = average_error < current_error;
-        let candidate = current_error.min(average_error);
+        let candidate = min(current_error, average_error);
         if self.should_restart(candidate) {
             self.restart_at(use_average);
         } else {

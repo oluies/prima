@@ -207,6 +207,9 @@ res = linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)])
 res.x, res.eqlin_marginals   # (array([100., 20.]), array([60.]))
 ```
 
+With `prima-lp[pypsa]`, `prima_lp.linopy` makes it the solver behind linopy and PyPSA:
+`optimize(network)` in place of `network.optimize()`.
+
 It is built with PyO3 and maturin against the stable ABI, so one wheel per platform covers
 CPython 3.10 and later. The solve releases the interpreter and stops on Ctrl-C. Its tests check
 it against scipy's HiGHS, and on the shared fixtures they require Scala's exact bits.

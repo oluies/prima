@@ -1,7 +1,8 @@
 # Prima
 
-A first-order linear programming solver for the JVM and Scala.js, written in Scala 3: restarted
-PDHG (the PDLP family) with presolve, duals and a modelling layer on top.
+A first-order linear programming solver: restarted PDHG (the PDLP family) with presolve, duals
+and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with a Rust port in
+[`rust/`](rust/) held to the Scala implementation bit for bit.
 
 Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
 moved here with its git history. The packages are still `org.noaidi.prima`, `org.noaidi.prima.*`

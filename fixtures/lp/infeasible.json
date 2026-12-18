@@ -12,5 +12,10 @@
   "col_indices": [0,0],
   "values": [1.0,-1.0],
   "expected": {"status": "PrimalInfeasible"},
-  "scala": {"status": "PrimalInfeasible", "iterations": 1088, "restarts": 5}
+  "scala": {"status": "PrimalInfeasible", "iterations": 1088, "restarts": 5},
+  "presolve": {
+    "stats": {"fixed_columns": 0, "empty_columns": 0, "empty_rows": 0, "singleton_rows": 1},
+    "proven_infeasible": true,
+    "unbounded_if_feasible": false
+  }
 }

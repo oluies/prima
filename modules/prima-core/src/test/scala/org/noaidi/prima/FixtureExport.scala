@@ -25,31 +25,29 @@ object FixtureExport:
   private def ints(a: Iterable[Int]): String = a.mkString("[", ",", "]")
   private def str(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-  def json(name: String, p: LpProblem, expected: Option[LpFixtures.Instance]): String =
-    val m  = p.constraintMatrix
+  /** A problem's fields as JSON members, each line indented by `pad`. */
+  private def problemFields(p: LpProblem, pad: String): String =
+    val m = p.constraintMatrix
+    Seq(
+      s"\"rows\": ${p.numConstraints}",
+      s"\"cols\": ${p.numVariables}",
+      s"\"num_equalities\": ${p.numEqualities}",
+      s"\"objective\": ${nums(p.objectiveRaw)}",
+      s"\"objective_offset\": ${num(p.objectiveOffset)}",
+      s"\"rhs\": ${nums(p.rhsRaw)}",
+      s"\"lower\": ${nums(p.lowerRaw)}",
+      s"\"upper\": ${nums(p.upperRaw)}",
+      s"\"row_ptr\": ${ints(m.rowPtrRaw)}",
+      s"\"col_indices\": ${ints(m.colIndicesRaw.take(m.nnz))}",
+      s"\"values\": ${nums(m.valuesRaw.take(m.nnz))}",
+    ).map(pad + _).mkString(",\n")
+
+  /** A solution as a JSON object: the outcome, the path, and for an optimum the vectors and the
+    * KKT error recomputed from them against `p`.
+    */
+  private def solutionJson(p: LpProblem, s: LpSolution): String =
     val sb = StringBuilder()
-    sb ++= "{\n"
-    sb ++= s"  \"name\": ${str(name)},\n"
-    sb ++= s"  \"rows\": ${p.numConstraints},\n"
-    sb ++= s"  \"cols\": ${p.numVariables},\n"
-    sb ++= s"  \"num_equalities\": ${p.numEqualities},\n"
-    sb ++= s"  \"objective\": ${nums(p.objectiveRaw)},\n"
-    sb ++= s"  \"objective_offset\": ${num(p.objectiveOffset)},\n"
-    sb ++= s"  \"rhs\": ${nums(p.rhsRaw)},\n"
-    sb ++= s"  \"lower\": ${nums(p.lowerRaw)},\n"
-    sb ++= s"  \"upper\": ${nums(p.upperRaw)},\n"
-    sb ++= s"  \"row_ptr\": ${ints(m.rowPtrRaw)},\n"
-    sb ++= s"  \"col_indices\": ${ints(m.colIndicesRaw.take(m.nnz))},\n"
-    sb ++= s"  \"values\": ${nums(m.valuesRaw.take(m.nnz))},\n"
-    expected.foreach { e =>
-      sb ++= "  \"expected\": {"
-      sb ++= s"\"status\": ${str(e.expectedStatus.toString)}"
-      e.expectedObjective.foreach(o => sb ++= s", \"objective\": ${num(o)}")
-      e.expectedPrimal.foreach(x => sb ++= s", \"primal\": ${nums(x)}")
-      sb ++= "},\n"
-    }
-    val s = Pdhg.solve(p, params)
-    sb ++= "  \"scala\": {"
+    sb ++= "{"
     sb ++= s"\"status\": ${str(s.status.toString)}"
     // The path as well as the destination: another implementation of the same algorithm on the
     // same arithmetic should take the same number of iterations and restarts.
@@ -58,13 +56,51 @@ object FixtureExport:
       sb ++= s", \"objective\": ${num(s.objectiveValue)}"
       sb ++= s", \"primal\": ${nums(s.primal)}"
       sb ++= s", \"dual\": ${nums(s.dual)}"
+      sb ++= s", \"reduced_costs\": ${nums(s.reducedCosts)}"
       // Recomputed from the reported pair, so it is exactly what another implementation's
       // `Kkt::evaluate` on the same vectors has to reproduce.
       val k = Kkt.evaluate(p, Unsafe.raw(s.primal), Unsafe.raw(s.dual))
       sb ++= s", \"kkt\": {\"primal_residual_norm\": ${num(k.primalResidualNorm)}, " +
         s"\"dual_residual_norm\": ${num(k.dualResidualNorm)}, " +
         s"\"primal_objective\": ${num(k.primalObjective)}, \"dual_objective\": ${num(k.dualObjective)}}"
-    sb ++= "}\n}\n"
+    sb ++= "}"
+    sb.result()
+
+  /** What presolve made of `p`, and the solve of the reduced problem mapped back.
+    *
+    * The reduced problem is written whole, so another implementation's presolve can be compared
+    * field by field, and the restored answer with its path, so its postsolve can be too.
+    */
+  private def presolveJson(p: LpProblem): String =
+    val r  = Presolve(p)
+    val st = r.stats
+    val sb = StringBuilder()
+    sb ++= "{\n"
+    sb ++= s"    \"stats\": {\"fixed_columns\": ${st.fixedColumns}, \"empty_columns\": ${st.emptyColumns}, " +
+      s"\"empty_rows\": ${st.emptyRows}, \"singleton_rows\": ${st.singletonRows}},\n"
+    sb ++= s"    \"proven_infeasible\": ${r.provenInfeasible},\n"
+    sb ++= s"    \"unbounded_if_feasible\": ${r.unboundedIfFeasible}"
+    if r.provenStatus.isEmpty then
+      sb ++= ",\n    \"reduced\": {\n" + problemFields(r.reduced, "      ") + "\n    },\n"
+      sb ++= s"    \"restored\": ${solutionJson(p, r.restore(Pdhg.solve(r.reduced, params)))}"
+    sb ++= "\n  }"
+    sb.result()
+
+  def json(name: String, p: LpProblem, expected: Option[LpFixtures.Instance]): String =
+    val sb = StringBuilder()
+    sb ++= "{\n"
+    sb ++= s"  \"name\": ${str(name)},\n"
+    sb ++= problemFields(p, "  ") + ",\n"
+    expected.foreach { e =>
+      sb ++= "  \"expected\": {"
+      sb ++= s"\"status\": ${str(e.expectedStatus.toString)}"
+      e.expectedObjective.foreach(o => sb ++= s", \"objective\": ${num(o)}")
+      e.expectedPrimal.foreach(x => sb ++= s", \"primal\": ${nums(x)}")
+      sb ++= "},\n"
+    }
+    sb ++= s"  \"scala\": ${solutionJson(p, Pdhg.solve(p, params))},\n"
+    sb ++= s"  \"presolve\": ${presolveJson(p)}\n"
+    sb ++= "}\n"
     sb.result()
 
   def main(args: Array[String]): Unit =
@@ -79,3 +115,29 @@ object FixtureExport:
       val name = s"random-feasible-$seed"
       write(name, json(name, LpFixtures.randomFeasible(seed, 40, 8, 14, 0.25), None))
     }
+    // PresolveSuite's regression for the dual-restore bug: x pinned at 1.5 by two singleton rows
+    // beside a coupling row, so the column is fixed by a later pass than the rows that fix it.
+    for
+      cost       <- Seq(3.0, -3.0)
+      upperFirst <- Seq(false, true)
+      free       <- Seq(false, true)
+    do
+      val name = s"pinned-by-rows-cost${if cost > 0 then "pos" else "neg"}-" +
+        s"${if upperFirst then "upper" else "lower"}-first-${if free then "free" else "bounded"}"
+      write(name, json(name, pinnedByRows(cost, upperFirst, if free then Double.NegativeInfinity else 0.0), None))
+
+  /** min cost*x + y over x + y >= 2 and two singleton rows pinning x at 1.5. */
+  private def pinnedByRows(cost: Double, upperFirst: Boolean, xLower: Double): LpProblem =
+    val b = LpProblem.builder(2)
+    b.objectiveCoefficient(0, cost)
+    b.objectiveCoefficient(1, 1.0)
+    b.bounds(0, xLower, Double.PositiveInfinity)
+    b.bounds(1, 0.0, Double.PositiveInfinity)
+    b.greaterThan(Seq(0 -> 1.0, 1 -> 1.0), 2.0)
+    if upperFirst then
+      b.lessThan(Seq(0 -> 1.0), 1.5)
+      b.greaterThan(Seq(0 -> 1.0), 1.5)
+    else
+      b.greaterThan(Seq(0 -> 1.0), 1.5)
+      b.lessThan(Seq(0 -> 1.0), 1.5)
+    b.build()._1

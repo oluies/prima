@@ -283,10 +283,26 @@ fn pdhg_reaches_scalas_answer_on_every_fixture() {
             "{name}: status"
         );
         if let Some(obj) = want["objective"].as_f64() {
-            assert!(
-                close(s.objective_value, obj, 1e-9),
+            // Bit for bit: the same algorithm on the same arithmetic. A 1e-9 tolerance here hid
+            // a difference in how `min` treats NaN, which changed the step size on iteration 1.
+            assert_eq!(
+                s.objective_value.to_bits(),
+                obj.to_bits(),
                 "{name}: rust objective {} scala {obj}",
                 s.objective_value
+            );
+            assert_bits(
+                &name,
+                "primal",
+                &s.primal,
+                &floats(&want["primal"], f64::NAN),
+            );
+            assert_bits(&name, "dual", &s.dual, &floats(&want["dual"], f64::NAN));
+            assert_bits(
+                &name,
+                "reduced_costs",
+                &s.reduced_costs,
+                &floats(&want["reduced_costs"], f64::NAN),
             );
         }
         if let Some(obj) = d["expected"]["objective"].as_f64() {
@@ -329,4 +345,139 @@ fn pdhg_takes_scalas_path_on_every_fixture() {
         "iterations/restarts differ from Scala:\n{}",
         differ.join("\n")
     );
+}
+
+fn reduced_problem(d: &Value) -> LpProblem {
+    problem(d)
+}
+
+fn assert_bits(name: &str, field: &str, got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{name}.{field}: length");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        assert_eq!(
+            g.to_bits(),
+            w.to_bits(),
+            "{name}.{field}[{i}]: rust {g} scala {w}"
+        );
+    }
+}
+
+#[test]
+fn presolve_reduces_every_fixture_as_scala_does() {
+    let mut checked = 0;
+    for (name, d) in lp_fixtures() {
+        let want = &d["presolve"];
+        let r = prima_core::presolve(&problem(&d));
+        let st = &want["stats"];
+        assert_eq!(
+            r.stats.fixed_columns as u64,
+            st["fixed_columns"].as_u64().unwrap(),
+            "{name}: fixed columns"
+        );
+        assert_eq!(
+            r.stats.empty_columns as u64,
+            st["empty_columns"].as_u64().unwrap(),
+            "{name}: empty columns"
+        );
+        assert_eq!(
+            r.stats.empty_rows as u64,
+            st["empty_rows"].as_u64().unwrap(),
+            "{name}: empty rows"
+        );
+        assert_eq!(
+            r.stats.singleton_rows as u64,
+            st["singleton_rows"].as_u64().unwrap(),
+            "{name}: singleton rows"
+        );
+        assert_eq!(
+            r.proven_infeasible,
+            want["proven_infeasible"].as_bool().unwrap(),
+            "{name}: proven infeasible"
+        );
+        assert_eq!(
+            r.unbounded_if_feasible,
+            want["unbounded_if_feasible"].as_bool().unwrap(),
+            "{name}: unbounded flag"
+        );
+        if r.proven_infeasible {
+            continue;
+        }
+        // The reduced problem bit for bit: same rows in the same order, same matrix, same box.
+        assert_eq!(
+            r.reduced(),
+            &reduced_problem(&want["reduced"]),
+            "{name}: reduced problem"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 20, "only {checked} reduced problems compared");
+}
+
+#[test]
+fn presolve_then_restore_takes_scalas_path_and_answer() {
+    let params = fixture_params();
+    let mut checked = 0;
+    for (name, d) in lp_fixtures() {
+        let want = &d["presolve"]["restored"];
+        if want.is_null() {
+            continue;
+        }
+        let r = prima_core::presolve(&problem(&d));
+        let s = r.restore(&prima_core::solve(r.reduced(), &params));
+        assert_eq!(
+            s.status.name(),
+            want["status"].as_str().unwrap(),
+            "{name}: status"
+        );
+        assert_eq!(
+            s.iterations as u64,
+            want["iterations"].as_u64().unwrap(),
+            "{name}: iterations"
+        );
+        assert_eq!(
+            s.restarts as u64,
+            want["restarts"].as_u64().unwrap(),
+            "{name}: restarts"
+        );
+        if want["status"] == "Optimal" {
+            assert_eq!(
+                s.objective_value.to_bits(),
+                want["objective"].as_f64().unwrap().to_bits(),
+                "{name}: objective rust {:?} scala {}",
+                s.objective_value,
+                want["objective"]
+            );
+            assert_bits(
+                &name,
+                "primal",
+                &s.primal,
+                &floats(&want["primal"], f64::NAN),
+            );
+            assert_bits(&name, "dual", &s.dual, &floats(&want["dual"], f64::NAN));
+            assert_bits(
+                &name,
+                "reduced_costs",
+                &s.reduced_costs,
+                &floats(&want["reduced_costs"], f64::NAN),
+            );
+            let k = &want["kkt"];
+            assert!(
+                close(
+                    s.kkt.dual_objective,
+                    k["dual_objective"].as_f64().unwrap(),
+                    1e-12
+                ),
+                "{name}: dual objective"
+            );
+            assert!(
+                (s.kkt.dual_residual_norm - k["dual_residual_norm"].as_f64().unwrap()).abs()
+                    <= 1e-12,
+                "{name}: dual residual rust {} scala {}",
+                s.kkt.dual_residual_norm,
+                k["dual_residual_norm"]
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked >= 23, "only {checked} restored solutions compared");
 }

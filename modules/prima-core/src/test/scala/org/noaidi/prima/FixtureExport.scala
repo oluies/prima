@@ -51,6 +51,9 @@ object FixtureExport:
     val s = Pdhg.solve(p, params)
     sb ++= "  \"scala\": {"
     sb ++= s"\"status\": ${str(s.status.toString)}"
+    // The path as well as the destination: another implementation of the same algorithm on the
+    // same arithmetic should take the same number of iterations and restarts.
+    sb ++= s", \"iterations\": ${s.iterations}, \"restarts\": ${s.restarts}"
     if s.status == SolveStatus.Optimal then
       sb ++= s", \"objective\": ${num(s.objectiveValue)}"
       sb ++= s", \"primal\": ${nums(s.primal)}"

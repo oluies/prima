@@ -169,7 +169,7 @@ object Certificates:
       // carries its column scaling, so both terms need only `||y||` here.
       val reducedTerm = math.sqrt(residualSq) / norm
       val coneTerm    = math.sqrt(coneSq) / norm
-      Some(math.hypot(reducedTerm, coneTerm)).filter(_.isFinite)
+      Some(Reproducible.hypot(reducedTerm, coneTerm)).filter(_.isFinite)
 
   /** Evidence that the objective is unbounded below on the feasible set.
     *
@@ -269,7 +269,7 @@ object Certificates:
       // `||d||` here.
       val rowTerm   = math.sqrt(rowSq) / norm
       val boundTerm = math.sqrt(boundSq) / norm
-      Some(math.hypot(rowTerm, boundTerm)).filter(_.isFinite)
+      Some(Reproducible.hypot(rowTerm, boundTerm)).filter(_.isFinite)
 
   /** Test the primal and dual iterates for a certificate and report whichever
     * holds.

@@ -142,8 +142,14 @@ lazy val primaCoreJs = project
     name := "prima-core-js",
     // Published as `prima-core_sjs1_3`, beside the JVM `prima-core_3`, as Scala.js libraries are.
     moduleName := "prima-core",
-    Compile / unmanagedSourceDirectories := Seq((primaCore / Compile / scalaSource).value),
-    Compile / unmanagedSources / excludeFilter := HiddenFileFilter || "VectorKernels.scala",
+    // The core's sources, plus this project's own for what the platform has to supply
+    // differently: `PlatformPow`, since Scala.js has no `StrictMath`.
+    Compile / unmanagedSourceDirectories := Seq(
+      (primaCore / Compile / scalaSource).value,
+      baseDirectory.value / "src" / "main" / "scala",
+    ),
+    Compile / unmanagedSources / excludeFilter :=
+      HiddenFileFilter || "VectorKernels.scala" || "PlatformPow.scala",
     // The same suites, run again on JavaScript. Linking proves the code compiles and that
     // no JVM-only class survives the reachability analysis; it says nothing about whether
     // the answers agree. These say that, and they are the reason this is cross-compilation

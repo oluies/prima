@@ -24,12 +24,20 @@ and `org.noaidi.model`.
 
 ## Using it
 
-Once released, the artifacts are on Maven Central under `io.github.oluies`:
+**Nothing is published yet.** Releases go to Maven Central under `io.github.oluies`, JVM and
+Scala.js alike, from a `v*` tag (`.github/workflows/release.yml`); the first one is waiting on the
+Central Portal namespace, a signing key and the repository secrets the workflow lists. Once
+released:
 
 ```scala
+// JVM
 libraryDependencies += "io.github.oluies" %% "prima-core"  % "<version>"
 libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
+// Scala.js: the same modules, published as prima-core_sjs1_3 and so on
+libraryDependencies += "io.github.oluies" % "prima-core_sjs1_3" % "<version>"
 ```
+
+The Rust crate is not published either; see [Rust](#rust).
 
 A dispatch problem in the modelling layer, with the price the load sets:
 
@@ -86,6 +94,31 @@ Large TIMES models expose a known weakness of PDLP-family solvers: their objecti
 variable defined by a chain of equality rows, which leaves the method almost no cost signal.
 Substituting that chain away moves the costs onto the columns that incur them, and turns a
 diverging solve into a converging one. Doing that inside presolve is planned work.
+
+## Rust
+
+`rust/` is a port of Prima to Rust, aiming at parity with the Scala implementation and held to
+it: the Scala side exports fixtures to `fixtures/` -- problems in canonical form with the answers
+Scala reaches -- and `rust/prima-core/tests/conformance.rs` checks the Rust code against them.
+
+So far: the sparse matrix, `LpProblem` and its builder, the MPS reader, KKT evaluation, scaling,
+the infeasibility certificates and restarted PDHG. On every fixture the Rust solver takes
+**exactly** the Scala one's path, the same iterations and restarts, not merely the same answer;
+`rust/README.md` says what that took. Presolve, the modelling layer, branch-and-bound and the SIMD
+kernels come next.
+
+```bash
+cd rust && cargo test
+```
+
+It is not on crates.io. `prima-core` and `prima` are taken there, so publishing it means a new
+crate name first.
+
+## Contributing
+
+`main` is protected: changes arrive as pull requests, and the CI checks -- the source checks,
+the JVM tests on JDK 21, 25 and 27, the validation reports and the Rust job -- have to pass before
+one merges. The JDK 28 early-access leg reports without gating.
 
 ## Licence
 

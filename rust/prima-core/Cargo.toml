@@ -12,6 +12,12 @@ repository.workspace = true
 [dependencies]
 libm = "0.2"
 
+# `std::time::Instant::now` panics on `wasm32-unknown-unknown`, where there is no clock but the
+# host's. `web-time` is the same type over `performance.now()` there, and is not compiled for any
+# other target.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+web-time = "1"
+
 [dev-dependencies]
 # `float_roundtrip`: the fixtures are written with Java's shortest round-tripping doubles, and
 # without it serde_json may parse one an ulp off, which is enough to change the solver's path.

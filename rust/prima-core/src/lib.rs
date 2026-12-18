@@ -6,6 +6,7 @@
 //! every fixture the Scala side exports is read here and checked against what Scala computed.
 
 pub mod certificates;
+mod clock;
 pub mod kkt;
 pub mod milp;
 pub mod mps;

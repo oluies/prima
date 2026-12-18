@@ -41,12 +41,12 @@ def background():
 
 
 def chip(d, x, y, label, fill, ink=(255, 255, 255)):
-    f = font(26, index=2)
+    f = font(24, index=2)
     w = d.textlength(label, font=f)
-    padx, h = 22 * S, 50 * S
+    padx, h = 18 * S, 46 * S
     d.rounded_rectangle([x, y, x + w + 2 * padx, y + h], radius=h // 2, fill=fill)
     d.text((x + padx, y + h / 2), label, font=f, fill=ink, anchor="lm")
-    return x + w + 2 * padx + 14 * S
+    return x + w + 2 * padx + 12 * S
 
 
 def left_column(d, title, lines, chips, url):
@@ -139,11 +139,12 @@ RUST = (183, 65, 14)
 # Python's yellow rather than its blue, which sits too close to Scala.js's beside it.
 PYTHON = (255, 212, 59)
 PYTHON_INK = (30, 30, 30)
+WASM = (101, 79, 240)
 DUCKDB = (120, 110, 20)
 
 card(sys.argv[1], "Prima",
      ["Restarted PDHG linear programming", "presolve · duals · modelling layer · MILP"],
-     [("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Rust", RUST), ("Python", PYTHON, PYTHON_INK)],
+     [("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Rust", RUST), ("Python", PYTHON, PYTHON_INK), ("Wasm", WASM)],
      "github.com/oluies/prima", prima_graphic)
 
 card(sys.argv[2], "noaidi",

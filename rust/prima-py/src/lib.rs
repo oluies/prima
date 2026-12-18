@@ -7,95 +7,51 @@
 //! something friendly, is the Python side's job (`python/prima_lp/`), where it is easier to read
 //! and to change.
 //!
-//! Every check that `prima_core` would make with a panic is made here first and raised as a
-//! `ValueError`, so a bad input never reaches Python as a `PanicException`.
+//! The problem and parameters go through `prima_core`'s non-panicking checks
+//! (`LpProblem::from_csr`, `PdhgParams::check`), and a failure is raised as a `ValueError`, so
+//! bad input never reaches Python as a `PanicException`.
 
 use std::sync::Mutex;
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use prima_core::milp::{self, BnbParams, MilpSolution};
-use prima_core::{LpProblem, LpSolution, PdhgParams, SparseMatrix, WarmStart, presolve};
+use prima_core::{LpProblem, LpSolution, PdhgParams, WarmStart, presolve};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-/// Build and check the canonical problem.
+/// Indices from NumPy's signed integers, refusing a negative one.
+fn indices(a: &[i64], what: &str) -> PyResult<Vec<usize>> {
+    a.iter()
+        .map(|&v| usize::try_from(v).map_err(|_| PyValueError::new_err(format!("{what} has {v}"))))
+        .collect()
+}
+
+/// Build and check the canonical problem; `LpProblem::from_csr` makes the checks.
 #[allow(clippy::too_many_arguments)]
 fn problem(
     objective: PyReadonlyArray1<f64>,
     offset: f64,
     indptr: PyReadonlyArray1<i64>,
-    indices: PyReadonlyArray1<i64>,
+    col_indices: PyReadonlyArray1<i64>,
     data: PyReadonlyArray1<f64>,
     rhs: PyReadonlyArray1<f64>,
     num_equalities: usize,
     lower: PyReadonlyArray1<f64>,
     upper: PyReadonlyArray1<f64>,
 ) -> PyResult<LpProblem> {
-    let objective = objective.as_slice()?.to_vec();
-    let rhs = rhs.as_slice()?.to_vec();
-    let lower = lower.as_slice()?.to_vec();
-    let upper = upper.as_slice()?.to_vec();
-    let (indptr, indices, data) = (indptr.as_slice()?, indices.as_slice()?, data.as_slice()?);
-    let (n, m) = (objective.len(), rhs.len());
-    let bad = |msg: String| Err(PyValueError::new_err(msg));
-
-    if lower.len() != n || upper.len() != n {
-        return bad(format!(
-            "bounds have {} and {} entries for {n} variables",
-            lower.len(),
-            upper.len()
-        ));
-    }
-    if num_equalities > m {
-        return bad(format!("{num_equalities} equalities among {m} rows"));
-    }
-    if !offset.is_finite() || objective.iter().any(|v| !v.is_finite()) {
-        return bad("the objective is not finite".into());
-    }
-    if rhs.iter().any(|v| !v.is_finite()) {
-        return bad("the right-hand side is not finite".into());
-    }
-    for (j, (&l, &u)) in lower.iter().zip(&upper).enumerate() {
-        if l.is_nan() || u.is_nan() || l > u || l == f64::INFINITY || u == f64::NEG_INFINITY {
-            return bad(format!(
-                "variable {j} has an empty or invalid box [{l}, {u}]"
-            ));
-        }
-    }
-    if indptr.len() != m + 1 || indptr[0] != 0 || indices.len() != data.len() {
-        return bad(
-            "the matrix is not a valid CSR matrix with one pointer per row and one more".into(),
-        );
-    }
-    let mut triplets = Vec::with_capacity(data.len());
-    for r in 0..m {
-        let (start, end) = (indptr[r], indptr[r + 1]);
-        if start > end || end as usize > data.len() {
-            return bad(format!(
-                "row {r}'s pointers [{start}, {end}) are out of order or range"
-            ));
-        }
-        for k in start as usize..end as usize {
-            let (c, v) = (indices[k], data[k]);
-            if c < 0 || c as usize >= n {
-                return bad(format!("row {r} has column {c}, outside [0, {n})"));
-            }
-            if !v.is_finite() {
-                return bad(format!("the entry at ({r}, {c}) is not finite"));
-            }
-            triplets.push((r, c as usize, v));
-        }
-    }
-    Ok(LpProblem {
-        objective,
-        objective_offset: offset,
-        constraint_matrix: SparseMatrix::from_triplets(m, n, triplets),
-        rhs,
+    LpProblem::from_csr(
+        objective.as_slice()?.to_vec(),
+        offset,
+        &indices(indptr.as_slice()?, "the row pointer array")?,
+        &indices(col_indices.as_slice()?, "the column index array")?,
+        data.as_slice()?,
+        rhs.as_slice()?.to_vec(),
         num_equalities,
-        lower,
-        upper,
-    })
+        lower.as_slice()?.to_vec(),
+        upper.as_slice()?.to_vec(),
+    )
+    .map_err(PyValueError::new_err)
 }
 
 fn lp_params(
@@ -104,12 +60,6 @@ fn lp_params(
     max_iterations: usize,
     time_limit: Option<f64>,
 ) -> PyResult<PdhgParams> {
-    if !(eps_abs > 0.0 && eps_rel >= 0.0) {
-        return Err(PyValueError::new_err("tolerances must be positive"));
-    }
-    if max_iterations == 0 {
-        return Err(PyValueError::new_err("max_iterations must be positive"));
-    }
     let time_limit_millis = match time_limit {
         None => None,
         Some(t) if t >= 0.0 && t.is_finite() => Some((t * 1000.0).ceil() as u64),
@@ -119,13 +69,15 @@ fn lp_params(
             )));
         }
     };
-    Ok(PdhgParams {
+    let params = PdhgParams {
         eps_abs,
         eps_rel,
         max_iterations,
         time_limit_millis,
         ..PdhgParams::default()
-    })
+    };
+    params.check().map_err(PyValueError::new_err)?;
+    Ok(params)
 }
 
 fn lp_result<'py>(py: Python<'py>, s: LpSolution) -> PyResult<Bound<'py, PyDict>> {

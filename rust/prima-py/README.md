@@ -1,0 +1,61 @@
+# prima-lp
+
+Prima from Python: a first-order linear programming solver (restarted PDHG, the PDLP family)
+with presolve, duals and branch-and-bound for integer columns. It is the Rust port of
+[Prima](https://github.com/oluies/prima), which is held bit for bit to the Scala implementation.
+This package is a thin layer over it.
+
+```python
+from prima_lp import linprog
+
+# Dispatch 120 MW from coal (30/MWh, up to 100 MW) and gas (60/MWh, up to 50 MW).
+res = linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)])
+res.status            # 'Optimal'
+res.x                 # array([100., 20.])
+res.eqlin_marginals   # array([60.]): the price the load sets, gas being the marginal unit
+```
+
+`linprog` takes its arguments the way `scipy.optimize.linprog` does: dense or `scipy.sparse`
+matrices, `bounds` as one `(lo, hi)` pair or one per column with `None` for unbounded, and
+`integrality` to make columns integer. The marginals follow scipy's sign convention: each one
+is the derivative of the optimal objective with respect to its right-hand side.
+
+```python
+# max 5a + 4b subject to 6a + 4b <= 24, a + 2b <= 6, with a and b whole numbers
+res = linprog(c=[-5, -4], A_ub=[[6, 4], [1, 2]], b_ub=[24, 6], bounds=(0, 10), integrality=1)
+res.x, res.fun, res.nodes   # (array([4., 0.]), -20.0, 5)
+```
+
+## What to expect from a first-order method
+
+PDHG converges to a tolerance, `tol` (1e-8 by default), not to a vertex. An answer is accurate
+to about that tolerance, not to round-off, and on degenerate problems it may sit at a point on
+an optimal face rather than at a corner. In exchange, each iteration is only a pair of sparse
+matrix-vector products, and memory grows with the number of nonzeros. The branch-and-bound
+search allows for that inexactness: it prunes only with a safety margin scaled by each node's
+duality gap, and it never reports `Optimal` on the strength of a relaxation that did not
+converge.
+
+## Behaviour
+
+- The solve releases the interpreter, so other threads keep running, and Ctrl-C stops an LP at
+  its next checkpoint, raising `KeyboardInterrupt`.
+- Bad input (wrong shapes, NaN or infinite coefficients, an empty box) raises `ValueError`.
+- `presolve=True` (the default) removes fixed columns, empty rows and columns and singleton
+  rows, and maps the duals back onto the original rows.
+- `time_limit` is in seconds and applies to the whole MILP search, each relaxation included.
+
+## Building
+
+The wheels use the stable ABI, so one wheel per platform serves CPython 3.10 and later. Nothing
+is on PyPI yet. To build from source you need a Rust toolchain:
+
+```bash
+cd rust/prima-py
+uv venv && uv pip install maturin pytest numpy scipy
+uv run maturin develop --release
+uv run pytest
+```
+
+The tests compare against scipy's HiGHS, and on Prima's shared fixtures they require the same
+iterations, restarts and bits Scala computed.

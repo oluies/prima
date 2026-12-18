@@ -1,0 +1,239 @@
+"""prima_lp against scipy's HiGHS, and against what Scala Prima computed on the shared fixtures."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import scipy.sparse as sp
+from scipy.optimize import Bounds, LinearConstraint
+from scipy.optimize import linprog as highs
+from scipy.optimize import milp as highs_milp
+
+from prima_lp import _core, linprog
+
+FIXTURES = Path(__file__).resolve().parents[3] / "fixtures"
+
+
+def dispatch() -> dict[str, Any]:
+    return {"c": [30, 60], "A_eq": [[1, 1]], "b_eq": [120], "bounds": [(0, 100), (0, 50)]}
+
+
+def test_the_dispatch_example_and_its_price():
+    res = linprog(**dispatch())
+    assert res.success, res
+    np.testing.assert_allclose(res.x, [100, 20], atol=1e-6)
+    assert res.fun == pytest.approx(30 * 100 + 60 * 20, rel=1e-8)
+    np.testing.assert_allclose(res.eqlin_marginals, [60], rtol=1e-6)
+
+
+def test_marginals_follow_scipys_sign_convention():
+    # min -x - y st x + 2y <= 4, 3x + y <= 6: both rows bind, so both marginals are non-zero,
+    # and on a minimisation scipy reports them non-positive.
+    args: dict[str, Any] = {"c": [-1, -1], "A_ub": [[1, 2], [3, 1]], "b_ub": [4, 6]}
+    ours, theirs = linprog(**args), highs(**args, method="highs")
+    assert ours.success
+    assert ours.fun == pytest.approx(theirs.fun, rel=1e-7)
+    np.testing.assert_allclose(ours.ineqlin_marginals, theirs.ineqlin.marginals, atol=1e-6)
+    assert (ours.ineqlin_marginals <= 1e-9).all()
+
+
+@pytest.mark.parametrize("presolve", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_random_feasible_lps_agree_with_highs(seed, presolve):
+    rng = np.random.default_rng(seed)
+    n, m_ub, m_eq = 30, 12, 5
+    a_ub = sp.random_array((m_ub, n), density=0.3, rng=rng)
+    a_eq = sp.random_array((m_eq, n), density=0.3, rng=rng)
+    x0 = rng.uniform(0, 1, n)  # feasible by construction
+    args: dict[str, Any] = {
+        "c": rng.uniform(-1, 1, n),
+        "A_ub": a_ub,
+        "b_ub": a_ub @ x0 + rng.uniform(0, 1, m_ub),
+        "A_eq": a_eq,
+        "b_eq": a_eq @ x0,
+        "bounds": (0, 2),
+    }
+    ours, theirs = linprog(**args, presolve=presolve, tol=1e-9), highs(**args, method="highs")
+    assert ours.success and theirs.success, ours
+    assert ours.fun == pytest.approx(theirs.fun, rel=1e-6, abs=1e-6)
+
+
+def test_infeasible_and_unbounded():
+    assert linprog(c=[1], A_eq=[[1]], b_eq=[5], bounds=(0, 1)).status == "PrimalInfeasible"
+    res = linprog(c=[1], A_eq=[[1]], b_eq=[5], bounds=(0, 1), presolve=False)
+    assert res.status == "PrimalInfeasible"
+    assert not res.success
+    assert linprog(c=[-1, 0], A_ub=[[0, 1]], b_ub=[1]).status == "DualInfeasible"
+
+
+def test_integrality_goes_to_branch_and_bound():
+    # max 5a + 4b st 6a + 4b <= 24, a + 2b <= 6: the relaxation is (3, 1.5), the integer
+    # optimum (4, 0).
+    args: dict[str, Any] = {
+        "c": [-5, -4],
+        "A_ub": [[6, 4], [1, 2]],
+        "b_ub": [24, 6],
+        "bounds": (0, 10),
+    }
+    relaxed = linprog(**args)
+    assert relaxed.fun == pytest.approx(-21, rel=1e-7)
+    res = linprog(**args, integrality=[1, 1])
+    assert res.status == "Optimal", res
+    np.testing.assert_array_equal(res.x, [4, 0])
+    assert res.fun == -20
+    assert res.nodes is not None and res.nodes > 1
+    assert res.best_bound == pytest.approx(-20, abs=1e-6)
+
+
+def test_a_binary_knapsack_agrees_with_highs():
+    values = np.array([41.0, 50, 49, 59, 45, 47, 12, 33, 21, 44, 51, 19, 28, 37, 40, 25])
+    weights = np.array([31.0, 27, 12, 34, 22, 19, 8, 16, 11, 24, 29, 9, 14, 20, 23, 13])
+    ours = linprog(-values, A_ub=[weights], b_ub=[120], bounds=(0, 1), integrality=1)
+    theirs = highs_milp(
+        -values,
+        constraints=LinearConstraint([weights], -np.inf, 120),
+        bounds=Bounds(0, 1),
+        integrality=np.ones(16),
+    )
+    assert ours.status == "Optimal"
+    assert ours.fun == pytest.approx(theirs.fun, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"c": [1, 1], "A_ub": [[1, 1, 1]], "b_ub": [1]}, "A_ub has shape"),
+        ({"c": [1], "A_ub": [[1]], "b_ub": [1, 2]}, "b_ub has 2 entries"),
+        ({"c": [1], "bounds": [(2, 1)]}, "empty or invalid box"),
+        ({"c": [np.nan]}, "objective is not finite"),
+        ({"c": [1], "A_ub": [[np.inf]], "b_ub": [1]}, "not finite"),
+        ({"c": [1, 1], "bounds": [(0, 1)]}, "1 bounds for 2 variables"),
+    ],
+)
+def test_bad_input_is_a_value_error_not_a_panic(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        linprog(**kwargs)
+
+
+def test_bounds_forms():
+    free = linprog(c=[1], A_ub=[[-1]], b_ub=[3], bounds=(None, None))
+    assert free.x[0] == pytest.approx(-3, abs=1e-6)
+    per_column = linprog(c=[1, 1], bounds=[(1, 2), (-1, None)])
+    np.testing.assert_allclose(per_column.x, [1, -1], atol=1e-9)
+
+
+def _array(values, null_as):
+    return np.array([null_as if v is None else v for v in values], dtype=np.float64)
+
+
+def _lp_fixtures():
+    return sorted((FIXTURES / "lp").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", _lp_fixtures(), ids=lambda p: p.stem)
+def test_reaches_scalas_bits_on_the_shared_fixtures(path):
+    # The binding adds nothing between Python and the Rust core, which the conformance tests
+    # hold to Scala bit for bit; so the same holds from here.
+    d = json.loads(path.read_text())
+    r = _core.solve_lp(
+        _array(d["objective"], np.nan),
+        d["objective_offset"],
+        np.array(d["row_ptr"], dtype=np.int64),
+        np.array(d["col_indices"], dtype=np.int64),
+        _array(d["values"], np.nan),
+        _array(d["rhs"], np.nan),
+        d["num_equalities"],
+        _array(d["lower"], -np.inf),
+        _array(d["upper"], np.inf),
+        eps_abs=1e-9,
+        eps_rel=1e-9,
+        max_iterations=200_000,
+        time_limit=None,
+        presolve=False,
+    )
+    want = d["scala"]
+    assert r["status"] == want["status"]
+    assert (r["iterations"], r["restarts"]) == (want["iterations"], want["restarts"])
+    if want["status"] == "Optimal":
+        assert r["objective"] == want["objective"]
+        np.testing.assert_array_equal(r["x"], want["primal"])
+        np.testing.assert_array_equal(r["dual"], want["dual"])
+
+
+def test_the_interpreter_is_released_while_solving():
+    # Another thread's clock readings, counted only in the middle half of the Rust call: the
+    # Python work either side of it would let the thread run even if the solve held the
+    # interpreter, which is what an earlier version of this test measured and passed on.
+    import threading
+    import time
+
+    m, n = 400, 800
+    a = sp.csr_array(sp.random_array((m, n), density=0.02, rng=np.random.default_rng(1)))
+    args = (
+        np.ones(n),
+        0.0,
+        a.indptr.astype(np.int64),
+        a.indices.astype(np.int64),
+        a.data,
+        np.ones(m),
+        0,
+        np.zeros(n),
+        np.full(n, np.inf),
+    )
+    stamps: list[float] = []
+    done = threading.Event()
+
+    def tick():
+        while not done.is_set():
+            stamps.append(time.perf_counter())
+
+    t = threading.Thread(target=tick)
+    t.start()
+    while not stamps:
+        pass
+    start = time.perf_counter()
+    try:
+        r = _core.solve_lp(
+            *args,
+            eps_abs=1e-9,
+            eps_rel=1e-9,
+            max_iterations=200_000,
+            time_limit=None,
+            presolve=False,
+        )
+    finally:
+        end = time.perf_counter()
+        done.set()
+        t.join()
+    assert r["iterations"] > 0
+    quarter = (end - start) / 4
+    assert end - start > 0.05, f"the solve took {end - start:.3f}s, too short to judge"
+    during = [s for s in stamps if start + quarter < s < end - quarter]
+    assert len(during) > 100, f"{len(during)} ticks in the middle of a {end - start:.2f}s solve"
+
+
+def test_ctrl_c_stops_a_solve_and_raises_keyboard_interrupt():
+    # In a child process, so the signal cannot reach pytest itself. The solve is set never to
+    # converge; without the signal check it would run to a billion iterations.
+    import subprocess
+    import sys
+
+    script = """
+import os, signal, threading
+import numpy as np, scipy.sparse as sp
+from prima_lp import linprog
+a = sp.random_array((2000, 4000), density=0.005, rng=np.random.default_rng(2))
+threading.Timer(0.3, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+try:
+    r = linprog(np.ones(4000), A_ub=-a, b_ub=-np.ones(2000), tol=1e-14,
+                max_iterations=10**9, presolve=False)
+    print("finished", r.status)
+except KeyboardInterrupt:
+    print("interrupted")
+"""
+    out = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
+    )
+    assert out.stdout.strip() == "interrupted", out.stdout + out.stderr

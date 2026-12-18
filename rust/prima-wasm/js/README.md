@@ -61,4 +61,8 @@ npm run build    # wasm-pack: ../src -> pkg/
 npm test         # node --test
 ```
 
-Nothing is on npm yet.
+It is on npm as [`prima-lp`](https://www.npmjs.com/package/prima-lp):
+
+```bash
+npm install prima-lp
+```

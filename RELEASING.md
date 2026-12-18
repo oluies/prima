@@ -59,7 +59,10 @@ that workflow from the Actions tab, on the same tag.
 ### npm
 
 npm allows a trusted publisher only on a package that already exists, so the first version
-goes up by hand:
+goes up by hand. **0.1.0 was published this way on 2026-12-18.** For a new package npm first
+shows a placeholder, `0.0.0-stage`, while it reviews the upload; the real version appears once
+the review clears. `release-npm.yml` skips any version that is already on npm, so the `v0.1.0`
+tag's npm job passes without publishing twice.
 
 1. Create an account at <https://www.npmjs.com> with two-factor authentication. Then run
    `npm login`.

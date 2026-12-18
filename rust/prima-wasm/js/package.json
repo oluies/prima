@@ -3,12 +3,29 @@
   "version": "0.1.0",
   "description": "Restarted PDHG linear programming and branch-and-bound, in Rust compiled to WebAssembly",
   "license": "Apache-2.0",
-  "repository": { "type": "git", "url": "https://github.com/oluies/prima", "directory": "rust/prima-wasm/js" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oluies/prima.git",
+    "directory": "rust/prima-wasm/js"
+  },
   "type": "module",
-  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
   "types": "./index.d.ts",
-  "files": ["index.js", "index.d.ts", "pkg/prima_wasm.js", "pkg/prima_wasm_bg.wasm", "README.md"],
-  "engines": { "node": ">=20" },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "pkg/prima_wasm.js",
+    "pkg/prima_wasm_bg.wasm",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "sideEffects": false,
   "scripts": {
     "build": "wasm-pack build .. --release --target web --out-dir js/pkg --no-pack",

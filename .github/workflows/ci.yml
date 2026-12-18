@@ -384,7 +384,9 @@ jobs:
         python: ["3.10", "3.15"]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      # setup-python rather than setup-uv: setup-uv publishes no floating major tag after v7,
+      # and every pin here is a floating major for Renovate to move. uv comes from pip instead.
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
@@ -392,7 +394,8 @@ jobs:
         working-directory: rust/prima-py
         run: |
           set -euo pipefail
-          uv venv .venv
+          python -m pip install --quiet uv
+          uv venv --python "$(command -v python)" .venv
           uv pip install --python .venv/bin/python maturin pytest numpy scipy ruff ty
           .venv/bin/ruff check python tests
           .venv/bin/ruff format --check python tests

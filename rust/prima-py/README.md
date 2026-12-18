@@ -26,6 +26,34 @@ res = linprog(c=[-5, -4], A_ub=[[6, 4], [1, 2]], b_ub=[24, 6], bounds=(0, 10), i
 res.x, res.fun, res.nodes   # (array([4., 0.]), -20.0, 5)
 ```
 
+## With PyPSA and linopy
+
+`prima_lp.linopy` makes Prima the solver behind linopy, and so behind PyPSA. It solves the
+model linopy builds and writes the answer back through linopy's own `assign_result`, so PyPSA's
+dispatch, flows, prices and statistics read it as they would read HiGHS's:
+
+```python
+import pypsa
+from prima_lp.linopy import optimize
+
+n = pypsa.Network("my-network")
+optimize(n)                    # in place of n.optimize(solver_name="highs")
+n.buses_t.marginal_price
+```
+
+For a linopy model built directly, `prima_lp.linopy.solve(model)` replaces `model.solve()`.
+Duals follow HiGHS's convention: the derivative of the objective, in the model's own sense,
+with respect to the row's right-hand side. Integer variables go to branch-and-bound, which
+reports no duals. It needs linopy 0.10 and PyPSA 1.x, and so Python 3.11 or later:
+
+```bash
+pip install "prima-lp[pypsa]"
+```
+
+Where the optimum is not unique -- prices on a network with two congested corridors in the
+same hour, a dispatch between tied generators -- Prima and HiGHS can both be right and return
+different answers. The tests compare them on networks where the answer is unique.
+
 ## What to expect from a first-order method
 
 PDHG converges to a tolerance, `tol` (1e-8 by default), not to a vertex. An answer is accurate

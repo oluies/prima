@@ -397,6 +397,13 @@ jobs:
           python -m pip install --quiet uv
           uv venv --python "$(command -v python)" .venv
           uv pip install --python .venv/bin/python maturin pytest numpy scipy ruff ty
+          # The linopy/PyPSA adapter's tests need linopy 0.10 and PyPSA 1.x, which need Python
+          # 3.11. On 3.10 those tests skip, and the floor below drops to what that leg can run.
+          MINIMUM_PYTHON_TESTS=50
+          if .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+            uv pip install --python .venv/bin/python 'linopy>=0.10' 'pypsa>=1.0' highspy
+            MINIMUM_PYTHON_TESTS=59
+          fi
           .venv/bin/ruff check python tests
           .venv/bin/ruff format --check python tests
           .venv/bin/ty check --python .venv python tests
@@ -404,7 +411,6 @@ jobs:
           .venv/bin/python -m pytest -q 2>&1 | tee pytest.log
           # The same guard as the other jobs: a run that collected nothing must not pass.
           passed=$(grep -oE '[0-9]+ passed' pytest.log | tail -1 | grep -oE '[0-9]+' || echo 0)
-          MINIMUM_PYTHON_TESTS=50
           if [ "$passed" -lt "$MINIMUM_PYTHON_TESTS" ]; then
             echo "::error::Only $passed Python tests passed, below the floor of $MINIMUM_PYTHON_TESTS"
             exit 1

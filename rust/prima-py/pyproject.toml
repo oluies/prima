@@ -17,11 +17,26 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
+[project.optional-dependencies]
+# `prima_lp.linopy`: Prima as the solver behind linopy, and behind PyPSA through it.
+linopy = ["linopy>=0.10"]
+pypsa = ["linopy>=0.10", "pypsa>=1.0"]
+
 [project.urls]
 Repository = "https://github.com/oluies/prima"
 
 [dependency-groups]
-dev = ["maturin>=1.9,<2", "pytest>=8", "ruff>=0.15", "ty>=0.0.1a1"]
+dev = [
+    "maturin>=1.9,<2",
+    "pytest>=8",
+    "ruff>=0.15",
+    "ty>=0.0.1a1",
+    # For the linopy adapter's tests. linopy 0.10 and PyPSA 1.x need Python 3.11, so on 3.10
+    # they are left out and those tests skip, rather than the whole group failing to resolve.
+    "linopy>=0.10; python_version >= '3.11'",
+    "pypsa>=1.0; python_version >= '3.11'",
+    "highspy>=1.9; python_version >= '3.11'",
+]
 
 [tool.maturin]
 python-source = "python"
@@ -34,6 +49,11 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ty.analysis]
+# The linopy adapter's dependency is an optional extra, absent where Python is too old for it
+# (3.10): its imports may be unresolved there, and the tests that need it skip.
+allowed-unresolved-imports = ["linopy", "linopy.**", "pypsa", "pypsa.**", "highspy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,15 @@
+{
+  "name": "dispatch",
+  "rows": 1,
+  "cols": 2,
+  "num_equalities": 1,
+  "objective": [30.0,60.0],
+  "objective_offset": 0.0,
+  "rhs": [120.0],
+  "lower": [0.0,0.0],
+  "upper": [100.0,50.0],
+  "row_ptr": [0,2],
+  "col_indices": [0,1],
+  "values": [1.0,1.0],
+  "scala": {"status": "Optimal", "iterations": 64, "restarts": 0, "objective": 4199.999999995454, "primal": [100.0,19.999999999924235], "duals": [60.00000000002689], "reduced_costs": [-30.000000000026887,-2.688693712116219E-11]}
+}

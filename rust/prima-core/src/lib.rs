@@ -12,6 +12,7 @@ pub mod kernels;
 pub mod kkt;
 pub mod milp;
 pub mod mixed_precision;
+pub mod model;
 pub mod mps;
 pub mod pdhg;
 pub mod presolve;

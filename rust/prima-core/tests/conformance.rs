@@ -682,3 +682,141 @@ fn mixed_precision_takes_scalas_two_passes() {
     }
     assert!(checked >= 25, "only {checked} mixed solves compared");
 }
+
+// -- the modelling layer ----------------------------------------------------------------------
+//
+// The four models `ModelFixtureExport.scala` builds, built again here line for line: a model is
+// a program, so it travels as code and is compared on what it compiles to and what comes back.
+
+mod models {
+    use prima_core::model::{Expr, Linear, Model};
+
+    pub fn dispatch() -> Model {
+        let mut m = Model::new("dispatch");
+        let coal = m.variable("coal", 0.0, 100.0);
+        let gas = m.variable("gas", 0.0, 50.0);
+        m.subject_to("load", (coal + gas).equals(120.0));
+        m.minimise(coal * 30.0 + gas * 60.0);
+        m
+    }
+
+    pub fn product_mix() -> Model {
+        let mut m = Model::new("product-mix");
+        let x = m.nonnegative("doors");
+        let y = m.nonnegative("windows");
+        m.subject_to("plant 1", x.le(4.0));
+        m.subject_to("plant 2", (y * 2.0).le(12.0));
+        m.subject_to("plant 3", (x * 3.0 + y * 2.0).le(18.0));
+        m.maximise(x * 3.0 + y * 5.0);
+        m
+    }
+
+    pub fn ranges_and_constants() -> Model {
+        let mut m = Model::new("ranges-and-constants");
+        let a = m.variable("a", 0.0, 10.0);
+        let b = m.variable("b", -5.0, 5.0);
+        let c = m.free("c");
+        let d = m.variable("d", 1.0, 8.0);
+        m.subject_to("range", (a + b * 2.0 - 1.0).between(0.0, 6.0));
+        m.subject_to("balance", (a + c + 2.0).equals(b - c + d / 2.0));
+        m.subject_to("sum", Expr::sum([a, b, d]).ge(3.0));
+        m.subject_to("cancelled", (a * 2.0 + d - a * 2.0 + c).le(4.0));
+        m.subject_to("negated", (-(a - d)).ge(-6.0));
+        m.minimise(a + b * 3.0 + d * 0.5 + c * 0.25 + 7.0);
+        m
+    }
+
+    pub fn zero_bounds() -> Model {
+        let mut m = Model::new("zero-bounds");
+        let x = m.variable("x", 0.0, 3.0);
+        let y = m.variable("y", 0.0, 3.0);
+        let z = m.variable("z", 0.0, 3.0);
+        m.subject_to("x below y", x.le(y));
+        m.subject_to("y below z", (y - z).le(0.0));
+        m.subject_to("z at least x", z.ge(x));
+        m.subject_to("total", (x + y + z).equals(6.0));
+        m.maximise(x * 2.0 + y + z * 0.5);
+        m
+    }
+}
+
+#[test]
+fn models_compile_and_solve_as_scalas_do() {
+    let built = [
+        models::dispatch(),
+        models::product_mix(),
+        models::ranges_and_constants(),
+        models::zero_bounds(),
+    ];
+    let fixtures = fixtures_in("fixtures/model");
+    assert_eq!(fixtures.len(), built.len(), "one fixture per model");
+    for m in &built {
+        let (name, d) = fixtures
+            .iter()
+            .find(|(n, _)| n == m.name())
+            .unwrap_or_else(|| panic!("no fixture for {}", m.name()));
+        // The compiled problem, bit for bit and entry for entry.
+        let compiled = m.compile();
+        let (got, want) = (compiled.problem(), problem(d));
+        assert_bits(name, "objective", &got.objective, &want.objective);
+        assert_bits(
+            name,
+            "objective_offset",
+            &[got.objective_offset],
+            &[want.objective_offset],
+        );
+        assert_bits(name, "rhs", &got.rhs, &want.rhs);
+        assert_bits(name, "lower", &got.lower, &want.lower);
+        assert_bits(name, "upper", &got.upper, &want.upper);
+        assert_bits(
+            name,
+            "values",
+            &got.constraint_matrix.values,
+            &want.constraint_matrix.values,
+        );
+        assert_eq!(
+            (
+                &got.constraint_matrix.row_ptr,
+                &got.constraint_matrix.col_indices,
+                got.num_equalities
+            ),
+            (
+                &want.constraint_matrix.row_ptr,
+                &want.constraint_matrix.col_indices,
+                want.num_equalities
+            ),
+            "{name}: structure"
+        );
+
+        // And what comes back through the model: sign flips, range duals, the lot.
+        let s = m.solve(|p| prima_core::solve(p, &fixture_params()));
+        let w = &d["scala"];
+        assert_eq!(
+            s.status.name(),
+            w["status"].as_str().unwrap(),
+            "{name}: status"
+        );
+        assert_eq!(
+            (s.underlying.iterations as u64, s.underlying.restarts as u64),
+            (
+                w["iterations"].as_u64().unwrap(),
+                w["restarts"].as_u64().unwrap()
+            ),
+            "{name}: path"
+        );
+        assert_bits(
+            name,
+            "objective",
+            &[s.objective_value],
+            &[w["objective"].as_f64().unwrap()],
+        );
+        assert_bits(name, "primal", s.primal(), &floats(&w["primal"], f64::NAN));
+        assert_bits(name, "duals", s.duals(), &floats(&w["duals"], f64::NAN));
+        assert_bits(
+            name,
+            "reduced_costs",
+            s.reduced_costs(),
+            &floats(&w["reduced_costs"], f64::NAN),
+        );
+    }
+}

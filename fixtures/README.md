@@ -15,6 +15,9 @@ Beside the problem:
   random instances);
 - `scala`: what Scala Prima reached at 1e-9, with its primal, dual and the KKT error of that
   pair. Another implementation's KKT evaluation of the same vectors has to reproduce it.
+- `presolve`: what presolve reduced the problem to, and the restored solve of that;
+- `float32`: PDHG on the single-precision kernels, at 1e-5 and 20,000 iterations;
+- `mixed`: the mixed-precision solve, with each pass's iterations and the final answer.
 
 Regenerate from the repository root:
 
@@ -32,4 +35,27 @@ gets different sums. demo12's MPS lives with its licence in
 ```bash
 sbt "primaValidation/Test/runMain io.github.oluies.prima.validation.MpsFixtureExport fixtures/mps \
   fixtures/mps/tiny.mps modules/prima-validation/src/test/resources/times/demo12/demo12.mps.gz"
+```
+
+## `milp/*.json`
+
+Branch-and-bound searches: a problem as above, its integer columns, the search parameters, and
+what Scala's search made of it -- status, incumbent, objective and best bound (written as
+numbers, or as `"Infinity"`, `"-Infinity"` or `"NaN"`, since `null` cannot carry a sign), and
+the path: nodes explored and relaxations that proved nothing.
+
+```bash
+sbt "primaCore/Test/runMain io.github.oluies.prima.MilpFixtureExport fixtures/milp"
+```
+
+## `model/*.json`
+
+Models built in code through the modelling layer. A model is a program, so it does not travel
+here: each is written in `ModelFixtureExport.scala` and again in the Rust conformance test, line
+for line. What travels is what it compiled to -- the problem fields as above -- and the solution
+read back through it: objective, primal, the duals one per constraint in the order added, and
+the reduced costs, with a maximisation's signs already flipped back.
+
+```bash
+sbt "primaModel/Test/runMain io.github.oluies.prima.model.ModelFixtureExport fixtures/model"
 ```

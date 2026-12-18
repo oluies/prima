@@ -2,7 +2,8 @@
 
 A first-order linear programming solver: restarted PDHG (the PDLP family) with presolve, duals
 and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with a Rust port in
-[`rust/`](rust/) held to the Scala implementation bit for bit.
+[`rust/`](rust/) held to the Scala implementation bit for bit, and Python bindings over the Rust
+port ([`prima-lp`](rust/prima-py/)).
 
 Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
 moved here with its git history. The packages are still `org.noaidi.prima`, `org.noaidi.prima.*`
@@ -38,7 +39,8 @@ libraryDependencies += "io.github.oluies" %% "prima-model" % "<version>"
 libraryDependencies += "io.github.oluies" % "prima-core_sjs1_3" % "<version>"
 ```
 
-The Rust crate is not published either; see [Rust](#rust).
+The Rust crate and the Python package are not published either; see [Rust](#rust) and
+[Python](#python).
 
 A dispatch problem in the modelling layer, with the price the load sets:
 
@@ -115,11 +117,29 @@ cd rust && cargo test
 It is not on crates.io. `prima-core` and `prima` are taken there, so publishing it means a new
 crate name first.
 
+## Python
+
+`rust/prima-py` is a Python package, `prima-lp`, over the Rust port: `linprog` in the shape of
+`scipy.optimize.linprog`, dense or `scipy.sparse` input, duals in scipy's sign convention, and
+`integrality` for branch-and-bound.
+
+```python
+from prima_lp import linprog
+
+res = linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)])
+res.x, res.eqlin_marginals   # (array([100., 20.]), array([60.]))
+```
+
+It is built with PyO3 and maturin against the stable ABI, so one wheel per platform covers
+CPython 3.10 and later. The solve releases the interpreter and stops on Ctrl-C. Its tests check
+it against scipy's HiGHS, and on the shared fixtures they require Scala's exact bits.
+`rust/prima-py/README.md` has the details. It is not on PyPI yet.
+
 ## Contributing
 
 `main` is protected: changes arrive as pull requests, and the CI checks -- the source checks,
-the JVM tests on JDK 21, 25 and 27, the validation reports and the Rust job -- have to pass before
-one merges. The JDK 28 early-access leg reports without gating.
+the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job and the Python job on
+3.10 and 3.15 -- have to pass before one merges. The JDK 28 early-access leg reports without gating.
 
 ## Licence
 

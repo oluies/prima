@@ -373,6 +373,44 @@ jobs:
           fi
           echo "$passed Rust tests passed (floor $MINIMUM_RUST_TESTS)" >> "$GITHUB_STEP_SUMMARY"
 
+  python:
+    name: Python bindings (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor the abi3 wheel promises, and the newest release.
+        python: ["3.10", "3.15"]
+    steps:
+      - uses: actions/checkout@v7
+      # setup-python rather than setup-uv: setup-uv publishes no floating major tag after v7,
+      # and every pin here is a floating major for Renovate to move. uv comes from pip instead.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Build, lint and test prima_lp
+        working-directory: rust/prima-py
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet uv
+          uv venv --python "$(command -v python)" .venv
+          uv pip install --python .venv/bin/python maturin pytest numpy scipy ruff ty
+          .venv/bin/ruff check python tests
+          .venv/bin/ruff format --check python tests
+          .venv/bin/ty check --python .venv python tests
+          .venv/bin/maturin develop --release
+          .venv/bin/python -m pytest -q 2>&1 | tee pytest.log
+          # The same guard as the other jobs: a run that collected nothing must not pass.
+          passed=$(grep -oE '[0-9]+ passed' pytest.log | tail -1 | grep -oE '[0-9]+' || echo 0)
+          MINIMUM_PYTHON_TESTS=50
+          if [ "$passed" -lt "$MINIMUM_PYTHON_TESTS" ]; then
+            echo "::error::Only $passed Python tests passed, below the floor of $MINIMUM_PYTHON_TESTS"
+            exit 1
+          fi
+          echo "$passed Python tests passed on ${{ matrix.python }} (floor $MINIMUM_PYTHON_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
   validation-report:
     name: Solver validation report (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest

@@ -21,6 +21,7 @@ cargo test
 | Restarted PDHG: adaptive step, averages, restarts, primal weight, warm start, time limit | done, takes Scala's exact path on every fixture |
 | Presolve and postsolve with duals | done, same reduced problem and restored answer as Scala, bit for bit |
 | Branch-and-bound MILP: margin-corrected pruning, warm-started children, time limit | done, explores Scala's tree node for node on every MILP fixture |
+| Python bindings (`prima-py`, the `prima-lp` package): `linprog` in scipy's shape, MILP | done, Scala's bits on the shared fixtures from Python too |
 | Modelling layer, mixed precision, SIMD kernels | later, for parity |
 
 ## Same path, not just the same answer

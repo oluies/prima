@@ -11,5 +11,11 @@ project/project/
 .vscode/
 .DS_Store
 
-# Rust, for the implementation planned under rust/
+# Rust
 rust/target/
+
+# Python bindings
+rust/prima-py/.venv/
+rust/prima-py/pytest.log
+__pycache__/
+*.so

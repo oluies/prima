@@ -179,10 +179,11 @@ it: the Scala side exports fixtures to `fixtures/` -- problems in canonical form
 Scala reaches -- and `rust/prima-core/tests/conformance.rs` checks the Rust code against them.
 
 So far: the sparse matrix, `LpProblem` and its builder, the MPS reader, KKT evaluation, scaling,
-the infeasibility certificates, restarted PDHG, presolve with postsolve, and branch-and-bound.
+the infeasibility certificates, restarted PDHG on float64 or float32 kernels, mixed precision,
+presolve with postsolve, and branch-and-bound.
 On every fixture the Rust solver takes **exactly** the Scala one's path, the same iterations and
 restarts, and the MILP search the same tree, not merely the same answer; `rust/README.md` says
-what that took. The modelling layer, mixed precision and the SIMD kernels come next.
+what that took. The modelling layer and the SIMD kernels come next.
 
 ```bash
 cd rust && cargo test

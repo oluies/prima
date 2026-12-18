@@ -31,5 +31,7 @@
       "values": []
     },
     "restored": {"status": "DualInfeasible", "iterations": 0, "restarts": 0}
-  }
+  },
+  "float32": {"status": "DualInfeasible", "iterations": 64, "restarts": 0},
+  "mixed": {"reduced_iterations": 64, "reduced_restarts": 0, "refinement_iterations": 0, "refined": false, "solution": {"status": "DualInfeasible", "iterations": 64, "restarts": 0}}
 }

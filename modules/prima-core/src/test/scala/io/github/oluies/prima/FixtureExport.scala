@@ -2,6 +2,8 @@ package io.github.oluies.prima
 
 import java.nio.file.{Files, Path, Paths}
 
+import io.github.oluies.prima.kernels.Float32Kernels
+
 /** Writes the LP fixtures as JSON, for implementations in other languages to test against.
   *
   * Each file holds one problem in Prima's canonical form -- minimise `c'x + offset` subject to
@@ -19,6 +21,11 @@ import java.nio.file.{Files, Path, Paths}
 object FixtureExport:
 
   private val params = PdhgParams(epsAbs = 1e-9, epsRel = 1e-9, maxIterations = 200_000)
+
+  /** The device pass on its own: PDHG on `Float32Kernels` at the tolerance and iteration
+    * ceiling `MixedPrecision` gives it by default.
+    */
+  private val float32Params = PdhgParams(epsAbs = 1e-5, epsRel = 1e-5, maxIterations = 20_000)
 
   private[prima] def num(d: Double): String = if d.isFinite then d.toString else "null"
   private[prima] def nums(a: Iterable[Double]): String = a.map(num).mkString("[", ",", "]")
@@ -99,7 +106,16 @@ object FixtureExport:
       sb ++= "},\n"
     }
     sb ++= s"  \"scala\": ${solutionJson(p, Pdhg.solve(p, params))},\n"
-    sb ++= s"  \"presolve\": ${presolveJson(p)}\n"
+    sb ++= s"  \"presolve\": ${presolveJson(p)},\n"
+    // The same problem on a float32 backend, and through mixed precision: both paths, so
+    // another implementation's single-precision kernels and its two-pass driver are each
+    // checked, the second warm-started from the first.
+    sb ++= s"  \"float32\": ${solutionJson(p, Pdhg.solveWith(p, float32Params, Float32Kernels()))},\n"
+    val mixed = MixedPrecision.solve(p, params, Float32Kernels())
+    sb ++= s"  \"mixed\": {\"reduced_iterations\": ${mixed.reducedIterations}, " +
+      s"\"reduced_restarts\": ${mixed.reducedRestarts}, " +
+      s"\"refinement_iterations\": ${mixed.refinementIterations}, \"refined\": ${mixed.refined}, " +
+      s"\"solution\": ${solutionJson(p, mixed.solution)}}\n"
     sb ++= "}\n"
     sb.result()
 

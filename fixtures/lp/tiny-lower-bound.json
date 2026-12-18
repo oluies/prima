@@ -31,5 +31,7 @@
       "values": []
     },
     "restored": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 3.0, "primal": [3.0], "dual": [1.0], "reduced_costs": [0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 3.0, "dual_objective": 3.0}}
-  }
+  },
+  "float32": {"status": "Optimal", "iterations": 49, "restarts": 0, "objective": 3.0, "primal": [3.0], "dual": [1.0], "reduced_costs": [0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 3.0, "dual_objective": 3.0}},
+  "mixed": {"reduced_iterations": 49, "reduced_restarts": 0, "refinement_iterations": 0, "refined": true, "solution": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 3.0, "primal": [3.0], "dual": [1.0], "reduced_costs": [0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 3.0, "dual_objective": 3.0}}}
 }

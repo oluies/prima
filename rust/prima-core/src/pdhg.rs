@@ -10,6 +10,7 @@
 use crate::clock::Instant;
 
 use crate::certificates;
+use crate::kernels::{F64Kernels, Kernels};
 use crate::kkt::{self, KktError};
 use crate::problem::LpProblem;
 use crate::reproducible::{min, pow};
@@ -191,9 +192,22 @@ pub fn solve_with(
     warm_start: Option<&WarmStart>,
     cancelled: &dyn Fn() -> bool,
 ) -> LpSolution {
+    solve_on(problem, params, &F64Kernels, warm_start, cancelled)
+}
+
+/// Solve on a given kernel backend, as the Scala `Pdhg.solveWith` does: [`F64Kernels`] is
+/// the reference every other entry point uses; [`crate::kernels::F32Kernels`] runs the
+/// iteration in single precision, as [`crate::mixed_precision`] does for its first pass.
+pub fn solve_on(
+    problem: &LpProblem,
+    params: &PdhgParams,
+    kernels: &dyn Kernels,
+    warm_start: Option<&WarmStart>,
+    cancelled: &dyn Fn() -> bool,
+) -> LpSolution {
     params.validate();
     let scaled = scaling::scale(problem, &params.scaling);
-    Solve::new(problem, params, scaled, warm_start, cancelled).run()
+    Solve::new(problem, params, kernels, scaled, warm_start, cancelled).run()
 }
 
 /// As [`solve_with`], with the equilibration derived beforehand from the same matrix.
@@ -204,88 +218,35 @@ pub(crate) fn solve_planned(
     warm_start: Option<&WarmStart>,
 ) -> LpSolution {
     params.validate();
-    Solve::new(problem, params, plan.apply_to(problem), warm_start, &|| {
-        false
-    })
+    Solve::new(
+        problem,
+        params,
+        &F64Kernels,
+        plan.apply_to(problem),
+        warm_start,
+        &|| false,
+    )
     .run()
 }
 
 /// Accepted steps before the step size is taken regardless of the curvature limit.
 const MAX_STEP_TRIALS: usize = 60;
 
-// -- the vector operations the Scala `ScalaKernels` provides, in the same order ------------
-
-fn axpby(alpha: f64, x: &[f64], beta: f64, y: &[f64], out: &mut [f64]) {
-    for i in 0..out.len() {
-        out[i] = alpha * x[i] + beta * y[i];
-    }
-}
-
-/// `y += alpha * x`, the in-place form `axpby(alpha, x, 1, y, y)` takes.
-fn accumulate_into(alpha: f64, x: &[f64], y: &mut [f64]) {
-    for i in 0..y.len() {
-        y[i] += alpha * x[i];
-    }
-}
-
-fn dot(x: &[f64], y: &[f64]) -> f64 {
-    let mut s = 0.0;
-    for i in 0..x.len() {
-        s += x[i] * y[i];
-    }
-    s
-}
-
-fn squared_norm(x: &[f64]) -> f64 {
-    dot(x, x)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn primal_step(
-    x: &[f64],
-    kty: &[f64],
-    cost: &[f64],
-    lower: &[f64],
-    upper: &[f64],
-    tau: f64,
-    out: &mut [f64],
-) {
-    for i in 0..out.len() {
-        let step = x[i] - tau * (cost[i] - kty[i]);
-        out[i] = if step < lower[i] {
-            lower[i]
-        } else if step > upper[i] {
-            upper[i]
-        } else {
-            step
-        };
-    }
-}
-
-fn dual_step(
-    y: &[f64],
-    kx_bar: &[f64],
-    rhs: &[f64],
-    sigma: f64,
-    num_equalities: usize,
-    out: &mut [f64],
-) {
-    for i in 0..out.len() {
-        let step = y[i] + sigma * (rhs[i] - kx_bar[i]);
-        out[i] = if i < num_equalities || step > 0.0 {
-            step
-        } else {
-            0.0
-        };
-    }
-}
-
 struct Solve<'a> {
     problem: &'a LpProblem,
     params: &'a PdhgParams,
     cancelled: &'a dyn Fn() -> bool,
-    scaled: ScaledProblem,
+    /// The backend, and the problem's data as it holds them: the scaled matrix and its
+    /// transpose, the cost, right-hand side and box. Host-side work -- the step-size rule,
+    /// the KKT evaluation, unscaling -- reads `scaled` in full precision.
+    k: &'a dyn Kernels,
+    matrix: SparseMatrix,
     matrix_t: SparseMatrix,
+    cost: Vec<f64>,
+    rhs: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    scaled: ScaledProblem,
     rhs_norm: f64,
     objective_norm: f64,
     n: usize,
@@ -336,17 +297,28 @@ impl<'a> Solve<'a> {
     fn new(
         problem: &'a LpProblem,
         params: &'a PdhgParams,
+        k: &'a dyn Kernels,
         scaled: ScaledProblem,
         warm_start: Option<&WarmStart>,
         cancelled: &'a dyn Fn() -> bool,
     ) -> Self {
         let n = problem.num_variables();
         let m = problem.num_constraints();
-        let matrix_t = scaled.problem.constraint_matrix.transpose();
+        let sp = &scaled.problem;
+        let matrix = k.upload_matrix(&sp.constraint_matrix);
+        let matrix_t = k.upload_matrix(&sp.constraint_matrix.transpose());
+        let (cost, rhs) = (k.upload(&sp.objective), k.upload(&sp.rhs));
+        let (lower, upper) = (k.upload(&sp.lower), k.upload(&sp.upper));
         let mut s = Solve {
             problem,
             params,
             cancelled,
+            k,
+            matrix,
+            cost,
+            rhs,
+            lower,
+            upper,
             rhs_norm: kkt::norm2(&problem.rhs),
             objective_norm: kkt::norm2(&problem.objective),
             matrix_t,
@@ -444,7 +416,7 @@ impl<'a> Solve<'a> {
                 *v
             };
         }
-        self.x.copy_from_slice(&start_primal);
+        self.x = self.k.upload(&start_primal);
         if let Some(ws) = warm_start {
             assert_eq!(
                 ws.dual.len(),
@@ -457,16 +429,16 @@ impl<'a> Solve<'a> {
                 ws.dual.iter().all(|v| v.is_finite()),
                 "warm start dual vector is not finite"
             );
-            for r in 0..self.m {
-                let v = ws.dual[r] / self.scaled.row_scale[r];
-                self.y[r] = if r >= self.n_eq && v < 0.0 { 0.0 } else { v };
-            }
+            let start_dual: Vec<f64> = (0..self.m)
+                .map(|r| {
+                    let v = ws.dual[r] / self.scaled.row_scale[r];
+                    if r >= self.n_eq && v < 0.0 { 0.0 } else { v }
+                })
+                .collect();
+            self.y = self.k.upload(&start_dual);
         }
-        self.scaled
-            .problem
-            .constraint_matrix
-            .multiply_into(&self.x, &mut self.kx);
-        self.matrix_t.multiply_into(&self.y, &mut self.kty);
+        self.k.spmv(&self.matrix, &self.x, &mut self.kx);
+        self.k.spmv(&self.matrix_t, &self.y, &mut self.kty);
         self.x_restart.copy_from_slice(&self.x);
         self.y_restart.copy_from_slice(&self.y);
         self.reset_averages();
@@ -493,10 +465,7 @@ impl<'a> Solve<'a> {
             if movement == 0.0 {
                 // A fixed point is a saddle point of the Lagrangian; whether it is optimal is
                 // decided on a freshly computed `Kx`.
-                self.scaled
-                    .problem
-                    .constraint_matrix
-                    .multiply_into(&self.x, &mut self.kx);
+                self.k.spmv(&self.matrix, &self.x, &mut self.kx);
                 let error = self.evaluate_current();
                 let status = if self.converged(&error) {
                     SolveStatus::Optimal
@@ -532,39 +501,38 @@ impl<'a> Solve<'a> {
             trials += 1;
             let tau = self.step_size / self.primal_weight;
             let sigma = self.step_size * self.primal_weight;
-            let sp = &self.scaled.problem;
-            primal_step(
+            let k = self.k;
+            k.primal_step(
                 &self.x,
                 &self.kty,
-                &sp.objective,
-                &sp.lower,
-                &sp.upper,
+                &self.cost,
+                &self.lower,
+                &self.upper,
                 tau,
                 &mut self.x_next,
             );
             // Extrapolate the primal before the dual sees it.
-            axpby(2.0, &self.x_next, -1.0, &self.x, &mut self.x_bar);
-            sp.constraint_matrix
-                .multiply_into(&self.x_bar, &mut self.kx_bar);
-            dual_step(
+            k.axpby(2.0, &self.x_next, -1.0, &self.x, &mut self.x_bar);
+            k.spmv(&self.matrix, &self.x_bar, &mut self.kx_bar);
+            k.dual_step(
                 &self.y,
                 &self.kx_bar,
-                &sp.rhs,
+                &self.rhs,
                 sigma,
                 self.n_eq,
                 &mut self.y_next,
             );
-            axpby(1.0, &self.x_next, -1.0, &self.x, &mut self.dx);
-            axpby(1.0, &self.y_next, -1.0, &self.y, &mut self.dy);
+            k.axpby(1.0, &self.x_next, -1.0, &self.x, &mut self.dx);
+            k.axpby(1.0, &self.y_next, -1.0, &self.y, &mut self.dy);
             // K dx = (K xBar - K x) / 2, from the extrapolation: no extra sparse product.
-            axpby(0.5, &self.kx_bar, -0.5, &self.kx, &mut self.kdx);
-            let dx_sq = squared_norm(&self.dx);
-            let dy_sq = squared_norm(&self.dy);
+            k.axpby(0.5, &self.kx_bar, -0.5, &self.kx, &mut self.kdx);
+            let dx_sq = k.squared_norm(&self.dx);
+            let dy_sq = k.squared_norm(&self.dy);
             movement = 0.5 * (self.primal_weight * dx_sq + dy_sq / self.primal_weight);
             if movement == 0.0 {
                 break;
             }
-            let interaction = dot(&self.dy, &self.kdx).abs();
+            let interaction = k.dot(&self.dy, &self.kdx).abs();
             let limit = if interaction > 0.0 {
                 movement / interaction
             } else {
@@ -579,12 +547,10 @@ impl<'a> Solve<'a> {
             let accepted = self.step_size <= limit || trials >= MAX_STEP_TRIALS;
             if accepted {
                 // K xNext = (K xBar + K x) / 2, again from the extrapolation.
-                for i in 0..self.m {
-                    self.kx[i] = 0.5 * self.kx_bar[i] + 0.5 * self.kx[i];
-                }
+                k.axpby_into(0.5, &self.kx_bar, 0.5, &mut self.kx);
                 self.x.copy_from_slice(&self.x_next);
                 self.y.copy_from_slice(&self.y_next);
-                self.matrix_t.multiply_into(&self.y, &mut self.kty);
+                k.spmv(&self.matrix_t, &self.y, &mut self.kty);
                 self.accumulate(self.step_size);
             }
             if proposed.is_finite() && proposed > 0.0 {
@@ -599,18 +565,16 @@ impl<'a> Solve<'a> {
 
     fn accumulate(&mut self, weight: f64) {
         self.weight_sum += weight;
-        accumulate_into(weight, &self.x, &mut self.sum_x);
-        accumulate_into(weight, &self.y, &mut self.sum_y);
-        accumulate_into(weight, &self.kx, &mut self.sum_kx);
-        accumulate_into(weight, &self.kty, &mut self.sum_kty);
+        let k = self.k;
+        k.axpby_into(weight, &self.x, 1.0, &mut self.sum_x);
+        k.axpby_into(weight, &self.y, 1.0, &mut self.sum_y);
+        k.axpby_into(weight, &self.kx, 1.0, &mut self.sum_kx);
+        k.axpby_into(weight, &self.kty, 1.0, &mut self.sum_kty);
     }
 
     fn checkpoint(&mut self) -> Option<(SolveStatus, KktError)> {
         // Recompute K x rather than trust the incremental update's accumulated rounding.
-        self.scaled
-            .problem
-            .constraint_matrix
-            .multiply_into(&self.x, &mut self.kx);
+        self.k.spmv(&self.matrix, &self.x, &mut self.kx);
         let current = self.evaluate_current();
         if self.converged(&current) {
             return Some((SolveStatus::Optimal, current));
@@ -645,14 +609,11 @@ impl<'a> Solve<'a> {
 
     fn evaluate_average(&mut self) -> KktError {
         let inv = 1.0 / self.weight_sum;
-        for i in 0..self.n {
-            self.avg_x[i] = inv * self.sum_x[i];
-            self.avg_kty[i] = inv * self.sum_kty[i];
-        }
-        for r in 0..self.m {
-            self.avg_y[r] = inv * self.sum_y[r];
-            self.avg_kx[r] = inv * self.sum_kx[r];
-        }
+        let k = self.k;
+        k.scale(inv, &self.sum_x, &mut self.avg_x);
+        k.scale(inv, &self.sum_y, &mut self.avg_y);
+        k.scale(inv, &self.sum_kx, &mut self.avg_kx);
+        k.scale(inv, &self.sum_kty, &mut self.avg_kty);
         self.evaluate_vectors(true)
     }
 
@@ -713,10 +674,11 @@ impl<'a> Solve<'a> {
             self.kx.copy_from_slice(&self.avg_kx);
             self.kty.copy_from_slice(&self.avg_kty);
         }
-        axpby(1.0, &self.x, -1.0, &self.x_restart, &mut self.dx);
-        axpby(1.0, &self.y, -1.0, &self.y_restart, &mut self.dy);
-        let primal_moved = squared_norm(&self.dx).sqrt();
-        let dual_moved = squared_norm(&self.dy).sqrt();
+        let k = self.k;
+        k.axpby(1.0, &self.x, -1.0, &self.x_restart, &mut self.dx);
+        k.axpby(1.0, &self.y, -1.0, &self.y_restart, &mut self.dy);
+        let primal_moved = k.squared_norm(&self.dx).sqrt();
+        let dual_moved = k.squared_norm(&self.dy).sqrt();
         if primal_moved > 0.0 && dual_moved > 0.0 {
             let theta = self.params.primal_weight_smoothing;
             // A power mean of the measured ratio and the current weight, as the Scala solver

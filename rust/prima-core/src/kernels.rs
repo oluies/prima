@@ -1,0 +1,323 @@
+//! The vector operations PDHG runs on, behind one interface, as the Scala `Kernels` trait has
+//! them: the float64 reference ([`F64Kernels`], the Scala `ScalaKernels`) and a float32
+//! backend ([`F32Kernels`], the Scala `Float32Kernels`).
+//!
+//! The float32 backend stands in for an accelerator without double precision. Vectors stay
+//! `f64` storage, but every value an operation produces is rounded to single precision, and
+//! every input is read through `as f32` first, so the arithmetic is IEEE single throughout --
+//! the same operations, in the same order, as the JVM performs with `toFloat`. Rust neither
+//! widens `f32` arithmetic nor fuses a multiply and an add unasked, and neither does Java, so
+//! the two compute the same bits; the conformance tests hold them to it.
+//!
+//! An operation that writes into one of its own inputs in Scala (`axpby(w, x, 1, s, s)`) is
+//! [`Kernels::axpby_into`] here, because a slice cannot be both borrowed and mutably borrowed.
+//! IEEE addition is commutative, so `a*x + b*y` written in place is the same number.
+
+use crate::sparse::SparseMatrix;
+
+/// What a backend can do.
+pub trait Kernels {
+    /// The Scala backend's name: `scala-reference` or `scala-float32`.
+    fn name(&self) -> &'static str;
+    /// Whether the backend computes in double precision. A backend that does not needs a
+    /// double-precision refinement before its answer is trusted; see [`crate::mixed_precision`].
+    fn supports_float64(&self) -> bool;
+
+    /// A host vector as the backend holds it.
+    fn upload(&self, data: &[f64]) -> Vec<f64>;
+    /// A matrix as the backend holds it.
+    fn upload_matrix(&self, m: &SparseMatrix) -> SparseMatrix;
+
+    /// `out = a x`.
+    fn spmv(&self, a: &SparseMatrix, x: &[f64], out: &mut [f64]);
+    /// `out = alpha x + beta y`.
+    fn axpby(&self, alpha: f64, x: &[f64], beta: f64, y: &[f64], out: &mut [f64]);
+    /// `y = alpha x + beta y`: [`Kernels::axpby`] with `out` aliasing `y`.
+    fn axpby_into(&self, alpha: f64, x: &[f64], beta: f64, y: &mut [f64]);
+    /// `out = alpha x`.
+    fn scale(&self, alpha: f64, x: &[f64], out: &mut [f64]);
+    fn dot(&self, x: &[f64], y: &[f64]) -> f64;
+    fn squared_norm(&self, x: &[f64]) -> f64;
+    /// `out = clamp(x - tau (c - K^T y), lower, upper)`.
+    #[allow(clippy::too_many_arguments)]
+    fn primal_step(
+        &self,
+        x: &[f64],
+        kty: &[f64],
+        cost: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        tau: f64,
+        out: &mut [f64],
+    );
+    /// `out = y + sigma (q - K xBar)`, projected onto the dual cone past the equalities.
+    fn dual_step(
+        &self,
+        y: &[f64],
+        kx_bar: &[f64],
+        rhs: &[f64],
+        sigma: f64,
+        num_equalities: usize,
+        out: &mut [f64],
+    );
+}
+
+/// The float64 reference.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct F64Kernels;
+
+impl Kernels for F64Kernels {
+    fn name(&self) -> &'static str {
+        "scala-reference"
+    }
+
+    fn supports_float64(&self) -> bool {
+        true
+    }
+
+    fn upload(&self, data: &[f64]) -> Vec<f64> {
+        data.to_vec()
+    }
+
+    fn upload_matrix(&self, m: &SparseMatrix) -> SparseMatrix {
+        m.clone()
+    }
+
+    fn spmv(&self, a: &SparseMatrix, x: &[f64], out: &mut [f64]) {
+        a.multiply_into(x, out);
+    }
+
+    fn axpby(&self, alpha: f64, x: &[f64], beta: f64, y: &[f64], out: &mut [f64]) {
+        for i in 0..out.len() {
+            out[i] = alpha * x[i] + beta * y[i];
+        }
+    }
+
+    fn axpby_into(&self, alpha: f64, x: &[f64], beta: f64, y: &mut [f64]) {
+        for i in 0..y.len() {
+            y[i] = alpha * x[i] + beta * y[i];
+        }
+    }
+
+    fn scale(&self, alpha: f64, x: &[f64], out: &mut [f64]) {
+        for i in 0..out.len() {
+            out[i] = alpha * x[i];
+        }
+    }
+
+    fn dot(&self, x: &[f64], y: &[f64]) -> f64 {
+        let mut s = 0.0;
+        for i in 0..x.len() {
+            s += x[i] * y[i];
+        }
+        s
+    }
+
+    fn squared_norm(&self, x: &[f64]) -> f64 {
+        let mut s = 0.0;
+        for v in x {
+            s += v * v;
+        }
+        s
+    }
+
+    fn primal_step(
+        &self,
+        x: &[f64],
+        kty: &[f64],
+        cost: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        tau: f64,
+        out: &mut [f64],
+    ) {
+        for i in 0..out.len() {
+            let step = x[i] - tau * (cost[i] - kty[i]);
+            out[i] = clamp(step, lower[i], upper[i]);
+        }
+    }
+
+    fn dual_step(
+        &self,
+        y: &[f64],
+        kx_bar: &[f64],
+        rhs: &[f64],
+        sigma: f64,
+        num_equalities: usize,
+        out: &mut [f64],
+    ) {
+        for i in 0..out.len() {
+            let step = y[i] + sigma * (rhs[i] - kx_bar[i]);
+            out[i] = if i < num_equalities || step > 0.0 {
+                step
+            } else {
+                0.0
+            };
+        }
+    }
+}
+
+/// `step` clamped into `[lower, upper]`, the comparisons in the Scala order: a NaN step is
+/// neither below nor above and passes through, as it does there.
+#[inline]
+fn clamp(step: f64, lower: f64, upper: f64) -> f64 {
+    if step < lower {
+        lower
+    } else if step > upper {
+        upper
+    } else {
+        step
+    }
+}
+
+/// Single-precision arithmetic over `f64` storage, the Scala `Float32Kernels`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct F32Kernels;
+
+/// `v.toFloat.toDouble`.
+#[inline]
+fn r(v: f64) -> f64 {
+    v as f32 as f64
+}
+
+impl Kernels for F32Kernels {
+    fn name(&self) -> &'static str {
+        "scala-float32"
+    }
+
+    fn supports_float64(&self) -> bool {
+        false
+    }
+
+    /// Rounded to single precision, except that an infinite bound stays infinite. (A finite
+    /// value beyond `f32`'s range rounds to infinity, as `toFloat` does.)
+    fn upload(&self, data: &[f64]) -> Vec<f64> {
+        data.iter()
+            .map(|&v| if v.is_infinite() { v } else { r(v) })
+            .collect()
+    }
+
+    fn upload_matrix(&self, m: &SparseMatrix) -> SparseMatrix {
+        SparseMatrix {
+            values: m.values.iter().map(|&v| r(v)).collect(),
+            ..m.clone()
+        }
+    }
+
+    fn spmv(&self, a: &SparseMatrix, x: &[f64], out: &mut [f64]) {
+        for (row, o) in out.iter_mut().enumerate().take(a.rows) {
+            let mut acc = 0.0f32;
+            for p in a.row_ptr[row]..a.row_ptr[row + 1] {
+                acc += a.values[p] as f32 * x[a.col_indices[p]] as f32;
+            }
+            *o = acc as f64;
+        }
+    }
+
+    fn axpby(&self, alpha: f64, x: &[f64], beta: f64, y: &[f64], out: &mut [f64]) {
+        let (a, b) = (alpha as f32, beta as f32);
+        for i in 0..out.len() {
+            out[i] = (a * x[i] as f32 + b * y[i] as f32) as f64;
+        }
+    }
+
+    fn axpby_into(&self, alpha: f64, x: &[f64], beta: f64, y: &mut [f64]) {
+        let (a, b) = (alpha as f32, beta as f32);
+        for i in 0..y.len() {
+            y[i] = (a * x[i] as f32 + b * y[i] as f32) as f64;
+        }
+    }
+
+    fn scale(&self, alpha: f64, x: &[f64], out: &mut [f64]) {
+        let a = alpha as f32;
+        for i in 0..out.len() {
+            out[i] = (a * x[i] as f32) as f64;
+        }
+    }
+
+    fn dot(&self, x: &[f64], y: &[f64]) -> f64 {
+        let mut s = 0.0f32;
+        for i in 0..x.len() {
+            s += x[i] as f32 * y[i] as f32;
+        }
+        s as f64
+    }
+
+    fn squared_norm(&self, x: &[f64]) -> f64 {
+        let mut s = 0.0f32;
+        for &v in x {
+            let v = v as f32;
+            s += v * v;
+        }
+        s as f64
+    }
+
+    fn primal_step(
+        &self,
+        x: &[f64],
+        kty: &[f64],
+        cost: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        tau: f64,
+        out: &mut [f64],
+    ) {
+        let t = tau as f32;
+        for i in 0..out.len() {
+            let step = (x[i] as f32 - t * (cost[i] as f32 - kty[i] as f32)) as f64;
+            out[i] = clamp(step, lower[i], upper[i]);
+        }
+    }
+
+    fn dual_step(
+        &self,
+        y: &[f64],
+        kx_bar: &[f64],
+        rhs: &[f64],
+        sigma: f64,
+        num_equalities: usize,
+        out: &mut [f64],
+    ) {
+        let s = sigma as f32;
+        for i in 0..out.len() {
+            let step = (y[i] as f32 + s * (rhs[i] as f32 - kx_bar[i] as f32)) as f64;
+            out[i] = if i < num_equalities || step > 0.0 {
+                step
+            } else {
+                0.0
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float32_rounds_every_result_and_keeps_infinite_bounds() {
+        let k = F32Kernels;
+        let up = k.upload(&[0.1, f64::INFINITY, f64::NEG_INFINITY, 1e39]);
+        assert_eq!(up[0], 0.1f32 as f64);
+        assert_eq!(up[1], f64::INFINITY);
+        assert_eq!(up[2], f64::NEG_INFINITY);
+        // Finite but past f32's range: rounds to infinity, as `toFloat` does.
+        assert_eq!(up[3], f64::INFINITY);
+        // 0.1 + 0.2 in single precision is not the double-precision sum rounded.
+        let mut out = [0.0];
+        k.axpby(1.0, &[0.1], 1.0, &[0.2], &mut out);
+        assert_eq!(out[0], (0.1f32 + 0.2f32) as f64);
+    }
+
+    #[test]
+    fn the_in_place_form_is_the_same_number() {
+        for k in [&F64Kernels as &dyn Kernels, &F32Kernels] {
+            let (x, y) = ([0.3, -1.7, 2.9], [1.1, 0.4, -0.6]);
+            let mut out = [0.0; 3];
+            k.axpby(0.25, &x, 1.0, &y, &mut out);
+            let mut y2 = y;
+            k.axpby_into(0.25, &x, 1.0, &mut y2);
+            assert_eq!(out.map(f64::to_bits), y2.map(f64::to_bits), "{}", k.name());
+        }
+    }
+}

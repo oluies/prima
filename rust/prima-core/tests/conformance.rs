@@ -589,3 +589,96 @@ fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
         );
     }
 }
+
+/// One solution object against Scala's: status, path, and for an optimum every bit.
+fn assert_solution(name: &str, what: &str, s: &prima_core::LpSolution, want: &Value) {
+    assert_eq!(
+        s.status.name(),
+        want["status"].as_str().unwrap(),
+        "{name}.{what}: status"
+    );
+    assert_eq!(
+        (s.iterations as u64, s.restarts as u64),
+        (
+            want["iterations"].as_u64().unwrap(),
+            want["restarts"].as_u64().unwrap()
+        ),
+        "{name}.{what}: iterations, restarts"
+    );
+    if s.status == prima_core::SolveStatus::Optimal {
+        assert_bits(
+            name,
+            &format!("{what}.objective"),
+            &[s.objective_value],
+            &[want["objective"].as_f64().unwrap()],
+        );
+        assert_bits(
+            name,
+            &format!("{what}.primal"),
+            &s.primal,
+            &floats(&want["primal"], f64::NAN),
+        );
+        assert_bits(
+            name,
+            &format!("{what}.dual"),
+            &s.dual,
+            &floats(&want["dual"], f64::NAN),
+        );
+    }
+}
+
+#[test]
+fn float32_kernels_take_scalas_single_precision_path() {
+    let params = prima_core::PdhgParams {
+        eps_abs: 1e-5,
+        eps_rel: 1e-5,
+        max_iterations: 20_000,
+        ..Default::default()
+    };
+    let mut checked = 0;
+    for (name, d) in lp_fixtures() {
+        let s = prima_core::pdhg::solve_on(
+            &problem(&d),
+            &params,
+            &prima_core::kernels::F32Kernels,
+            None,
+            &|| false,
+        );
+        assert_solution(&name, "float32", &s, &d["float32"]);
+        checked += 1;
+    }
+    assert!(checked >= 25, "only {checked} float32 solves compared");
+}
+
+#[test]
+fn mixed_precision_takes_scalas_two_passes() {
+    let mut checked = 0;
+    for (name, d) in lp_fixtures() {
+        let want = &d["mixed"];
+        let r = prima_core::mixed_precision::solve(
+            &problem(&d),
+            &fixture_params(),
+            &prima_core::kernels::F32Kernels,
+            &Default::default(),
+            &|| false,
+        );
+        assert_eq!(
+            (
+                r.reduced_iterations as u64,
+                r.reduced_restarts as u64,
+                r.refinement_iterations as u64,
+                r.refined
+            ),
+            (
+                want["reduced_iterations"].as_u64().unwrap(),
+                want["reduced_restarts"].as_u64().unwrap(),
+                want["refinement_iterations"].as_u64().unwrap(),
+                want["refined"].as_bool().unwrap()
+            ),
+            "{name}: reduced iterations and restarts, refinement iterations, refined"
+        );
+        assert_solution(&name, "mixed", &r.solution, &want["solution"]);
+        checked += 1;
+    }
+    assert!(checked >= 25, "only {checked} mixed solves compared");
+}

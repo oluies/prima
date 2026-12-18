@@ -29,6 +29,6 @@
   "sideEffects": false,
   "scripts": {
     "build": "wasm-pack build .. --release --target web --out-dir js/pkg --no-pack",
-    "test": "node --test test/"
+    "test": "node --test test/*.test.mjs"
   }
 }

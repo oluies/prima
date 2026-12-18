@@ -438,7 +438,7 @@ jobs:
           # is a different type there.
           (cd ../.. && cargo clippy --target wasm32-unknown-unknown -p prima-core -p prima-wasm -- -D warnings)
           npm run build
-          node --test --test-reporter=spec test/ 2>&1 | tee node-test.log
+          node --test --test-reporter=spec test/*.test.mjs 2>&1 | tee node-test.log
           # As for the other jobs: a run that tested nothing must not pass.
           passed=$(grep -oE 'pass [0-9]+' node-test.log | tail -1 | grep -oE '[0-9]+' || echo 0)
           MINIMUM_JS_TESTS=50

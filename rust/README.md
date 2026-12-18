@@ -25,7 +25,8 @@ cargo test
 | WebAssembly build and JavaScript package (`prima-wasm`, `prima-lp` on npm) | done, Scala's bits on the shared fixtures in WebAssembly too |
 | Kernel backends (`kernels`): float64 reference and float32, behind one `Kernels` trait | done, the float32 path takes Scala's single-precision steps bit for bit |
 | Mixed precision (`mixed_precision`): a float32 pass, then a warm-started float64 refinement | done, Scala's two passes, iterations and answer on every fixture |
-| Modelling layer, SIMD kernels | later, for parity |
+| Modelling layer (`model`): named variables, expressions with operators, constraints, duals in the caller's rows, maximisation | done, compiles Scala's problems bit for bit and reads back the same answers |
+| SIMD kernels | later, for parity |
 
 ## Same path, not just the same answer
 

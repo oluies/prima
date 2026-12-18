@@ -129,6 +129,20 @@ pub enum RowExpansion {
     Range(usize, usize),
 }
 
+/// The standard-form duals read back in the rows the caller added, as the Scala
+/// `RowTranslation.originalDuals` does: a negated row's multiplier changes sign, and a range
+/// row's is the difference of its two halves, one number for one row.
+pub fn original_duals(expansions: &[RowExpansion], standard: &[f64]) -> Vec<f64> {
+    expansions
+        .iter()
+        .map(|e| match *e {
+            RowExpansion::Direct(r) => standard[r],
+            RowExpansion::Negated(r) => -standard[r],
+            RowExpansion::Range(lo, hi) => standard[lo] - standard[hi],
+        })
+        .collect()
+}
+
 struct Row {
     coefficients: Vec<(usize, f64)>,
     lo: f64,

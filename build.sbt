@@ -65,7 +65,7 @@ ThisBuild / scmInfo      := Some(
 // debugging a compile error with a misleading cause.
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature")
 
-val munitVersion  = "1.3.6"
+val munitVersion  = "1.3.7"
 val zioVersion    = "2.1.28"
 // Two lines, chosen by the JDK the build runs on. ojAlgo 58 is compiled for Java 22
 // (class file 66) and cannot load on JDK 21, the floor of the CI matrix: every

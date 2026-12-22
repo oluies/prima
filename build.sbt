@@ -76,9 +76,14 @@ val zioVersion    = "2.1.28"
 // Scala Steward runs on JDK 25 and so only ever sees, and bumps, the newest line. The
 // 57.x line is moved by hand, and goes away when JDK 21 leaves the matrix. The oracle
 // differs by JDK as a result, which the validation report already names per leg.
+//
+// Each line has its own val: Steward edits a version only where it stands as a plain
+// string assigned to a name, and cannot bump one written inside the `if` below.
 val ojalgoJdk21Version = "57.7.0"
+val ojalgoJdk22Version = "58.0.0"
 val ojalgoVersion =
-  if sys.props("java.specification.version").toInt >= 22 then "58.0.0" else ojalgoJdk21Version
+  if sys.props("java.specification.version").toInt >= 22 then ojalgoJdk22Version
+  else ojalgoJdk21Version
 val scalajsDomVersion = "2.8.1"
 val scalaJavaTimeVersion = "2.6.0"
 

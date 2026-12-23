@@ -80,7 +80,7 @@ val zioVersion    = "2.1.28"
 // Each line has its own val: Steward edits a version only where it stands as a plain
 // string assigned to a name, and cannot bump one written inside the `if` below.
 val ojalgoJdk21Version = "57.7.0"
-val ojalgoJdk22Version = "58.0.0"
+val ojalgoJdk22Version = "58.2.0"
 val ojalgoVersion =
   if sys.props("java.specification.version").toInt >= 22 then ojalgoJdk22Version
   else ojalgoJdk21Version

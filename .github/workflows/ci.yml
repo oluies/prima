@@ -153,7 +153,28 @@ jobs:
         with:
           distribution: ${{ matrix.distribution || 'temurin' }}
           java-version: ${{ matrix.java }}
-          cache: sbt
+
+      # sbt's dependency and launcher caches, in place of setup-java's `cache: sbt`.
+      # That one restores only on an exact match of a hash over the build files and
+      # has no fallback, so any change to build.sbt or project/ started every sbt
+      # job cold at once. The burst got Maven Central's HTTP 429 twice in five days:
+      # on #23's merge to main the JDK 21 leg logged "sbt cache is not found", then
+      # spent 17 minutes retrying sbt-2.1.4.pom and failed. `restore-keys` falls back
+      # to the newest cache of the same job and JDK, so a changed build downloads
+      # only what changed.
+      #
+      # Keyed per job and JDK: the JDK picks the ojAlgo line (build.sbt), and the
+      # test and validation jobs resolve different modules, so a shared key would
+      # restore one leg's set into another and never save the difference.
+      # `~/.sbt` holds the launcher's boot directory, where sbt itself is fetched.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.ivy2/cache
+            ~/.sbt
+          key: sbt-${{ runner.os }}-${{ github.job }}-jdk${{ matrix.java }}-${{ hashFiles('**/*.sbt', '**/project/build.properties', '**/project/**.scala') }}
+          restore-keys: sbt-${{ runner.os }}-${{ github.job }}-jdk${{ matrix.java }}-
 
       # The sbt version itself comes from project/build.properties; this only
       # installs the runner script that reads it.
@@ -503,7 +524,16 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: sbt
+
+      # As in the test job: a fallback-capable cache in place of `cache: sbt`.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.ivy2/cache
+            ~/.sbt
+          key: sbt-${{ runner.os }}-${{ github.job }}-jdk${{ matrix.java }}-${{ hashFiles('**/*.sbt', '**/project/build.properties', '**/project/**.scala') }}
+          restore-keys: sbt-${{ runner.os }}-${{ github.job }}-jdk${{ matrix.java }}-
 
       - uses: sbt/setup-sbt@v1
 

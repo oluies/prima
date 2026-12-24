@@ -55,9 +55,13 @@ def left_column(d, title, lines, chips, url):
     y = SAFE + 180 * S
     d.text((x, y), lines[0], font=font(36, index=5), fill=INK)
     d.text((x, y + 52 * S), lines[1], font=font(28, index=7), fill=MUTED)
-    cx, cy = x, y + 120 * S
-    for label, *colours in chips:
-        cx = chip(d, cx, cy, label, *colours)
+    # `chips` is a list of rows, so the ports can sit on one line and what checks them on the next.
+    cy = y + 120 * S
+    for row in chips:
+        cx = x
+        for label, *colours in row:
+            cx = chip(d, cx, cy, label, *colours)
+        cy += 58 * S
     d.text((x, H - SAFE - 36 * S), url, font=font(24, index=0, path=MENLO), fill=MUTED)
 
 
@@ -141,13 +145,19 @@ PYTHON = (255, 212, 59)
 PYTHON_INK = (30, 30, 30)
 WASM = (101, 79, 240)
 DUCKDB = (120, 110, 20)
+# The second row: the two further ports and the proofs. Teal, green and magenta, apart from each
+# other and from the first row's red, blues, yellow and violet.
+CPP = (0, 131, 143)
+SPARK = (46, 125, 50)
+LEAN = (194, 24, 91)
 
 card(sys.argv[1], "Prima",
      ["Restarted PDHG linear programming", "presolve · duals · modelling layer · MILP"],
-     [("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Rust", RUST), ("Python", PYTHON, PYTHON_INK), ("Wasm", WASM)],
+     [[("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Rust", RUST), ("Python", PYTHON, PYTHON_INK), ("Wasm", WASM)],
+      [("C++17", CPP), ("SPARK Ada", SPARK), ("Lean 4 proofs", LEAN)]],
      "github.com/oluies/prima", prima_graphic)
 
 card(sys.argv[2], "noaidi",
      ["PyPSA on the JVM", "power-system optimisation, ported to Scala 3"],
-     [("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Prima LP", (60, 120, 90))],
+     [[("Scala 3", SCALA), ("Scala.js", SCALAJS), ("Prima LP", (60, 120, 90))]],
      "github.com/oluies/noaidi", noaidi_graphic)

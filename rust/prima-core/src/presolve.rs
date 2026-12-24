@@ -62,6 +62,9 @@ pub struct PresolveResult {
     /// An improving direction was removed with its column: the original is unbounded if the
     /// rest is feasible, which only the reduced solve can say.
     pub unbounded_if_feasible: bool,
+    /// Each column removed because the objective runs away along it, with the sign it runs in;
+    /// their sum is the recession direction a restored `DualInfeasible` reports, as in Scala.
+    improving_directions: Vec<(usize, f64)>,
 }
 
 impl PresolveResult {
@@ -107,8 +110,18 @@ impl PresolveResult {
             first.iterations + second.iterations,
             first.solve_time_millis + second.solve_time_millis,
         );
+        // As Scala's `PresolveResult.solve`: a fallback the caller cancelled or the clock stopped
+        // reports that, with the presolved point.
         let kept = if second.status.is_conclusive() {
             second
+        } else if matches!(
+            second.status,
+            SolveStatus::Interrupted | SolveStatus::TimeLimit
+        ) {
+            LpSolution {
+                status: second.status,
+                ..first
+            }
         } else {
             first
         };
@@ -221,6 +234,14 @@ impl PresolveResult {
         } else {
             solution.status
         };
+        // A `DualInfeasible` result carries its certificate in `primal`: the direction, not the
+        // restored feasible point.
+        if status == SolveStatus::DualInfeasible && solution.status == SolveStatus::Optimal {
+            primal.iter_mut().for_each(|v| *v = 0.0);
+            for &(column, sign) in &self.improving_directions {
+                primal[column] = sign;
+            }
+        }
         let restored_kkt = kkt::evaluate(original, &primal, &dual);
         LpSolution {
             status,
@@ -261,6 +282,7 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
     let mut stats = Stats::default();
     let mut infeasible = false;
     let mut unbounded_if_feasible = false;
+    let mut improving: Vec<(usize, f64)> = Vec::new();
 
     let row_entries = |r: usize, col_alive: &[bool]| -> Vec<(usize, f64)> {
         (matrix.row_ptr[r]..matrix.row_ptr[r + 1])
@@ -389,6 +411,8 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
                     // The objective runs away along this column. Unbounded only if the rest is
                     // feasible, which the reduced solve settles.
                     unbounded_if_feasible = true;
+                    // Down when the cost is positive (the lower bound is the infinite one).
+                    improving.push((c, if cost > 0.0 { -1.0 } else { 1.0 }));
                     undo.push(Undo::EmptyColumn {
                         index: c,
                         value: 0.0,
@@ -418,6 +442,7 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
             row_map: Vec::new(),
             proven_infeasible: true,
             unbounded_if_feasible: false,
+            improving_directions: Vec::new(),
         };
     }
 
@@ -465,5 +490,6 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
         row_map,
         proven_infeasible: false,
         unbounded_if_feasible,
+        improving_directions: improving,
     }
 }

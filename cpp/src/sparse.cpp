@@ -65,7 +65,15 @@ Expected<SparseMatrix> SparseMatrix::FromTriplets(std::size_t rows, std::size_t 
 			                                       ") is not finite");
 		}
 	}
-	return Expected<SparseMatrix>::Ok(Assemble(rows, cols, std::move(entries)));
+	SparseMatrix m = Assemble(rows, cols, std::move(entries));
+	// Each entry was finite, but Assemble sums duplicates and the sum can overflow; the check
+	// above exists for what an infinite coefficient does to scaling.
+	for (const double v : m.values) {
+		if (!std::isfinite(v)) {
+			return Expected<SparseMatrix>::Failure("duplicate entries sum to a value that is not finite");
+		}
+	}
+	return Expected<SparseMatrix>::Ok(std::move(m));
 }
 
 Status SparseMatrix::CheckShape() const {

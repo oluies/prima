@@ -216,6 +216,20 @@ class MpsReaderSuite extends munit.FunSuite:
     assertEquals(boundsOf(" FR X"), (Double.NegativeInfinity, Double.PositiveInfinity))
   }
 
+  test("a bound-set name that equals a column's names the set, not the column") {
+    // With columns X and Y, `UP X Y 5.0` is set X, column Y. Taking the first token that names a
+    // column gave X the bound and left Y at its defaults.
+    val text = (set: String) =>
+      "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\n" +
+        s"BOUNDS\n UP $set  Y  5.0\n FR $set  X\nENDATA\n"
+    Seq("X", "Y", "BND").foreach { set =>
+      val p = MpsReader.fromString(text(set)).problem
+      assertEquals(p.variableUpper(1), 5.0, s"set $set: Y's upper bound")
+      assertEquals(p.variableLower(0), Double.NegativeInfinity, s"set $set: X freed")
+      assertEquals(p.variableUpper(0), Double.PositiveInfinity, s"set $set: X's upper bound untouched")
+    }
+  }
+
   test("a BOUNDS line carrying two entries is rejected, not misassigned") {
     // Taking the value from the last token would give X the bound meant for the
     // second entry and drop that entry entirely -- a different feasible region.

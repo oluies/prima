@@ -445,6 +445,14 @@ Status CheckWarmStart(const WarmStart &ws, std::size_t n, std::size_t m) {
 	if (!AllFinite(ws.dual)) {
 		return Status::Failure("warm start dual vector is not finite");
 	}
+	// A hint that is given has to be usable, as in Scala and Rust: a zero step never moves the
+	// iterates and a zero primal weight divides by zero in Step.
+	if (ws.step_size.has_value() && (!std::isfinite(*ws.step_size) || (*ws.step_size <= 0.0))) {
+		return Status::Failure("warm start step size must be finite and positive");
+	}
+	if (ws.primal_weight.has_value() && (!std::isfinite(*ws.primal_weight) || (*ws.primal_weight <= 0.0))) {
+		return Status::Failure("warm start primal weight must be finite and positive");
+	}
 	return Status::Ok();
 }
 

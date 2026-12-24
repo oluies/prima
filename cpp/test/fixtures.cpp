@@ -128,6 +128,14 @@ std::uint64_t Bits(double x) {
 }
 
 bool Close(double a, double b, double rel) {
+	// Equal values are close, matching infinities included; any other non-finite pair is not,
+	// where the formula below would compare infinity with infinity and accept it.
+	if (a == b) {
+		return true;
+	}
+	if (!std::isfinite(a) || !std::isfinite(b)) {
+		return false;
+	}
 	return std::fabs(a - b) <= rel * std::max(std::max(std::fabs(a), std::fabs(b)), 1.0);
 }
 

@@ -105,6 +105,38 @@ impl LpProblem {
                 }
                 triplets.push((r, c, v));
             }
+            // Duplicates in a row are summed by from_triplets, which panics if a sum overflows.
+            // Summed here first, in the order it will sum them (a stable sort by column keeps the
+            // input order), so that input is an error, as every other bad input here is.
+            let mut row: Vec<(usize, f64)> = triplets[triplets.len() - (end - start)..]
+                .iter()
+                .map(|&(_, c, v)| (c, v))
+                .collect();
+            row.sort_by_key(|&(c, _)| c);
+            let mut k = 0;
+            while k < row.len() {
+                let (c, mut sum) = row[k];
+                let mut j = k + 1;
+                while j < row.len() && row[j].0 == c {
+                    sum += row[j].1;
+                    j += 1;
+                }
+                if !sum.is_finite() {
+                    return Err(format!(
+                        "the entries at ({r}, {c}) sum to a value that is not finite"
+                    ));
+                }
+                k = j;
+            }
+        }
+        // The rows above cannot run past the entries, but they can stop short of them, and the
+        // entries after the last pointer would be dropped without a word.
+        if indptr[m] != values.len() {
+            return Err(format!(
+                "the row pointers end at {}, before the last of the {} entries",
+                indptr[m],
+                values.len()
+            ));
         }
         Ok(LpProblem {
             objective,
@@ -354,7 +386,7 @@ mod tests {
     #[test]
     fn from_csr_reports_rather_than_panics() {
         let ok = vec![0.0, 0.0];
-        let cases: [(Result<LpProblem, String>, &str); 5] = [
+        let cases: [(Result<LpProblem, String>, &str); 7] = [
             (csr(&[0, 1], &[2], &[1.0], ok.clone()), "outside [0, 2)"),
             (csr(&[0, 1], &[0], &[f64::NAN], ok.clone()), "not finite"),
             (
@@ -362,6 +394,13 @@ mod tests {
                 "out of order or range",
             ),
             (csr(&[1, 1], &[0], &[1.0], ok.clone()), "not CSR"),
+            (csr(&[0, 0], &[0], &[1.0], ok.clone()), "before the last"),
+            // Finite entries whose duplicate sum overflows: an error here, not a panic in
+            // from_triplets, which the language bindings would surface as a crash.
+            (
+                csr(&[0, 2], &[0, 0], &[1e308, 1e308], ok.clone()),
+                "sum to a value that is not finite",
+            ),
             (
                 csr(&[0, 1], &[0], &[1.0], vec![0.0, f64::INFINITY]),
                 "empty or invalid box",

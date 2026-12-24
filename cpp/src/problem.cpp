@@ -134,6 +134,12 @@ Expected<LpProblem> LpProblem::FromCsr(std::vector<double> objective, double obj
 			triplets.push_back(Triplet {r, c, v});
 		}
 	}
+	// The rows above cannot run past the entries, but they can stop short of them, and the
+	// entries after the last pointer would be dropped without a word.
+	if (indptr[m] != values.size()) {
+		return Expected<LpProblem>::Failure("the row pointers end at " + std::to_string(indptr[m]) +
+		                                    ", before the last of the " + std::to_string(values.size()) + " entries");
+	}
 	Expected<SparseMatrix> matrix = SparseMatrix::FromTriplets(m, n, std::move(triplets));
 	if (!matrix.HasValue()) {
 		return Expected<LpProblem>::Failure(matrix.Message());

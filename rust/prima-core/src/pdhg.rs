@@ -382,6 +382,21 @@ impl<'a> Solve<'a> {
         // PDHG is stable only while `eta ||K||_2 <= 1`, so the first step comes from an upper
         // bound on the spectral norm; the adaptive rule grows it from there.
         let bound = self.sp().constraint_matrix.spectral_norm_bound();
+        // A hint that is given has to be usable, as in Scala's `Pdhg.initialise`: a zero step never
+        // moves the iterates and a zero primal weight divides by zero in `step`.
+        if let Some(ws) = warm_start {
+            for (name, hint) in [
+                ("step size", ws.step_size),
+                ("primal weight", ws.primal_weight),
+            ] {
+                if let Some(v) = hint {
+                    assert!(
+                        v.is_finite() && v > 0.0,
+                        "warm start {name} must be finite and positive, got {v}"
+                    );
+                }
+            }
+        }
         self.step_size = warm_start
             .and_then(|w| w.step_size)
             .unwrap_or(if bound > 0.0 { 1.0 / bound } else { 1.0 });

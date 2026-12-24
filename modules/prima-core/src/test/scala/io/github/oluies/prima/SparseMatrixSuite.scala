@@ -119,3 +119,9 @@ class SparseMatrixSuite extends munit.FunSuite:
       SparseMatrix.fromTriplets(2, 2, Seq((2, 0, 1.0)))
     }
   }
+
+  test("duplicate entries whose sum overflows are rejected like an infinite entry") {
+    intercept[IllegalArgumentException](SparseMatrix.fromTriplets(1, 1, Seq((0, 0, 1e308), (0, 0, 1e308))))
+    // A finite sum of duplicates is still merged.
+    assertEquals(SparseMatrix.fromTriplets(1, 1, Seq((0, 0, 1e308), (0, 0, -1e307)))(0, 0), 1e308 - 1e307)
+  }

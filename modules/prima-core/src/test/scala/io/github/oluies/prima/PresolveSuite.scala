@@ -404,3 +404,31 @@ class PresolveSuite extends munit.FunSuite:
         assertEquals(solved.dual.toSeq, restored.dual.toSeq)
     }
   }
+
+  test("a restored DualInfeasible carries a recession direction, not a feasible point") {
+    // min -x over x, u, v >= 0 with u + v = 1: x is in no row and runs away upwards.
+    val b = LpProblem.builder(3)
+    b.objectiveCoefficient(0, -1.0)
+    (0 until 3).foreach(j => b.bounds(j, 0.0, Double.PositiveInfinity))
+    b.equalityConstraint(Seq(1 -> 1.0, 2 -> 1.0), 1.0)
+    val problem = b.build()._1
+    val pre     = Presolve(problem)
+    assert(pre.unboundedIfFeasible)
+    val s = pre.restore(Pdhg.solve(pre.reduced, params))
+    assertEquals(s.status, SolveStatus.DualInfeasible)
+    assertEquals(s.primal.toSeq, Seq(1.0, 0.0, 0.0))
+    val shortfall = Certificates.dualInfeasibility(problem, Array.from(s.primal))
+    assert(shortfall.exists(_ <= params.infeasibilityTolerance), s"shortfall $shortfall")
+  }
+
+  test("a fallback that is cancelled reports Interrupted, with the presolved point") {
+    // At 640 iterations neither store-bank solve finishes. Cancellation is polled at every
+    // evaluation, 10 of them in the first solve; the 11th poll, the fallback's first, cancels.
+    val problem = LpFixtures.presolveSlowsInfeasibility.problem
+    val tight   = PdhgParams.default.copy(maxIterations = 640)
+    var polls   = 0
+    val solved  = Presolve(problem).solve(tight, () => { polls += 1; polls > 10 })
+    assertEquals(solved.status, SolveStatus.Interrupted)
+    val restored = Presolve(problem).restore(Pdhg.solve(Presolve(problem).reduced, tight))
+    assertEquals(solved.primal.toSeq, restored.primal.toSeq)
+  }

@@ -195,3 +195,13 @@ class PdhgSuite extends munit.FunSuite:
     assertEquals(solution.status, SolveStatus.Optimal, s"$solution")
     assert(solution.restarts > 0, "expected at least one restart on a non-trivial instance")
   }
+
+  test("a warm start's step size and primal weight must be finite and positive when given") {
+    val p  = LpFixtures.productMix.problem
+    val ws = Pdhg.WarmStart(IArray.fill(p.numVariables)(0.0), IArray.fill(p.numConstraints)(0.0))
+    for bad <- Seq(0.0, -1.0, Double.PositiveInfinity, Double.NaN) do
+      intercept[IllegalArgumentException](Pdhg.solveWith(p, params, kernels.ScalaKernels(), warmStart = Some(ws.copy(stepSize = Some(bad)))))
+      intercept[IllegalArgumentException](Pdhg.solveWith(p, params, kernels.ScalaKernels(), warmStart = Some(ws.copy(primalWeight = Some(bad)))))
+    // Absent hints still mean the defaults.
+    assertEquals(Pdhg.solveWith(p, params, kernels.ScalaKernels(), warmStart = Some(ws)).status, SolveStatus.Optimal)
+  }

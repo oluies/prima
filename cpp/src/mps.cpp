@@ -429,7 +429,9 @@ Status Reader::Bounds(const std::vector<std::string> &tokens, const std::string 
 			tried += ", ";
 		}
 		tried += tokens[k];
-		if ((!column.has_value()) && (col_index_.count(tokens[k]) > 0U)) {
+		// The last candidate naming a column: the column follows the set name, which may equal a
+		// column's own (`UP X Y 5` with columns X and Y), as in Scala and Rust.
+		if (col_index_.count(tokens[k]) > 0U) {
 			column = col_index_.find(tokens[k])->second;
 		}
 	}

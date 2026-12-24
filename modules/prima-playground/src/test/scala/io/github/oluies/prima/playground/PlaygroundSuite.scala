@@ -1,0 +1,141 @@
+package io.github.oluies.prima.playground
+
+class PlaygroundSuite extends munit.FunSuite:
+
+  private val settings = Settings()
+
+  private def run(e: Example, s: Settings = settings): Outcome =
+    Run(e.mps, s).fold(err => fail(s"${e.id} did not parse: $err"), identity)
+
+  private def assertClose(actual: Double, expected: Double, tol: Double = 1e-5)(using munit.Location): Unit =
+    assert(math.abs(actual - expected) <= tol, s"$actual is not within $tol of $expected")
+
+  test("every example parses") {
+    Examples.all.foreach(e => assert(Run.parse(e.mps).isRight, e.id))
+  }
+
+  test("example ids are unique, so the picker can key on them") {
+    assertEquals(Examples.all.map(_.id).distinct.size, Examples.all.size)
+  }
+
+  test("product mix reaches the vertex (2, 6) at -36") {
+    val o = run(Examples.productMix)
+    assertEquals(o.status, "Optimal")
+    assertClose(o.objective.get, -36.0)
+    assertClose(o.point.get(0), 2.0)
+    assertClose(o.point.get(1), 6.0)
+  }
+
+  test("the binding row reports its activity at its bound, and an idle row its slack") {
+    val o      = run(Examples.productMix)
+    val byName = o.constraints.map(c => c.name -> c).toMap
+    assertEquals(byName("PLANT3").upper, 18.0)
+    assert(byName("PLANT3").lower.isNegInfinity)
+    assertClose(byName("PLANT3").activity, 18.0)
+    assertClose(byName("PLANT1").activity, 2.0)
+    // An idle row prices at zero; a binding one does not.
+    assertClose(byName("PLANT1").dual.get, 0.0, 1e-4)
+    assert(math.abs(byName("PLANT3").dual.get) > 0.1)
+  }
+
+  test("the blend costs 9, with or without presolve") {
+    Seq(true, false).foreach { presolve =>
+      val o = run(Examples.diet, settings.copy(presolve = presolve))
+      assertEquals(o.status, "Optimal", s"presolve=$presolve")
+      assertClose(o.objective.get, 9.0)
+    }
+  }
+
+  test("transportation costs 515, and every demand row is met exactly") {
+    val o = run(Examples.transport)
+    assertEquals(o.status, "Optimal")
+    assertClose(o.objective.get, 515.0, 1e-3)
+    o.constraints.filter(_.name.startsWith("DEMAND")).foreach { c =>
+      assertEquals(c.lower, c.upper)
+      assertClose(c.activity, c.lower, 1e-4)
+    }
+  }
+
+  test("the integer program finds (4, 0) at -20, where its relaxation reaches -21") {
+    val o = run(Examples.integerPlane)
+    assert(o.milp)
+    assertEquals(o.status, "Optimal")
+    assertClose(o.objective.get, -20.0)
+    assertEquals(o.point.get.toSeq, Seq(4.0, 0.0))
+    assertClose(o.relaxation.get(0), 3.0)
+    assertClose(o.relaxation.get(1), 1.5)
+
+    val relaxed = run(Examples.integerPlane, settings.copy(integer = false))
+    assert(!relaxed.milp)
+    assertClose(relaxed.objective.get, -21.0)
+  }
+
+  test("the knapsack carries items 2, 4 and 5 for a value of 125") {
+    val o = run(Examples.knapsack)
+    assertEquals(o.status, "Optimal")
+    assertClose(o.objective.get, -125.0)
+    assertEquals(o.variables.filter(_.value > 0.5).map(_.name), IndexedSeq("I2", "I4", "I5"))
+    assert(o.variables.forall(v => v.integer && v.lower == 0.0 && v.upper == 1.0))
+  }
+
+  test("infeasibility and unboundedness are proven, not timed out") {
+    val inf = run(Examples.infeasible)
+    assertEquals(inf.status, "PrimalInfeasible")
+    assert(inf.conclusive)
+    assertEquals(inf.objective, None)
+    val unb = run(Examples.unbounded)
+    assertEquals(unb.status, "DualInfeasible")
+    assert(unb.conclusive)
+  }
+
+  test("the trace climbs in iterations and ends at the solve it describes") {
+    val o = run(Examples.transport)
+    assert(o.trace.size >= 2, s"only ${o.trace.size} points")
+    assertEquals(o.trace.map(_.iterations), o.trace.map(_.iterations).sorted.distinct)
+    assertEquals(o.trace.last.iterations.toString, o.facts.toMap.apply("iterations"))
+  }
+
+  test("a parse error is returned, not thrown") {
+    val r = Run.parse("ROWS\n N COST\n Q BAD\nENDATA\n")
+    assert(r.isLeft)
+    assert(r.left.toOption.get.contains("BAD"), r.toString)
+  }
+
+  test("the product-mix region is the pentagon with the textbook vertices") {
+    val inst  = Run.parse(Examples.productMix.mps).toOption.get
+    val plane = Geometry.plane(inst, Nil).get
+    val expected = Set(Pt(0, 0), Pt(4, 0), Pt(4, 3), Pt(2, 6), Pt(0, 6))
+    assertEquals(plane.polygon.size, 5)
+    expected.foreach { v =>
+      assert(plane.polygon.exists(p => math.abs(p.x - v.x) < 1e-9 && math.abs(p.y - v.y) < 1e-9), s"$v missing")
+    }
+    assert(plane.polygon.forall(plane.view.contains))
+  }
+
+  test("an infeasible region is empty, and only two-variable models have a plane") {
+    val inf = Run.parse(Examples.infeasible.mps).toOption.get
+    assertEquals(Geometry.plane(inf, Nil).get.polygon, IndexedSeq.empty)
+    val transport = Run.parse(Examples.transport.mps).toOption.get
+    assertEquals(Geometry.plane(transport, Nil), None)
+  }
+
+  test("an unbounded region is cut off by the view rather than lost") {
+    val unb   = Run.parse(Examples.unbounded.mps).toOption.get
+    val plane = Geometry.plane(unb, Nil).get
+    assert(plane.polygon.size >= 3)
+  }
+
+  test("the lattice marks exactly the feasible integer points") {
+    val inst  = Run.parse(Examples.integerPlane.mps).toOption.get
+    val plane = Geometry.plane(inst, Nil).get
+    val pts   = plane.lattice().get.collect { case (p, true) => (p.x.toInt, p.y.toInt) }.toSet
+    assert(pts.contains((4, 0)) && pts.contains((3, 1)) && pts.contains((0, 3)))
+    assert(!pts.contains((3, 2)) && !pts.contains((4, 1)) && !pts.contains((-1, 0)))
+  }
+
+  test("numbers print without trailing zeros") {
+    assertEquals(Run.num(2.0), "2")
+    assertEquals(Run.num(-36.000000001), "-36")
+    assertEquals(Run.num(1.5), "1.5")
+    assertEquals(Run.num(Double.PositiveInfinity), "+inf")
+  }

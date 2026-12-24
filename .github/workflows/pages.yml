@@ -1,0 +1,91 @@
+name: Pages
+
+# The playground at https://oluies.github.io/prima/playground.html: `site/` as it stands,
+# plus `playground.js` linked from `modules/prima-playground` by Scala.js.
+#
+# Needs the repository's Pages source set to "GitHub Actions" (Settings -> Pages); without
+# it `deploy-pages` fails with a 404 and nothing is published.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "modules/prima-playground/**"
+      - "modules/prima-core/src/main/**"
+      - "modules/prima-core-js/**"
+      - "modules/prima-mps/src/main/**"
+      - "build.sbt"
+      - "project/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time, and a newer push does not cancel one already publishing.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the playground
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # The same fallback-capable cache as CI's sbt jobs; see the note in ci.yml.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.ivy2/cache
+            ~/.sbt
+          key: sbt-${{ runner.os }}-${{ github.job }}-pages-${{ hashFiles('**/*.sbt', '**/project/build.properties', '**/project/**.scala') }}
+          restore-keys: sbt-${{ runner.os }}-${{ github.job }}-pages-
+
+      - uses: sbt/setup-sbt@v1
+
+      # The suite first: a playground whose answers are wrong should not be published.
+      # `--server` for the reason ci.yml gives; `testFull` because `test` is incremental.
+      - name: Test and link
+        run: |
+          set -euo pipefail
+          sbt --server --batch 'set ThisBuild / scalacOptions += "-Werror"; primaPlayground/testFull; primaPlayground/fullLinkJS'
+
+      - name: Assemble the site
+        run: |
+          set -euo pipefail
+          js=$(find target/out -path '*prima-playground-opt/main.js' | head -n 1)
+          if [ -z "$js" ]; then
+            echo "::error::fullLinkJS left no main.js under target/out"
+            exit 1
+          fi
+          mkdir -p _site
+          cp site/* _site/
+          cp "$js" _site/playground.js
+          ls -l _site
+          echo "playground.js: $(stat -c %s _site/playground.js) bytes" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}playground.html
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

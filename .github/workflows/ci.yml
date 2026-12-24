@@ -145,6 +145,14 @@ jobs:
           - java: "28-ea"
             distribution: oracle-openjdk
             early-access: true
+          # 27 from Azul's Zulu builds. 21 and 25 are on the runner image, so setup-java
+          # never leaves it for them; 27 is not, and Temurin's has to be found through
+          # Adoptium's API, which answered HTTP 403 for hours on 2026-12-24 and failed this
+          # leg on every pull request and on main before any code ran. Zulu is the same
+          # OpenJDK source, found through Azul's own API. `include` adds the key to the
+          # existing 27 leg rather than making a new one, so the check keeps its name.
+          - java: "27"
+            distribution: zulu
 
     steps:
       - uses: actions/checkout@v7
@@ -703,13 +711,17 @@ jobs:
         # order, but the two configurations differ in JDK as well as
         # architecture — this at least separates those.
         java: ["21", "25", "27"]
+        # 27 from Zulu, for the reason the test job gives.
+        include:
+          - java: "27"
+            distribution: zulu
 
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: ${{ matrix.distribution || 'temurin' }}
           java-version: ${{ matrix.java }}
 
       # As in the test job: a fallback-capable cache in place of `cache: sbt`.

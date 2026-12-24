@@ -191,8 +191,8 @@ object MpsReader:
               //   - a valueless kind with four fields is `FR BND X 0`, the column
               //     third; with two, `FR X`;
               //   - with three, `FR BND X` and `FR X 0` both occur. The last field is
-              //     the column when it names one and is not a number, the ignored
-              //     value otherwise.
+              //     the column when it names one and is not a plain decimal number
+              //     (`isPlainDecimal`), the ignored value otherwise.
               // Column names can be anything, numbers included, so membership alone
               // (first or last match) misplaced `MI BND 7 0` with a column called "0",
               // and a set name equal to a column's took that column's bound.
@@ -205,7 +205,7 @@ object MpsReader:
                   case 2 => IndexedSeq(tokens(1))
                   case 3 =>
                     val last = tokens(2)
-                    if cols.contains(last) && last.toDoubleOption.isEmpty then IndexedSeq(last)
+                    if cols.contains(last) && !isPlainDecimal(last) then IndexedSeq(last)
                     else IndexedSeq(tokens(1), last)
                   case _ => IndexedSeq(tokens(2))
               val colName = candidates.find(cols.contains).getOrElse {
@@ -295,6 +295,34 @@ object MpsReader:
     if fields.length % 2 != 0 then
       throw MpsParseException(s"$section entry has an unpaired field: '$line'")
     fields.grouped(2).map(p => (p(0), parseNumber(p(1), line))).toSeq
+
+  /** Whether `token` is written as a plain decimal number: an optional sign, digits with an
+    * optional point, and an optional exponent.
+    *
+    * Deliberately not this language's number parser. A BOUNDS line asks it to tell an ignored
+    * value from a column name, and the Rust and C++ readers must give the same answer: Java
+    * would read `1D` and `0x1p3` as numbers, Rust `inf` and `NAN`, and a model with a column so
+    * named would then load as a different LP in each. The three implement this one grammar.
+    */
+  private[mps] def isPlainDecimal(token: String): Boolean =
+    val n = token.length
+    var i = 0
+    def digits(): Int =
+      val start = i
+      while i < n && token.charAt(i) >= '0' && token.charAt(i) <= '9' do i += 1
+      i - start
+    if i < n && (token.charAt(i) == '+' || token.charAt(i) == '-') then i += 1
+    var mantissa = digits()
+    if i < n && token.charAt(i) == '.' then
+      i += 1
+      mantissa += digits()
+    if mantissa == 0 then false
+    else if i == n then true
+    else if token.charAt(i) != 'e' && token.charAt(i) != 'E' then false
+    else
+      i += 1
+      if i < n && (token.charAt(i) == '+' || token.charAt(i) == '-') then i += 1
+      digits() > 0 && i == n
 
   private def parseNumber(token: String, line: String): Double =
     token.toDoubleOption.getOrElse(

@@ -75,6 +75,46 @@ fn err<T>(message: String) -> Result<T, MpsError> {
     Err(MpsError(message))
 }
 
+/// Whether `token` is written as a plain decimal number: an optional sign, digits with an
+/// optional point, and an optional exponent. The same grammar as Scala's `isPlainDecimal` and
+/// C++'s `IsPlainDecimal`, and deliberately not `str::parse::<f64>`, which also reads `inf` and
+/// `NAN`: a BOUNDS line uses this to tell an ignored value from a column name, and the three
+/// readers have to agree on it.
+fn is_plain_decimal(token: &str) -> bool {
+    let b = token.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while *i < n && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - start
+    };
+    if i < n && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let mut mantissa = digits(&mut i);
+    if i < n && b[i] == b'.' {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return false;
+    }
+    if i == n {
+        return true;
+    }
+    if b[i] != b'e' && b[i] != b'E' {
+        return false;
+    }
+    i += 1;
+    if i < n && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    digits(&mut i) > 0 && i == n
+}
+
 fn parse_number(token: &str, line: &str) -> Result<f64, MpsError> {
     token
         .parse::<f64>()
@@ -279,9 +319,7 @@ where
                 } else {
                     match tokens.len() {
                         2 => vec![tokens[1]],
-                        3 if col_index.contains_key(tokens[2])
-                            && tokens[2].parse::<f64>().is_err() =>
-                        {
+                        3 if col_index.contains_key(tokens[2]) && !is_plain_decimal(tokens[2]) => {
                             vec![tokens[2]]
                         }
                         3 => vec![tokens[1], tokens[2]],

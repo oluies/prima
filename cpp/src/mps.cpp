@@ -108,6 +108,48 @@ std::vector<std::string> Tokens(const std::string &line) {
 	return tokens;
 }
 
+//! Whether `token` is written as a plain decimal number: an optional sign, digits with an
+//! optional point, and an optional exponent. The same grammar as Scala's isPlainDecimal and
+//! Rust's is_plain_decimal, and deliberately not ParseDouble, which also reads `inf` and `NAN`:
+//! a BOUNDS line uses this to tell an ignored value from a column name, and the three readers
+//! have to agree on it.
+bool IsPlainDecimal(const std::string &token) {
+	const std::size_t n = token.size();
+	std::size_t i = 0U;
+	if ((i < n) && ((token[i] == '+') || (token[i] == '-'))) {
+		i += 1U;
+	}
+	std::size_t mantissa = 0U;
+	while ((i < n) && (token[i] >= '0') && (token[i] <= '9')) {
+		i += 1U;
+		mantissa += 1U;
+	}
+	if ((i < n) && (token[i] == '.')) {
+		i += 1U;
+		while ((i < n) && (token[i] >= '0') && (token[i] <= '9')) {
+			i += 1U;
+			mantissa += 1U;
+		}
+	}
+	bool plain = (mantissa > 0U);
+	if (plain && (i < n)) {
+		plain = (token[i] == 'e') || (token[i] == 'E');
+		if (plain) {
+			i += 1U;
+			if ((i < n) && ((token[i] == '+') || (token[i] == '-'))) {
+				i += 1U;
+			}
+			std::size_t exponent = 0U;
+			while ((i < n) && (token[i] >= '0') && (token[i] <= '9')) {
+				i += 1U;
+				exponent += 1U;
+			}
+			plain = (exponent > 0U) && (i == n);
+		}
+	}
+	return plain;
+}
+
 //! A number as Rust's f64::from_str reads one: an optional sign, then decimal digits with an
 //! optional point and exponent, or inf, infinity or nan in any case; correctly rounded.
 std::optional<double> ParseDouble(const std::string &token) {
@@ -432,7 +474,7 @@ Status Reader::Bounds(const std::vector<std::string> &tokens, const std::string 
 	} else if (tokens.size() == 2U) {
 		candidates.push_back(1U);
 	} else if (tokens.size() == 3U) {
-		if ((col_index_.count(tokens[2]) > 0U) && !ParseDouble(tokens[2]).has_value()) {
+		if ((col_index_.count(tokens[2]) > 0U) && !IsPlainDecimal(tokens[2])) {
 			candidates.push_back(2U);
 		} else {
 			candidates.push_back(1U);

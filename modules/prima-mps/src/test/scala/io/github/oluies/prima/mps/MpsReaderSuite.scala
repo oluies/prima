@@ -236,6 +236,24 @@ class MpsReaderSuite extends munit.FunSuite:
     assertEquals(bv.problem.variableUpper(0), Double.PositiveInfinity)
   }
 
+  test("what counts as an ignored value is plain decimal, the same in every reader") {
+    // `FR X INF` with columns X and INF, and `FR X 1D` with columns X and 1D: the last field
+    // names a column and is not a plain decimal number, so it is the column. Each language's
+    // own number parser disagreed here (Java reads `1D`, Rust and C++ read `INF`).
+    for name <- Seq("INF", "1D", "nan", "0x1p3") do
+      val p = MpsReader.fromString(
+        s"ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    $name    R1   1.0\nBOUNDS\n FR X  $name\nENDATA\n"
+      ).problem
+      assertEquals(p.variableLower(1), Double.NegativeInfinity, s"$name is the column freed")
+      assertEquals(p.variableLower(0), 0.0, s"X is the set name, with $name")
+    // A plain decimal last field is the ignored value, and a numeric column can still be named.
+    val q = MpsReader.fromString(
+      "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    7    R1   1.0\nBOUNDS\n FR X  -1.5e3\n FR BND  7\nENDATA\n"
+    ).problem
+    assertEquals(q.variableLower(0), Double.NegativeInfinity, "FR X -1.5e3 frees X")
+    assertEquals(q.variableLower(1), Double.NegativeInfinity, "FR BND 7 frees 7")
+  }
+
   test("a bound that takes a value names its column in the field before the value") {
     // ` UP X Z 5.0` with columns X and Y: Z is the column field and names nothing, so the line
     // is rejected rather than bounding the set-name column X.

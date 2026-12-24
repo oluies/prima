@@ -398,3 +398,23 @@ TEST_CASE("a bound that takes a value names its column in the field before the v
 	    "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\nBOUNDS\n UP X  Z  5.0\nENDATA\n", "t");
 	CHECK_FALSE(r.HasValue());
 }
+
+TEST_CASE("what counts as an ignored value is plain decimal, the same in every reader", "[mps]") {
+	// As the Scala test of the same name: `FR X INF` with columns X and INF frees INF.
+	const double inf = std::numeric_limits<double>::infinity();
+	for (const std::string name : {"INF", "1D", "nan", "0x1p3"}) {
+		const std::string text = "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    " + name +
+		                         "    R1   1.0\nBOUNDS\n FR X  " + name + "\nENDATA\n";
+		const auto inst = prima::ReadMps(text, "t");
+		REQUIRE(inst.HasValue());
+		INFO("column " << name);
+		CHECK(inst.Value().problem.lower[1] == -inf);
+		CHECK(inst.Value().problem.lower[0] == 0.0);
+	}
+	const auto q = prima::ReadMps("ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    7    R1   1.0\n"
+	                              "BOUNDS\n FR X  -1.5e3\n FR BND  7\nENDATA\n",
+	                              "t");
+	REQUIRE(q.HasValue());
+	CHECK(q.Value().problem.lower[0] == -inf);
+	CHECK(q.Value().problem.lower[1] == -inf);
+}

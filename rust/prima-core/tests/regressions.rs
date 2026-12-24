@@ -212,3 +212,24 @@ fn a_bound_that_takes_a_value_names_its_column_in_the_field_before_the_value() {
     );
     assert!(r.is_err(), "{:?}", r.map(|i| i.problem.upper));
 }
+
+#[test]
+fn what_counts_as_an_ignored_value_is_plain_decimal_the_same_in_every_reader() {
+    // As the Scala test of the same name: `FR X INF` with columns X and INF frees INF.
+    for name in ["INF", "1D", "nan", "0x1p3"] {
+        let text = format!(
+            "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    {name}    R1   1.0\nBOUNDS\n FR X  {name}\nENDATA\n"
+        );
+        let p = prima_lp::mps::from_str(&text, "t").unwrap().problem;
+        assert_eq!(p.lower[1], f64::NEG_INFINITY, "{name} is the column freed");
+        assert_eq!(p.lower[0], 0.0, "X is the set name, with {name}");
+    }
+    let q = prima_lp::mps::from_str(
+        "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    7    R1   1.0\nBOUNDS\n FR X  -1.5e3\n FR BND  7\nENDATA\n",
+        "t",
+    )
+    .unwrap()
+    .problem;
+    assert_eq!(q.lower[0], f64::NEG_INFINITY, "FR X -1.5e3 frees X");
+    assert_eq!(q.lower[1], f64::NEG_INFINITY, "FR BND 7 frees 7");
+}

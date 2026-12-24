@@ -201,6 +201,21 @@ It is on crates.io as [`prima-lp`](https://crates.io/crates/prima-lp) (`prima-co
 were taken), imported as `prima_lp`; the directory keeps its name. Its documentation is on
 [docs.rs](https://docs.rs/prima-lp).
 
+## C++
+
+`cpp/` is a port of Prima's LP core to C++17, following the Rust port function by function and
+held to the same fixtures: the sparse matrix, `LpProblem` and its builder, KKT evaluation, the
+certificates, scaling, restarted PDHG on float64, presolve with postsolve, and the MPS reader.
+On every fixture it takes Scala's path and reaches Scala's answer bit for bit. It builds with
+DuckDB 2.0's tooling (CMake settings, Makefile targets, clang-format 11.0.1, Catch2) and is
+written to MISRA C++:2023, checked with clang-tidy, cppcheck and the sanitizers;
+[`cpp/MISRA.md`](cpp/MISRA.md) records rule by rule what that covers and what it does not.
+`cpp/README.md` has the details.
+
+```bash
+cd cpp && make && build/release/test/run
+```
+
 ## Python
 
 `rust/prima-py` is a Python package, `prima-lp`, over the Rust port: `linprog` in the shape of

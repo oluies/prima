@@ -1,0 +1,474 @@
+#include "prima/presolve.hpp"
+
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "prima/kkt.hpp"
+#include "prima/reproducible.hpp"
+
+namespace prima {
+
+namespace {
+
+// Java's min and max, NaN and signed zeros included, as the Scala presolve uses them.
+using reproducible::Max;
+using reproducible::Min;
+
+//! Whether a row or column is still in the problem. Not std::vector<bool> (rule 26.3.1).
+enum class Liveness : std::uint8_t { REMOVED, LIVE };
+
+struct Entry {
+	std::size_t index = 0U;
+	double value = 0.0;
+};
+
+//! The live entries of CSR row `r` of `matrix`, given which of its columns are live.
+std::vector<Entry> LiveEntries(const SparseMatrix &matrix, std::size_t r, const std::vector<Liveness> &alive) {
+	std::vector<Entry> entries;
+	for (std::size_t p = matrix.row_ptr[r]; p < matrix.row_ptr[r + 1U]; p++) {
+		const std::size_t c = matrix.col_indices[p];
+		if (alive[c] == Liveness::LIVE) {
+			entries.push_back(Entry {c, matrix.values[p]});
+		}
+	}
+	return entries;
+}
+
+bool HasLiveEntry(const SparseMatrix &matrix, std::size_t r, const std::vector<Liveness> &alive) {
+	bool found = false;
+	for (std::size_t p = matrix.row_ptr[r]; p < matrix.row_ptr[r + 1U]; p++) {
+		if (alive[matrix.col_indices[p]] == Liveness::LIVE) {
+			found = true;
+		}
+	}
+	return found;
+}
+
+//! c_j - K_j'y over the rows whose duals are restored so far; rows still to come in the undo
+//! log hold zero and contribute nothing yet.
+double ReducedCostNow(const LpProblem &original, const SparseMatrix &transpose, std::size_t column,
+                      const std::vector<double> &dual) {
+	double rc = original.objective[column];
+	for (std::size_t p = transpose.row_ptr[column]; p < transpose.row_ptr[column + 1U]; p++) {
+		rc -= transpose.values[p] * dual[transpose.col_indices[p]];
+	}
+	return rc;
+}
+
+//! The dual of a singleton row, and what is left of its column's reduced cost.
+void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u, const std::vector<double> &primal,
+                       std::vector<double> &dual, std::vector<double> &reduced) {
+	const std::size_t index = u.index;
+	const std::size_t column = u.column;
+	const double coefficient = u.coefficient;
+	const double bound = u.bound;
+	// Priced only when it is the bound holding the variable, and only with a price in the
+	// cone: a >= row cannot pull.
+	const double x = primal[column];
+	const double rc = reduced[column];
+	const bool on_bound = std::fabs(x - bound) <= (1e-7 * Max(1.0, std::fabs(bound)));
+	const double price = (coefficient != 0.0) ? (rc / coefficient) : 0.0;
+	const bool in_cone = (index < original.num_equalities) || (price >= 0.0);
+	// A >= row its column's own bound beats never held the column: pricing it would put the
+	// dual on a right-hand side other than the binding one. Left unpriced, the cost stays on
+	// the column's reduced cost.
+	bool dominated = false;
+	if (index >= original.num_equalities) {
+		dominated = (coefficient > 0.0) ? (bound < original.lower[column]) : (bound > original.upper[column]);
+	}
+	if (on_bound && (!dominated) && (coefficient != 0.0) && (!std::isnan(rc)) && (rc != 0.0) && in_cone) {
+		dual[index] = price;
+		// The cost moves to the row rather than being counted twice; a second row on the
+		// same column finds nothing left to claim.
+		reduced[column] = rc - coefficient * price;
+	} else {
+		dual[index] = 0.0;
+	}
+}
+
+//! The mutable state of one presolve run.
+struct Reduction {
+	std::vector<Liveness> col_alive;
+	std::vector<Liveness> row_alive;
+	std::vector<double> lower;
+	std::vector<double> upper;
+	//! The contribution of already-fixed variables, subtracted from each row's right-hand side.
+	std::vector<double> fixed_shift;
+	std::vector<double> fixed_value;
+	std::vector<PresolveResult::Undo> undo;
+	PresolveStats stats;
+	bool infeasible = false;
+	bool unbounded_if_feasible = false;
+	bool changed = false;
+};
+
+//! Variables pinned by their own bounds carry no freedom.
+void FixPinnedColumns(const SparseMatrix &transpose, Reduction &s) {
+	for (std::size_t c = 0U; c < s.col_alive.size(); c++) {
+		if ((s.col_alive[c] == Liveness::LIVE) && (s.lower[c] == s.upper[c]) && std::isfinite(s.lower[c])) {
+			const double value = s.lower[c];
+			s.col_alive[c] = Liveness::REMOVED;
+			s.fixed_value[c] = value;
+			s.stats.fixed_columns += 1U;
+			PresolveResult::Undo u;
+			u.kind = PresolveResult::UndoKind::FIXED_COLUMN;
+			u.index = c;
+			u.value = value;
+			s.undo.push_back(u);
+			for (const Entry &e : LiveEntries(transpose, c, s.row_alive)) {
+				s.fixed_shift[e.index] += e.value * value;
+			}
+			s.changed = true;
+		}
+	}
+}
+
+//! An empty row either holds outright or proves the problem infeasible.
+void ReduceEmptyRow(const LpProblem &problem, std::size_t r, double adjusted, bool is_equality, Reduction &s) {
+	// Scaled, not absolute: `adjusted` carries the rounding of every fixed column in the row,
+	// which grows with the row's magnitude.
+	const double magnitude = Max(std::fabs(problem.rhs[r]), std::fabs(s.fixed_shift[r]));
+	const double scale = std::isfinite(magnitude) ? (1e-9 * Max(1.0, magnitude)) : 1e-9;
+	const bool holds = is_equality ? (std::fabs(adjusted) <= scale) : (adjusted <= scale);
+	if (!holds) {
+		s.infeasible = true;
+	} else {
+		s.row_alive[r] = Liveness::REMOVED;
+		s.stats.empty_rows += 1U;
+		PresolveResult::Undo u;
+		u.kind = PresolveResult::UndoKind::EMPTY_ROW;
+		u.index = r;
+		s.undo.push_back(u);
+		s.changed = true;
+	}
+}
+
+//! One entry: a bound on that variable in disguise.
+void ReduceSingletonRow(std::size_t r, const Entry &entry, double adjusted, bool is_equality, Reduction &s) {
+	const std::size_t col = entry.index;
+	const double a = entry.value;
+	const double bound = adjusted / a;
+	double lo = s.lower[col];
+	double hi = s.upper[col];
+	if (is_equality) {
+		lo = Max(lo, bound);
+		hi = Min(hi, bound);
+	} else if (a > 0.0) {
+		lo = Max(lo, bound);
+	} else {
+		hi = Min(hi, bound);
+	}
+	// Infinite operands are compared directly: scaling by a non-finite magnitude gives NaN,
+	// which would silently widen the box.
+	bool contradictory = false;
+	if ((!std::isfinite(lo)) || (!std::isfinite(hi))) {
+		contradictory = lo > hi;
+	} else {
+		contradictory = lo > (hi + 1e-9 * Max(1.0, Max(std::fabs(lo), std::fabs(hi))));
+	}
+	if (contradictory) {
+		s.infeasible = true;
+	} else {
+		s.lower[col] = lo;
+		s.upper[col] = Max(hi, lo);
+		s.row_alive[r] = Liveness::REMOVED;
+		s.stats.singleton_rows += 1U;
+		PresolveResult::Undo u;
+		u.kind = PresolveResult::UndoKind::SINGLETON_ROW;
+		u.index = r;
+		u.column = col;
+		u.coefficient = a;
+		u.bound = bound;
+		s.undo.push_back(u);
+		s.changed = true;
+	}
+}
+
+void ReduceRows(const LpProblem &problem, Reduction &s) {
+	const SparseMatrix &matrix = problem.constraint_matrix;
+	std::size_t r = 0U;
+	while ((r < problem.NumConstraints()) && (!s.infeasible)) {
+		if (s.row_alive[r] == Liveness::LIVE) {
+			const std::vector<Entry> entries = LiveEntries(matrix, r, s.col_alive);
+			const double adjusted = problem.rhs[r] - s.fixed_shift[r];
+			const bool is_equality = r < problem.num_equalities;
+			if (entries.empty()) {
+				ReduceEmptyRow(problem, r, adjusted, is_equality, s);
+			} else if (entries.size() == 1U) {
+				ReduceSingletonRow(r, entries[0], adjusted, is_equality, s);
+			} else {
+				// Two or more live entries: nothing exact to do here.
+			}
+		}
+		r += 1U;
+	}
+}
+
+//! Variables in no surviving row are decided by their cost alone.
+void ReduceEmptyColumns(const LpProblem &problem, const SparseMatrix &transpose, Reduction &s) {
+	for (std::size_t c = 0U; c < problem.NumVariables(); c++) {
+		if ((s.col_alive[c] == Liveness::LIVE) && (!HasLiveEntry(transpose, c, s.row_alive))) {
+			const double cost = problem.objective[c];
+			double at = 0.0;
+			if (cost > 0.0) {
+				at = s.lower[c];
+			} else if (cost < 0.0) {
+				at = s.upper[c];
+			} else if (std::isfinite(s.lower[c])) {
+				at = s.lower[c];
+			} else if (std::isfinite(s.upper[c])) {
+				at = s.upper[c];
+			} else {
+				at = 0.0;
+			}
+			s.col_alive[c] = Liveness::REMOVED;
+			s.stats.empty_columns += 1U;
+			PresolveResult::Undo u;
+			u.kind = PresolveResult::UndoKind::EMPTY_COLUMN;
+			u.index = c;
+			u.reduced_cost = cost;
+			if (!std::isfinite(at)) {
+				// The objective runs away along this column. Unbounded only if the rest is
+				// feasible, which the reduced solve settles.
+				s.unbounded_if_feasible = true;
+				u.value = 0.0;
+			} else {
+				s.fixed_value[c] = at;
+				u.value = at;
+			}
+			s.undo.push_back(u);
+			s.changed = true;
+		}
+	}
+}
+
+} // namespace
+
+std::size_t PresolveStats::Total() const {
+	return fixed_columns + empty_columns + empty_rows + singleton_rows;
+}
+
+PresolveResult::PresolveResult(LpProblem original, std::optional<LpProblem> reduced, PresolveStats stats,
+                               std::vector<Undo> undo, std::vector<std::size_t> column_map,
+                               std::vector<std::size_t> row_map, bool proven_infeasible, bool unbounded_if_feasible)
+    : original_(std::move(original)), reduced_(std::move(reduced)), stats_(stats), undo_(std::move(undo)),
+      column_map_(std::move(column_map)), row_map_(std::move(row_map)), proven_infeasible_(proven_infeasible),
+      unbounded_if_feasible_(unbounded_if_feasible) {
+}
+
+const LpProblem &PresolveResult::Original() const & {
+	return original_;
+}
+
+const PresolveStats &PresolveResult::Stats() const & {
+	return stats_;
+}
+
+bool PresolveResult::ProvenInfeasible() const {
+	return proven_infeasible_;
+}
+
+bool PresolveResult::UnboundedIfFeasible() const {
+	return unbounded_if_feasible_;
+}
+
+std::optional<SolveStatus> PresolveResult::ProvenStatus() const {
+	return proven_infeasible_ ? std::optional<SolveStatus>(SolveStatus::PRIMAL_INFEASIBLE) : std::nullopt;
+}
+
+const std::optional<LpProblem> &PresolveResult::Reduced() const & {
+	return reduced_;
+}
+
+Expected<LpSolution> PresolveResult::Solve(const PdhgParams &params, const std::atomic<bool> *cancelled) const {
+	if (!reduced_.has_value()) {
+		return Expected<LpSolution>::Failure("presolve already established the status; there is nothing to solve");
+	}
+	Expected<LpSolution> reduced_solve = SolveWith(*reduced_, params, nullptr, cancelled);
+	if (!reduced_solve.HasValue()) {
+		return reduced_solve;
+	}
+	Expected<LpSolution> first = Restore(reduced_solve.Value());
+	if ((!first.HasValue()) || (first.Value().status != SolveStatus::ITERATION_LIMIT)) {
+		return first;
+	}
+	PdhgParams fallback = params;
+	if (params.time_limit_millis.has_value()) {
+		const std::uint64_t limit = *params.time_limit_millis;
+		const std::uint64_t spent = first.Value().solve_time_millis;
+		fallback.time_limit_millis = (spent < limit) ? (limit - spent) : 0U;
+	}
+	Expected<LpSolution> second = SolveWith(original_, fallback, nullptr, cancelled);
+	if (!second.HasValue()) {
+		return second;
+	}
+	const std::size_t iterations = first.Value().iterations + second.Value().iterations;
+	const std::uint64_t millis = first.Value().solve_time_millis + second.Value().solve_time_millis;
+	LpSolution kept = IsConclusive(second.Value().status) ? std::move(second.Value()) : std::move(first.Value());
+	kept.iterations = iterations;
+	kept.solve_time_millis = millis;
+	return Expected<LpSolution>::Ok(std::move(kept));
+}
+
+Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
+	if (!reduced_.has_value()) {
+		return Expected<LpSolution>::Failure(
+		    "presolve already established the status; restoring a reduced solution would fabricate one");
+	}
+	if ((solution.primal.size() != column_map_.size()) || (solution.reduced_costs.size() != column_map_.size()) ||
+	    (solution.dual.size() != row_map_.size())) {
+		return Expected<LpSolution>::Failure("the solution does not fit the reduced problem");
+	}
+	const LpProblem &original = original_;
+	const std::size_t n = original.NumVariables();
+	const std::size_t m = original.NumConstraints();
+	std::vector<double> primal(n, 0.0);
+	std::vector<double> dual(m, 0.0);
+	std::vector<double> reduced(n, 0.0);
+
+	for (std::size_t j = 0U; j < column_map_.size(); j++) {
+		primal[column_map_[j]] = solution.primal[j];
+		reduced[column_map_[j]] = solution.reduced_costs[j];
+	}
+	for (std::size_t r = 0U; r < row_map_.size(); r++) {
+		dual[row_map_[r]] = solution.dual[r];
+	}
+
+	const SparseMatrix transpose = original.constraint_matrix.Transpose();
+	for (std::size_t k = undo_.size(); k > 0U; k--) {
+		const Undo &u = undo_[k - 1U];
+		switch (u.kind) {
+		case UndoKind::FIXED_COLUMN:
+			primal[u.index] = u.value;
+			// Now, not after the loop: the singleton rows that pinned this column come next and
+			// price themselves from it.
+			reduced[u.index] = ReducedCostNow(original, transpose, u.index, dual);
+			break;
+		case UndoKind::EMPTY_COLUMN:
+			primal[u.index] = u.value;
+			reduced[u.index] = u.reduced_cost;
+			break;
+		case UndoKind::EMPTY_ROW:
+			dual[u.index] = 0.0;
+			break;
+		case UndoKind::SINGLETON_ROW:
+			PriceSingletonRow(original, u, primal, dual, reduced);
+			break;
+		default:
+			break;
+		}
+	}
+
+	const SolveStatus status = (unbounded_if_feasible_ && (solution.status == SolveStatus::OPTIMAL))
+	                               ? SolveStatus::DUAL_INFEASIBLE
+	                               : solution.status;
+	const Expected<KktError> restored_kkt = Evaluate(original, primal, dual);
+	if (!restored_kkt.HasValue()) {
+		return Expected<LpSolution>::Failure(restored_kkt.Message());
+	}
+	LpSolution restored = solution;
+	restored.status = status;
+	restored.objective_value = original.PrimalObjective(primal);
+	restored.dual_objective_value = restored_kkt.Value().dual_objective;
+	restored.kkt = restored_kkt.Value();
+	restored.primal = std::move(primal);
+	restored.dual = std::move(dual);
+	restored.reduced_costs = std::move(reduced);
+	return Expected<LpSolution>::Ok(std::move(restored));
+}
+
+Expected<PresolveResult> Presolve(const LpProblem &problem) {
+	return PresolveWith(problem, 20U);
+}
+
+Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_passes) {
+	const Status shape = problem.CheckShape();
+	if (!shape.IsOk()) {
+		return Expected<PresolveResult>::From(shape);
+	}
+	const std::size_t n = problem.NumVariables();
+	const std::size_t m = problem.NumConstraints();
+	const SparseMatrix transpose = problem.constraint_matrix.Transpose();
+
+	Reduction s;
+	s.col_alive.assign(n, Liveness::LIVE);
+	s.row_alive.assign(m, Liveness::LIVE);
+	s.lower = problem.lower;
+	s.upper = problem.upper;
+	s.fixed_shift.assign(m, 0.0);
+	s.fixed_value.assign(n, 0.0);
+
+	std::size_t pass = 0U;
+	s.changed = true;
+	while (s.changed && (pass < max_passes) && (!s.infeasible)) {
+		s.changed = false;
+		pass += 1U;
+		FixPinnedColumns(transpose, s);
+		ReduceRows(problem, s);
+		if (!s.infeasible) {
+			ReduceEmptyColumns(problem, transpose, s);
+		}
+	}
+
+	if (s.infeasible) {
+		return Expected<PresolveResult>::Ok(PresolveResult(problem, std::nullopt, s.stats, {}, {}, {}, true, false));
+	}
+
+	// Renumber what survives, keeping a map back to the original indices.
+	std::vector<std::size_t> column_map;
+	std::vector<std::size_t> row_map;
+	for (std::size_t i = 0U; i < n; i++) {
+		if (s.col_alive[i] == Liveness::LIVE) {
+			column_map.push_back(i);
+		}
+	}
+	for (std::size_t i = 0U; i < m; i++) {
+		if (s.row_alive[i] == Liveness::LIVE) {
+			row_map.push_back(i);
+		}
+	}
+	std::vector<std::size_t> old_to_new_col(n, 0U);
+	for (std::size_t k = 0U; k < column_map.size(); k++) {
+		old_to_new_col[column_map[k]] = k;
+	}
+
+	LpBuilder builder(column_map.size());
+	// Fixed variables contribute a constant to the objective.
+	double offset = problem.objective_offset;
+	for (std::size_t i = 0U; i < n; i++) {
+		if (s.col_alive[i] == Liveness::REMOVED) {
+			offset += problem.objective[i] * s.fixed_value[i];
+		}
+	}
+	builder.ObjectiveOffset(offset);
+	for (std::size_t k = 0U; k < column_map.size(); k++) {
+		const std::size_t old = column_map[k];
+		const Status cost = builder.ObjectiveCoefficient(k, problem.objective[old]);
+		const Status box = builder.Bounds(k, s.lower[old], s.upper[old]);
+		if ((!cost.IsOk()) || (!box.IsOk())) {
+			return Expected<PresolveResult>::Failure(cost.IsOk() ? box.Message() : cost.Message());
+		}
+	}
+	for (const std::size_t old : row_map) {
+		std::vector<Term> terms;
+		for (const Entry &e : LiveEntries(problem.constraint_matrix, old, s.col_alive)) {
+			terms.push_back(Term {old_to_new_col[e.index], e.value});
+		}
+		const double value = problem.rhs[old] - s.fixed_shift[old];
+		const Status added = (old < problem.num_equalities) ? builder.Equality(std::move(terms), value)
+		                                                    : builder.GreaterThan(std::move(terms), value);
+		if (!added.IsOk()) {
+			return Expected<PresolveResult>::From(added);
+		}
+	}
+	Expected<BuiltProblem> built = builder.Build();
+	if (!built.HasValue()) {
+		return Expected<PresolveResult>::Failure(built.Message());
+	}
+	return Expected<PresolveResult>::Ok(PresolveResult(problem, std::move(built.Value().problem), s.stats,
+	                                                   std::move(s.undo), std::move(column_map), std::move(row_map),
+	                                                   false, s.unbounded_if_feasible));
+}
+
+} // namespace prima

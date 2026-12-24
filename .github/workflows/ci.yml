@@ -468,6 +468,64 @@ jobs:
             echo "strict re-check (reported, not gated): $(tail -1 strict.log)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  # The C++ port, against the same fixtures as the Rust one and held to the same bar: Scala's
+  # answers bit for bit. Built with DuckDB 2.0's tooling -- its Makefile targets, CMake settings
+  # and clang-format 11.0.1 -- and checked against the part of MISRA C++:2023 that open tools
+  # can check, with clang-tidy and cppcheck. cpp/MISRA.md maps every rule to what enforces it,
+  # and names the rules nothing here checks.
+  #
+  # setup-python for the reason the Python job gives: uv comes from pip, and through uv the two
+  # pinned linters arrive as PyPI wheels, clang-format 11.0.1 (DuckDB's pin) and clang-tidy
+  # 23.1.8. The runner's apt clang-tidy is whatever Ubuntu ships, and a different clang-tidy
+  # runs a different set of checks, so a pass would mean something different on each image.
+  cpp:
+    name: C++ core against the shared fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Install the build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cppcheck zlib1g-dev
+          python -m pip install --quiet uv
+          cmake --version | head -1
+          g++ --version | head -1
+          cppcheck --version
+
+      # Release as shipped, then relassert: RelWithDebInfo with assertions forced on, which in
+      # DuckDB's scheme also turns on AddressSanitizer and UndefinedBehaviorSanitizer.
+      - name: Build and test (release, then relassert with ASan and UBSan)
+        working-directory: cpp
+        run: |
+          set -euo pipefail
+          MINIMUM_CPP_TEST_CASES=22
+          for build in release relassert; do
+            make "$build"
+            "build/$build/test/run" 2>&1 | tee "$build.log"
+            # As for the other jobs: a run that tested nothing must not pass. Catch2 prints one
+            # summary line, so fixtures gone missing show up as a short count.
+            cases=$(grep -oE 'All tests passed \([0-9]+ assertions in [0-9]+ test cases\)' "$build.log" | grep -oE '[0-9]+ test cases' | grep -oE '[0-9]+' || echo 0)
+            if [ "$cases" -lt "$MINIMUM_CPP_TEST_CASES" ]; then
+              echo "::error::Only $cases C++ test cases passed in $build, below the floor of $MINIMUM_CPP_TEST_CASES"
+              exit 1
+            fi
+            echo "$build: $cases C++ test cases passed (floor $MINIMUM_CPP_TEST_CASES)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Format, clang-tidy and cppcheck
+        working-directory: cpp
+        run: |
+          set -euo pipefail
+          make format-check
+          make tidy-check
+          make cppcheck
+
   python:
     name: Python bindings (Python ${{ matrix.python }})
     runs-on: ubuntu-latest

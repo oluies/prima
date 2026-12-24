@@ -1,0 +1,171 @@
+#include "prima/certificates.hpp"
+
+#include <cmath>
+#include <limits>
+
+#include "prima/reproducible.hpp"
+
+namespace prima {
+
+namespace {
+
+constexpr double INF = std::numeric_limits<double>::infinity();
+
+double SquaredSum(const std::vector<double> &v) {
+	double s = 0.0;
+	for (const double x : v) {
+		s += x * x;
+	}
+	return s;
+}
+
+//! A reduced cost divided by its column's norm. A non-finite norm passes through as infinite
+//! rather than dividing a residual to zero; an empty column has nothing to scale.
+double ScaledByColumn(double reduced, double column_norm) {
+	double s = 0.0;
+	if (!std::isfinite(column_norm)) {
+		s = INF;
+	} else if (column_norm > 0.0) {
+		s = reduced / column_norm;
+	} else {
+		s = 0.0;
+	}
+	return s;
+}
+
+//! A row violation divided by its row's norm. A violation that is exactly zero is
+//! short-circuited before the norm is consulted: propagating infinity for it would discard a
+//! direction lying in that row's null space.
+double ScaledByRow(double v, double row_norm) {
+	double s = 0.0;
+	if (v == 0.0) {
+		s = 0.0;
+	} else if (!std::isfinite(row_norm)) {
+		s = INF;
+	} else if (row_norm > 0.0) {
+		s = v / row_norm;
+	} else {
+		s = 0.0;
+	}
+	return s;
+}
+
+} // namespace
+
+std::optional<double> PrimalInfeasibility(const LpProblem &problem, const std::vector<double> &y,
+                                          const std::vector<double> *aty) {
+	const std::size_t m = problem.NumConstraints();
+	const std::size_t n = problem.NumVariables();
+	const double norm_sq = SquaredSum(y);
+	if ((norm_sq <= 0.0) || (!std::isfinite(norm_sq))) {
+		return std::nullopt;
+	}
+	const double norm = std::sqrt(norm_sq);
+	std::vector<double> computed;
+	if (aty == nullptr) {
+		computed = problem.constraint_matrix.Transpose().Multiply(y);
+	}
+	const std::vector<double> &kty = (aty == nullptr) ? computed : *aty;
+
+	double value = 0.0;
+	for (std::size_t i = 0U; i < m; i++) {
+		value += problem.rhs[i] * y[i];
+	}
+	const std::vector<double> column_norms = problem.constraint_matrix.ColumnNorms();
+	double residual_sq = 0.0;
+	for (std::size_t i = 0U; i < n; i++) {
+		const double reduced = -kty[i];
+		if (reduced > 0.0) {
+			const double l = problem.lower[i];
+			if (l == -INF) {
+				const double s = ScaledByColumn(reduced, column_norms[i]);
+				residual_sq += s * s;
+			} else {
+				value += l * reduced;
+			}
+		} else if (reduced < 0.0) {
+			const double u = problem.upper[i];
+			if (u == INF) {
+				const double s = ScaledByColumn(reduced, column_norms[i]);
+				residual_sq += s * s;
+			} else {
+				value += u * reduced;
+			}
+		} else {
+			// No reduced cost: nothing to absorb.
+		}
+	}
+	double cone_sq = 0.0;
+	for (std::size_t r = problem.num_equalities; r < m; r++) {
+		const double v = y[r];
+		if (v < 0.0) {
+			cone_sq += v * v;
+		}
+	}
+	// !(value > 0.0) rather than value <= 0.0: the negated form is also true for NaN, so a NaN
+	// value is refused as a certificate rather than slipping through.
+	if ((!(value > 0.0)) || (!std::isfinite(value))) {
+		return std::nullopt;
+	}
+	const double r = reproducible::Hypot(std::sqrt(residual_sq) / norm, std::sqrt(cone_sq) / norm);
+	return std::isfinite(r) ? std::optional<double>(r) : std::nullopt;
+}
+
+std::optional<double> DualInfeasibility(const LpProblem &problem, const std::vector<double> &d,
+                                        const std::vector<double> *kd) {
+	const std::size_t m = problem.NumConstraints();
+	const std::size_t n = problem.NumVariables();
+	const std::size_t n_eq = problem.num_equalities;
+	const double norm_sq = SquaredSum(d);
+	if ((norm_sq <= 0.0) || (!std::isfinite(norm_sq))) {
+		return std::nullopt;
+	}
+	const double norm = std::sqrt(norm_sq);
+	double value = 0.0;
+	for (std::size_t i = 0U; i < n; i++) {
+		value += problem.objective[i] * d[i];
+	}
+	// As above: a NaN value is refused.
+	if ((!(value < 0.0)) || (!std::isfinite(value))) {
+		return std::nullopt;
+	}
+	std::vector<double> computed;
+	if (kd == nullptr) {
+		computed = problem.constraint_matrix.Multiply(d);
+	}
+	const std::vector<double> &kx = (kd == nullptr) ? computed : *kd;
+	const std::vector<double> row_norms = problem.constraint_matrix.RowNorms();
+	double row_sq = 0.0;
+	for (std::size_t i = 0U; i < m; i++) {
+		const double v = kx[i];
+		if ((i < n_eq) || (v < 0.0)) {
+			const double s = ScaledByRow(v, row_norms[i]);
+			row_sq += s * s;
+		}
+	}
+	double bound_sq = 0.0;
+	for (std::size_t i = 0U; i < n; i++) {
+		const double di = d[i];
+		if (((di > 0.0) && (problem.upper[i] != INF)) || ((di < 0.0) && (problem.lower[i] != -INF))) {
+			bound_sq += di * di;
+		}
+	}
+	const double r = reproducible::Hypot(std::sqrt(row_sq) / norm, std::sqrt(bound_sq) / norm);
+	return std::isfinite(r) ? std::optional<double>(r) : std::nullopt;
+}
+
+std::optional<SolveStatus> Classify(const LpProblem &problem, const std::vector<double> &x,
+                                    const std::vector<double> &y, double tolerance, const std::vector<double> *kx,
+                                    const std::vector<double> *kty) {
+	const std::optional<double> primal = PrimalInfeasibility(problem, y, kty);
+	if (primal.has_value() && (*primal <= tolerance)) {
+		return SolveStatus::PRIMAL_INFEASIBLE;
+	}
+	const std::optional<double> dual = DualInfeasibility(problem, x, kx);
+	if (dual.has_value() && (*dual <= tolerance)) {
+		return SolveStatus::DUAL_INFEASIBLE;
+	}
+	return std::nullopt;
+}
+
+} // namespace prima

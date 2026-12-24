@@ -164,6 +164,38 @@ object LpFixtures:
 
   val conclusive: Seq[Instance] = optimal ++ Seq(infeasible, unbounded)
 
+  /** oluies/prima#27: noaidi's `tech-capacity-limit` network at a hundredfold load, which
+    * nothing can be built to meet, as the LP linopy writes for it (30 rows, 13 columns,
+    * 4 equalities). Infeasible, and HiGHS agrees. Presolve folds 19 singleton rows into
+    * bounds, and on the reduced problem the current dual iterate orbits the Farkas ray without
+    * reaching it: before the average was tested too, PDHG ran to its iteration limit there while
+    * the original was certified. Exported from the model exactly, in standard form.
+    */
+  val presolveHidesInfeasibility: Instance =
+    val matrix = SparseMatrix.fromTriplets(
+      30,
+      13,
+      Seq(
+        (0, 3, 1.0), (0, 4, 1.0), (0, 6, 1.0), (0, 11, -1.0), (1, 5, 1.0), (1, 11, 1.0),
+        (2, 7, 1.0), (2, 8, 1.0), (2, 10, 1.0), (2, 12, -1.0), (3, 9, 1.0), (3, 12, 1.0),
+        (4, 0, 1.0), (5, 1, 1.0), (6, 2, 1.0), (7, 2, -1.0), (8, 3, 1.0), (9, 7, 1.0),
+        (10, 3, -1.0), (11, 7, -1.0), (12, 4, 1.0), (13, 5, 1.0), (14, 6, 1.0), (15, 8, 1.0),
+        (16, 9, 1.0), (17, 10, 1.0), (18, 0, 1.0), (18, 4, -1.0), (19, 1, 0.5), (19, 5, -1.0),
+        (20, 2, 0.8), (20, 6, -1.0), (21, 0, 0.5), (21, 8, -1.0), (22, 1, 1.0), (22, 9, -1.0),
+        (23, 2, 0.2), (23, 10, -1.0), (24, 11, 1.0), (25, 12, 1.0), (26, 11, -1.0), (27, 12, -1.0),
+        (28, 0, -1.0), (28, 1, -1.0), (29, 1, -1.0),
+      ),
+    )
+    val problem = LpProblem(
+      objective = IArray(100.0, 90.0, 60.0, 80.0, 0.0, 0.0, 0.0, 80.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+      constraintMatrix = matrix,
+      rhs = IArray(10000.0, 5000.0, 6000.0, 8000.0, 0.0, 0.0, 0.0, -50.0, 0.0, 0.0, -300.0, -300.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.0, -0.0, -0.0, -0.0, -0.0, -0.0, -500.0, -500.0, -500.0, -500.0, -120.0, -40.0),
+      numEqualities = 4,
+      variableLower = IArray(ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf, ninf),
+      variableUpper = IArray(inf, inf, inf, inf, inf, inf, inf, inf, inf, inf, inf, inf, inf),
+    )
+    Instance("presolve-hides-infeasibility", problem, None, None, SolveStatus.PrimalInfeasible)
+
   /** A random sparse LP that is feasible and bounded by construction.
     *
     * Every variable gets a finite box, which bounds the objective; the

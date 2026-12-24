@@ -596,6 +596,22 @@ impl<'a> Solve<'a> {
         {
             return Some((SolveStatus::Optimal, avg));
         }
+        // The average is tested for a certificate too, as in Scala's `Pdhg.checkpoint` (see the
+        // note there, and #27): the current iterate can orbit the Farkas ray while the average
+        // settles on it. `evaluate_average` has just left the average in the host buffers, so
+        // `classify` reads it and `finish` returns it as the certificate.
+        if let Some(avg) = average
+            && let Some(status) = certificates::classify(
+                self.problem,
+                &self.host_x,
+                &self.host_y,
+                self.params.infeasibility_tolerance,
+                Some(&self.host_kx),
+                Some(&self.host_kty),
+            )
+        {
+            return Some((status, avg));
+        }
         let average_error = average.map_or(f64::INFINITY, |a| a.weighted(self.primal_weight));
         let use_average = average_error < current_error;
         let candidate = min(current_error, average_error);

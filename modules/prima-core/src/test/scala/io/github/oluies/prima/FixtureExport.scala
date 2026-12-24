@@ -144,6 +144,10 @@ object FixtureExport:
     // PresolveSuite's regression for a singleton row the column's own bound dominates:
     // restore must leave `x >= -5e-8` unpriced beside `x >= 0`.
     write("dominated-singleton-row", json("dominated-singleton-row", dominatedSingletonRow, None))
+    // #27: an infeasible model whose presolved form the current dual iterate never certifies,
+    // so the presolve path's status holds the average-iterate certificate test in place.
+    val hidden = LpFixtures.presolveHidesInfeasibility
+    write(hidden.name, json(hidden.name, hidden.problem, Some(hidden)))
 
   /** min 1e9*x over x in [0, inf) and the singleton row x >= -5e-8, which x's bound beats. */
   private def dominatedSingletonRow: LpProblem =

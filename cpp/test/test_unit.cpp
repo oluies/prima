@@ -664,3 +664,17 @@ TEST_CASE("a restored solution carries no step size or primal weight", "[presolv
 	CHECK(limited.Value().final_step_size == 0.0);
 	CHECK(limited.Value().final_primal_weight == 0.0);
 }
+
+TEST_CASE("only presolve makes a PresolveResult", "[presolve]") {
+	// Restore indexes with the undo records and the maps it holds, so nothing but the presolve
+	// that computed them may supply them; Scala and Rust keep the constructor to themselves too.
+	using Indices = std::vector<std::size_t>;
+	const bool constructible =
+	    std::is_constructible<prima::PresolveResult, prima::LpProblem, std::optional<prima::LpProblem>,
+	                          prima::PresolveStats, std::vector<prima::PresolveResult::Undo>, Indices, Indices, bool,
+	                          bool, std::vector<std::pair<std::size_t, double>>>::value;
+	CHECK_FALSE(constructible);
+	// A result presolve made is still an ordinary value.
+	CHECK(std::is_copy_constructible<prima::PresolveResult>::value);
+	CHECK(std::is_move_constructible<prima::PresolveResult>::value);
+}

@@ -24,6 +24,11 @@ package Prima.Presolve with SPARK_Mode => On is
       Reduced_Cost : Real := 0.0;
       Coefficient  : Real := 0.0;
       Bound        : Real := 0.0;
+      --  For an Empty_Column removed because the objective runs away along it, the sign it
+      --  runs in: -1 when the cost is positive (the lower bound is the infinite one), else +1.
+      --  Zero for every other entry. These are Rust's improving_directions; their sum is the
+      --  recession direction a restored Dual_Infeasible reports.
+      Direction    : Real := 0.0;
    end record;
    --  One entry per column and per row at most.
    subtype Undo_Index is Positive range 1 .. 2 * Max_Size;
@@ -67,7 +72,11 @@ package Prima.Presolve with SPARK_Mode => On is
      with Pre => Valid (P),
           Post => Presolve'Result.N = P.N and then Presolve'Result.M = P.M;
 
-   --  Map a solution of the reduced problem back onto the original P, duals included.
+   --  Map a solution of the reduced problem back onto the original P, duals included. When
+   --  the reduced solve is Optimal and presolve removed an improving direction, the status is
+   --  Dual_Infeasible and S.Primal is that direction (the sign on each such column, zero
+   --  elsewhere), as a Dual_Infeasible from Pdhg.Solve carries its certificate in Primal; the
+   --  objective and KKT error are then those of the direction.
    procedure Restore
      (P : LP; R : Presolve_Result; Reduced : Solution; S : out Solution)
      with Pre => Valid (P) and then R.N = P.N and then R.M = P.M and then Valid (R)
@@ -78,7 +87,9 @@ package Prima.Presolve with SPARK_Mode => On is
 
    --  Solve the reduced problem and map the answer back, falling back to the original P when
    --  the reduced solve ends at its iteration limit, as Scala's PresolveResult.solve (#27). The
-   --  iterations reported are the sum of both solves.
+   --  iterations reported are the sum of both solves. A fallback that is not conclusive leaves
+   --  the first solve's answer and status: this port has no cancellation and no time limit, so
+   --  the Interrupted and TimeLimit statuses Scala reports for a stopped fallback cannot arise.
    procedure Solve
      (P : LP; R : Presolve_Result; Params : Pdhg_Params; S : out Solution)
      with Pre => Valid (P) and then Valid (Params) and then R.N = P.N and then R.M = P.M

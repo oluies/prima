@@ -11,6 +11,11 @@
 --  - presolve, solve, restore takes Scala's path and answer;
 --  - presolve's Solve, with the fallback to the original, gives Scala's verdict and path.
 --
+--  Then the regressions of rust/prima-core/tests/regressions.rs that apply to this port, which
+--  need no fixture: a restored Dual_Infeasible carries a recession direction, duplicate entries
+--  whose sum leaves the range of Real are rejected, and row pointers that stop short of the
+--  entries are not a valid problem.
+--
 --  The float32 and mixed sections of the fixtures are skipped: single-precision kernels and
 --  mixed-precision solves are not ported.
 --
@@ -27,6 +32,7 @@ with Ada.Strings.Unbounded;
 with GNATCOLL.JSON; use GNATCOLL.JSON;
 with Prima; use Prima;
 with Prima.Bits;
+with Prima.Certificates;
 with Prima.Kkt;
 with Prima.Pdhg; use Prima.Pdhg;
 with Prima.Presolve;
@@ -57,6 +63,7 @@ procedure Conformance is
    Tried   : array (Section) of Natural := [others => 0];
    Kkt_Bit_Exact, Kkt_Fields : Natural := 0;
    Fell_Back : Natural := 0;
+   Regressions_Passed, Regressions_Tried : Natural := 0;
 
    procedure Fail (Name, What : String) is
    begin
@@ -460,6 +467,123 @@ procedure Conformance is
       end if;
    end Presolve_Check;
 
+   --  One regression: counted, and a failure if it does not hold.
+   procedure Regression (Holds : Boolean; Name, What : String) is
+   begin
+      Regressions_Tried := Regressions_Tried + 1;
+      if Holds then
+         Regressions_Passed := Regressions_Passed + 1;
+      else
+         Fail (Name, What);
+      end if;
+   end Regression;
+
+   --  A column in no row whose objective runs away along it, beside u + v = 1 over u, v >= 0.
+   --  Presolve removes the column, the reduced solve is Optimal, and Restore must report
+   --  Dual_Infeasible with the direction in Primal (Sign on the column, zero elsewhere), not
+   --  the restored feasible point. Sign +1: min -x over x >= 0. Sign -1: min x over x <= 0.
+   procedure Recession_Regression (Name : String; Sign : Real) is
+      Params : constant Pdhg_Params :=
+        (Eps_Abs => 1.0e-9, Eps_Rel => 1.0e-9, Max_Iterations => 100_000, others => <>);
+      P : constant LP :=
+        (N => 3, M => 1, Nnz => 2,
+         Objective => [-Sign, 0.0, 0.0],
+         Offset => 0.0,
+         A => (Rows => 1, Cols => 3, Nnz => 2, Row_Ptr => [0 => 0, 1 => 2],
+               Col_Idx => [2, 3], Values => [1.0, 1.0]),
+         Rhs => [1.0],
+         Num_Eq => 1,
+         Lower => [(if Sign > 0.0 then Fin (0.0) else Minus_Infinity), Fin (0.0), Fin (0.0)],
+         Upper => [(if Sign > 0.0 then Plus_Infinity else Fin (0.0)), Plus_Infinity,
+                   Plus_Infinity]);
+      R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+   begin
+      Regression (R.Ok and then not R.Proven_Infeasible and then R.Unbounded_If_Feasible,
+                  Name, "presolve did not flag the problem unbounded if feasible");
+      if not (R.Ok and then not R.Proven_Infeasible) then
+         return;
+      end if;
+      declare
+         Red : Solution (R.RN, R.RM);
+         S   : Solution (P.N, P.M);
+         Kd  : Real_Array (1 .. P.M);
+         Kd_Ok : Boolean;
+      begin
+         Solve (R.Reduced, Params, Red);
+         Prima.Presolve.Restore (P, R, Red, S);
+         Regression (S.Status = Dual_Infeasible, Name,
+                     "restored status is " & Status_Name (S.Status));
+         Regression (S.Primal = [Sign, 0.0, 0.0], Name,
+                     "restored primal is (" & Img (S.Primal (1)) & "," & Img (S.Primal (2))
+                     & "," & Img (S.Primal (3)) & "), not the recession direction ("
+                     & Img (Sign) & ", 0, 0)");
+         --  And the direction is a certificate: the recession test accepts it.
+         Multiply (P.A, S.Primal, Kd, Kd_Ok);
+         declare
+            V : constant Prima.Certificates.Violation :=
+              Prima.Certificates.Dual_Infeasibility (P, S.Primal, Kd);
+         begin
+            Regression (Kd_Ok and then V.Exists
+                        and then V.Value <= Params.Infeasibility_Tolerance,
+                        Name, "restored primal is not an unboundedness certificate");
+         end;
+      end;
+   end Recession_Regression;
+
+   procedure Regressions is
+      Top : constant Real := Big;
+   begin
+      Recession_Regression ("regression recession upwards", 1.0);
+      Recession_Regression ("regression recession downwards", -1.0);
+
+      --  Duplicate entries whose sum leaves the range of Real: rejected, not accepted with a
+      --  wrong value. (Rust's test uses 1e308 twice, whose sum is infinite; here an entry is
+      --  at most Big, and Big + Big is the nearest equivalent.)
+      declare
+         B : constant Matrix := From_Triplets (1, 1, [1, 1], [1, 1], [Top, Top]);
+      begin
+         Regression (not Valid (B), "regression duplicate overflow",
+                     "From_Triplets accepted duplicates that sum beyond Big");
+      end;
+      --  The same below zero, and among other entries of a larger matrix.
+      declare
+         B : constant Matrix :=
+           From_Triplets (2, 2, [2, 1, 2, 2], [2, 1, 1, 2], [-Top, 1.0, 2.0, -1.0e140]);
+      begin
+         Regression (not Valid (B), "regression duplicate overflow, negative",
+                     "From_Triplets accepted duplicates that sum beyond -Big");
+      end;
+      --  A sum of duplicates inside the range is still merged.
+      declare
+         B : constant Matrix := From_Triplets (1, 1, [1, 1], [1, 1], [Top, -Top / 2.0]);
+      begin
+         Regression (Valid (B) and then B.Nnz = 1
+                     and then Same_Bits (B.Values (1), Top - Top / 2.0),
+                     "regression duplicate merge",
+                     "From_Triplets did not merge duplicates with a sum in range");
+      end;
+
+      --  One row whose pointers end at 0 while one entry is supplied: that entry would be
+      --  dropped. Not a valid problem, so no operation of the port accepts it.
+      declare
+         P : constant LP :=
+           (N => 1, M => 1, Nnz => 1,
+            Objective => [1.0], Offset => 0.0,
+            A => (Rows => 1, Cols => 1, Nnz => 1, Row_Ptr => [0 => 0, 1 => 0],
+                  Col_Idx => [1], Values => [2.0]),
+            Rhs => [1.0], Num_Eq => 0,
+            Lower => [Fin (0.0)], Upper => [Plus_Infinity]);
+         Full : LP := P;
+      begin
+         Regression (not Valid (P.A) and then not Valid (P), "regression short row pointers",
+                     "row pointers that stop short of the entries were accepted");
+         --  With the pointer at the entry, the same problem is valid.
+         Full.A.Row_Ptr (1) := 1;
+         Regression (Valid (Full), "regression short row pointers",
+                     "the same problem with complete row pointers was rejected");
+      end;
+   end Regressions;
+
    procedure Run_Parsed (Name : String; D : JV);
 
    procedure Run_Fixture (Path, Name : String) is
@@ -503,6 +627,10 @@ begin
       Run_Fixture (Ada.Directories.Compose (Dir, Name), Ada.Directories.Base_Name (Name));
    end loop;
 
+   Regressions;
+
+   --  The regressions first, so that the fixture summary keeps its place at the end.
+   Put_Line ("regressions:" & Regressions_Passed'Image & " of" & Regressions_Tried'Image);
    Put_Line ("fixtures:" & Names.Length'Image);
    for S in Section loop
       Put_Line ("  " & S'Image & ":" & Passed (S)'Image & " of" & Tried (S)'Image);
@@ -511,6 +639,9 @@ begin
    Put_Line ("  presolve solves that fell back to the original:" & Fell_Back'Image);
    Put_Line ("  skipped: float32 and mixed (single-precision kernels and mixed precision are"
              & " not ported)");
+   if Regressions_Tried = 0 then
+      Fail ("suite", "no regression check ran");
+   end if;
    if Names.Is_Empty or else Fell_Back = 0 then
       Fail ("suite", "no fixtures, or no fixture took the presolve fallback");
    end if;

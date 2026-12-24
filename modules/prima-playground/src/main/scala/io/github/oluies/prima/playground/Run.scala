@@ -136,6 +136,31 @@ object Run:
     }
     points.filter(_.iterations > 0).distinctBy(_.iterations)
 
+  /** The convergence trace of the solve `s` reports, and a note when the fallback ran.
+    *
+    * One solve cannot pass its own limit, so a count above it means `PresolveResult.solve` ran
+    * the original after the presolved solve ran out. Which answer it kept decides which path
+    * the trace follows: the original's if that one was conclusive (`s` is then the original's
+    * solve, its count the sum of both), the presolved one's otherwise. Either way the curve ends
+    * on the answer shown, counted in its own solve's iterations.
+    */
+  def traceOf(problem: LpProblem, settings: Settings, s: LpSolution): (IndexedSeq[TracePoint], Option[String]) =
+    val limit    = settings.lp.maxIterations
+    val fellBack = settings.presolve && s.iterations > limit
+    if !fellBack then ((trace(problem, settings, s.iterations) :+ point(s)).distinctBy(_.iterations), None)
+    else if s.status.isConclusive then
+      val own = s.iterations - limit
+      val original = settings.copy(presolve = false)
+      (
+        (trace(problem, original, own) :+ point(s).copy(iterations = own)).distinctBy(_.iterations),
+        Some(s"the presolved solve hit its limit of $limit; the original was solved after it, in $own"),
+      )
+    else
+      (
+        (trace(problem, settings, limit) :+ point(s).copy(iterations = limit)).distinctBy(_.iterations),
+        Some(s"the presolved solve hit its limit of $limit, and so did the original; the presolved answer is shown"),
+      )
+
   private def point(s: LpSolution): TracePoint =
     TracePoint(s.iterations, s.kkt.primalResidualNorm, s.kkt.dualResidualNorm, s.kkt.absoluteGap)
 
@@ -143,13 +168,7 @@ object Run:
     val problem = instance.problem
     val s       = lp(problem, settings.lp, settings.presolve, fallback = true)
     val millis  = System.currentTimeMillis() - started
-    // One solve cannot pass its own limit, so a count above it means the presolved solve ran
-    // out and the original was solved after it. The trace then follows the original's path.
-    val fellBack = settings.presolve && s.iterations > settings.lp.maxIterations
-    val traced   = if fellBack then settings.copy(presolve = false) else settings
-    val history =
-      if fellBack then trace(problem, traced, s.iterations - settings.lp.maxIterations)
-      else (trace(problem, traced, s.iterations) :+ point(s)).distinctBy(_.iterations)
+    val (history, fallback) = traceOf(problem, settings, s)
     val duals   = instance.translation.originalDuals(s.dual)
     val optimal = s.status == SolveStatus.Optimal
     Outcome(
@@ -167,9 +186,7 @@ object Run:
         "dual residual"     -> sci(s.kkt.dualResidualNorm),
         "duality gap"       -> sci(s.kkt.absoluteGap),
         "dual objective"    -> num(s.dualObjectiveValue),
-      ) ++ presolveFact(problem, settings) ++ Option.when(fellBack)(
-        "fallback" -> "the presolved solve hit its limit; the original was solved after it"
-      ),
+      ) ++ presolveFact(problem, settings) ++ fallback.map("fallback" -> _),
       variables = variables(instance, s.primal, Some(s.reducedCosts)),
       constraints = constraints(instance, s.primal, Some(duals)),
       trace = history,

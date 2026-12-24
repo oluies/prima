@@ -1,0 +1,9 @@
+# Alire's working state and generated configuration, and build output.
+/alire/
+/config/
+/obj/
+/lib/
+/tests/alire/
+/tests/config/
+/tests/obj/
+/tests/bin/

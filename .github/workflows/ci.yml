@@ -526,6 +526,61 @@ jobs:
           make tidy-check
           make cppcheck
 
+  # The SPARK port in `ada/`: built with warnings as errors, proved free of run-time errors by
+  # gnatprove (SPARK Silver), and held to the same fixtures as the Rust port. Three steps, not
+  # one, so a failure says which of the three it is.
+  #
+  # The toolchain is pinned to the versions the proofs were last run with. A newer gnatprove can
+  # prove more or fewer checks within the same prover budget, and a proof that stops going
+  # through should arrive as a deliberate change to these pins, not as a red build on an
+  # unrelated pull request. (`gnatprove` itself is a dependency in `ada/alire.toml`.)
+  #
+  # The proofs are the slow part: about two CPU-hours, so most of an hour on a hosted runner.
+  # Their budget is a step count (see `ada/prima_spark.gpr`), which a slow runner cannot
+  # exhaust early the way it can a timeout.
+  spark:
+    name: SPARK core, proved and against the shared fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: alire-project/setup-alire@v6
+        with:
+          toolchain: gnat_native=15.3.1 gprbuild=26.0.1
+
+      - name: Build
+        working-directory: ada
+        run: |
+          set -euo pipefail
+          alr --non-interactive build
+
+      # The project file carries the proof switches (level 2's provers, a step budget, unproved
+      # checks and flow warnings as errors), so this is the same command as `ada/README.md`
+      # gives. The summary table goes to the job summary, where a reviewer can see that nothing
+      # is unproved or justified without opening the log.
+      - name: Prove
+        working-directory: ada
+        run: |
+          set -euo pipefail
+          alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0
+          {
+            echo '```'
+            sed -n '/^-----/,/^Total/p' obj/gnatprove/gnatprove.out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # As for the Rust and sbt jobs, a run that checked nothing must not pass: the program
+      # fails on an empty fixture directory, and on fixtures none of which exercise the
+      # presolve fallback.
+      - name: Conformance against fixtures/lp
+        working-directory: ada/tests
+        run: |
+          set -euo pipefail
+          alr --non-interactive build
+          ./bin/conformance ../../fixtures/lp | tee conformance.log
+          tail -n 12 conformance.log >> "$GITHUB_STEP_SUMMARY"
+
   python:
     name: Python bindings (Python ${{ matrix.python }})
     runs-on: ubuntu-latest

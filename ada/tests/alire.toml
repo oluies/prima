@@ -1,0 +1,14 @@
+name = "prima_spark_tests"
+description = "Conformance tests of the SPARK port against the shared fixtures"
+version = "0.1.0-dev"
+licenses = "Apache-2.0"
+maintainers-logins = ["oluies"]
+executables = ["conformance"]
+project-files = ["prima_spark_tests.gpr"]
+
+[[depends-on]]
+prima_spark = "*"
+gnatcoll = "^26.0.0"
+
+[[pins]]
+prima_spark = { path = ".." }

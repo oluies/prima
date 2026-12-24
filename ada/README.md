@@ -62,8 +62,11 @@ Bit-for-bit agreement needs the same operations in the same order, rounded the s
   rounds once where Java and Rust round twice. `-fno-fast-math` (GCC's default, stated so it
   cannot be lost) forbids reassociating sums. Both are in `prima_spark.gpr`, and the fixtures
   confirm them: every fixture's PDHG path, primal, dual and reduced costs agree to the bit.
-  `-gnata` and `-gnateF` also keep the contracts and floating-point overflow checks on at run
-  time, so the fixture run exercises them as well.
+  `-gnateF` keeps the floating-point overflow checks on at run time, with the other run-time
+  checks. The contracts and loop invariants are proved, and are not executed unless the build
+  is given `-XPRIMA_SPARK_ASSERTIONS=on`: executing them made a solve about twelve times
+  slower. `-gnatn` inlines the checked arithmetic of `Prima.Arith` across packages, which
+  `pragma Inline` alone does not.
 - `pow` is fdlibm's `e_pow.c`, the algorithm of `StrictMath.pow` and of the Rust `libm`
   crate. In a one-off check against `libm::pow` it agreed on 50,000 inputs, including
   `t ** -0.3` and `t ** -0.6` for every t up to 5,000. `hypot` uses only correctly rounded
@@ -151,7 +154,13 @@ alr exec -- gnatprove -P prima_spark.gpr -j0  # the proofs
 cd tests
 alr build
 ./bin/conformance ../../fixtures/lp           # the fixtures
+
+alr build -- -XPRIMA_SPARK_ASSERTIONS=on      # the tests and the library, with contracts,
+./bin/conformance ../../fixtures/lp           # invariants and the two assumed facts executing
 ```
+
+The switch belongs on the build of a program, as here: it rebuilds the library with assertions
+on, and they execute when that program runs. A later `alr build` without it rebuilds without.
 
 The conformance program makes, for every fixture, the checks
 `../rust/prima-core/tests/conformance.rs` makes of the core:

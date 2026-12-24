@@ -8,13 +8,35 @@ project Prima_Spark is
    for Library_Dir use "lib";
    for Create_Missing_Dirs use "True";
 
+   --  Whether the contracts and loop invariants are also executed. Off by default: gnatprove
+   --  proves every one of them, so at run time they only cost time, and a great deal of it --
+   --  with them on, 30,000 iterations of TIMES demo12 took 100 s of CPU against 8 s without.
+   --  `-XPRIMA_SPARK_ASSERTIONS=on` turns them back on, for debugging a change before it is
+   --  proved.
+   type On_Off is ("on", "off");
+   Assertions : On_Off := external ("PRIMA_SPARK_ASSERTIONS", "off");
+
+   Assertion_Switches := ();
+   case Assertions is
+      when "on"  => Assertion_Switches := ("-gnata");
+      when "off" => null;
+   end case;
+
    package Compiler is
       --  -ffp-contract=off: never fuse a*b+c into one FMA, which rounds once where the Scala
       --  and Rust ports round twice. -fno-fast-math and the absence of -O3 vectorisation keep
       --  every floating-point operation in source order. -gnatwae: warnings are errors.
+      --
+      --  -gnatn: inline across packages. `Prima.Arith.Add` and `Store` carry every
+      --  floating-point addition of the solver and are marked `pragma Inline`, which GNAT
+      --  honours between units only with this switch; without it they were 60% of a solve.
+      --  Inlining moves no floating-point operation, and the fixtures confirm it.
+      --
+      --  The run-time checks stay on (no -gnatp), -gnateF among them: the proof covers the
+      --  library, not a caller outside SPARK that breaks a precondition.
       for Default_Switches ("Ada") use
-        ("-O2", "-gnat2022", "-gnatwa", "-gnatwe", "-gnatyM100", "-gnata",
-         "-ffp-contract=off", "-fno-fast-math", "-gnateF");
+        ("-O2", "-gnatn", "-gnat2022", "-gnatwa", "-gnatwe", "-gnatyM100",
+         "-ffp-contract=off", "-fno-fast-math", "-gnateF") & Assertion_Switches;
    end Compiler;
 
    --  SPARK Silver: absence of run-time errors. Level 2 chooses the provers (cvc5, z3,

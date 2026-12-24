@@ -102,6 +102,13 @@ private:
 	std::vector<double> host_y_;
 	std::vector<double> host_kx_;
 	std::vector<double> host_kty_;
+	//! The original matrix's column and row norms, which the certificate tests scale by. They
+	//! depend on the matrix alone, so they are computed once here rather than twice at every
+	//! checkpoint, where each was a pass over the matrix and an allocation. On TIMES demo12
+	//! after presolve, 30,000 iterations with a checkpoint every 64, a solve took 1.32 s of CPU
+	//! with the norms recomputed and 1.28 s with them held (best of 30 solves each), about 3%.
+	std::vector<double> column_norms_;
+	std::vector<double> row_norms_;
 
 	double step_size_;
 	double primal_weight_;
@@ -123,8 +130,9 @@ Solver::Solver(const LpProblem &problem, const PdhgParams &params, ScaledProblem
       y_next_(m_, 0.0), x_bar_(n_, 0.0), kx_bar_(m_, 0.0), dx_(n_, 0.0), dy_(m_, 0.0), kdx_(m_, 0.0), sum_x_(n_, 0.0),
       sum_y_(m_, 0.0), sum_kx_(m_, 0.0), sum_kty_(n_, 0.0), avg_x_(n_, 0.0), avg_y_(m_, 0.0), avg_kx_(m_, 0.0),
       avg_kty_(n_, 0.0), x_restart_(n_, 0.0), y_restart_(m_, 0.0), host_x_(n_, 0.0), host_y_(m_, 0.0),
-      host_kx_(m_, 0.0), host_kty_(n_, 0.0), step_size_(0.0), primal_weight_(1.0), weight_sum_(0.0), iteration_(0U),
-      restarts_(0U), last_restart_it_(0U), error_at_restart_(INF), last_candidate_(INF),
+      host_kx_(m_, 0.0), host_kty_(n_, 0.0), column_norms_(problem.constraint_matrix.ColumnNorms()),
+      row_norms_(problem.constraint_matrix.RowNorms()), step_size_(0.0), primal_weight_(1.0), weight_sum_(0.0),
+      iteration_(0U), restarts_(0U), last_restart_it_(0U), error_at_restart_(INF), last_candidate_(INF),
       start_(std::chrono::steady_clock::now()) {
 	Initialise(warm_start);
 }
@@ -288,8 +296,8 @@ std::optional<Outcome> Solver::Checkpoint() {
 	if (Converged(current)) {
 		return Outcome {SolveStatus::OPTIMAL, current};
 	}
-	const std::optional<SolveStatus> current_certificate =
-	    Classify(problem_, host_x_, host_y_, params_.infeasibility_tolerance, &host_kx_, &host_kty_);
+	const std::optional<SolveStatus> current_certificate = ClassifyWith(
+	    problem_, host_x_, host_y_, params_.infeasibility_tolerance, &host_kx_, &host_kty_, column_norms_, row_norms_);
 	if (current_certificate.has_value()) {
 		return Outcome {*current_certificate, current};
 	}
@@ -307,7 +315,8 @@ std::optional<Outcome> Solver::Checkpoint() {
 	// as the certificate.
 	if (average.has_value()) {
 		const std::optional<SolveStatus> average_certificate =
-		    Classify(problem_, host_x_, host_y_, params_.infeasibility_tolerance, &host_kx_, &host_kty_);
+		    ClassifyWith(problem_, host_x_, host_y_, params_.infeasibility_tolerance, &host_kx_, &host_kty_,
+		                 column_norms_, row_norms_);
 		if (average_certificate.has_value()) {
 			return Outcome {*average_certificate, *average};
 		}

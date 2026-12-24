@@ -11,6 +11,10 @@ and a modelling layer on top. Written in Scala 3 for the JVM and Scala.js, with 
 bindings ([`rust/prima-py`](rust/prima-py/)) and a WebAssembly build for JavaScript
 ([`rust/prima-wasm`](rust/prima-wasm/js/)), both published as `prima-lp`.
 
+The LP core is also ported to C++17 ([`cpp/`](cpp/)) and to SPARK Ada ([`ada/`](ada/)), each
+held to the same answers, and [`lean/`](lean/) has Lean 4 proofs about the checks the solver
+reports its statuses from. [Implementations](#implementations) says what each one covers.
+
 Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA to Scala, and was
 moved here with its git history. Its packages, `org.noaidi.prima` and `org.noaidi.model` there,
 are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching the Maven group.
@@ -170,14 +174,43 @@ tests actually ran.
 - **TIMES demo12**, an IEA-ETSAP energy-system model of 3,233 rows: the objective against the
   value HiGHS and GAMS/CPLEX agree on, and the dual against the original problem through presolve.
   The model data is CC BY 4.0; see `modules/prima-validation/src/test/resources/times/demo12/`.
-- **Lean 4 and Mathlib** (`lean/`): proofs that the certificate and KKT checks imply the status
-  Prima reports, and an exact rational re-check of the shared fixtures' answers.
-  `lean/README.md` says what is proved and what is not.
+- **Lean 4 and Mathlib** (`lean/`): proofs about the certificate and KKT checks, and an exact
+  rational re-check of the answers and certificates in the shared fixtures. A check that holds
+  exactly implies its status: infeasible, unbounded (given a feasible point) or optimal. At the
+  tolerance Prima accepts, a Farkas certificate proves less: that no feasible point lies within
+  an explicit radius, not that none exists. The proofs are about the mathematics of the checks,
+  not about any implementation's code or its floating point. `lean/README.md` says what is
+  proved and what is not.
+- **Each other**: the Rust, C++ and SPARK ports, and the Python and JavaScript bindings, against
+  the fixtures Scala exports; see [Implementations](#implementations).
 
 Large TIMES models expose a known weakness of PDLP-family solvers: their objective is a single
 variable defined by a chain of equality rows, which leaves the method almost no cost signal.
 Substituting that chain away moves the costs onto the columns that incur them, and turns a
 diverging solve into a converging one. Doing that inside presolve is planned work.
+
+## Implementations
+
+Scala is the reference. It exports `fixtures/`: problems in canonical form with the answers it
+reaches, and every other implementation is tested against those files.
+
+| | Where | Covers | Against the fixtures | Published |
+| --- | --- | --- | --- | --- |
+| Scala 3 | `modules/` | everything | writes them | Maven Central, JVM and Scala.js |
+| Rust | `rust/prima-core` | everything | bit for bit, same iterations and restarts | crates.io |
+| Python | `rust/prima-py` | bindings over Rust | Scala's exact bits | PyPI |
+| JavaScript | `rust/prima-wasm` | Rust as WebAssembly | Scala's exact bits | npm |
+| C++17 | `cpp/` | LP core and MPS reader | bit for bit | no |
+| SPARK Ada | `ada/` | LP core | bit for bit | no |
+| Lean 4 | `lean/` | proofs, and an exact re-check | checks Scala's answers | no |
+
+"LP core" is the sparse matrix, the LP problem, scaling, restarted PDHG, KKT evaluation, the
+infeasibility certificates and presolve. The C++ and SPARK ports leave out mixed precision, the
+SIMD kernels, branch-and-bound and the modelling layer, and SPARK also the MPS reader, warm
+starts, time limits and cancellation.
+
+Bit for bit is checked where the fixtures record vectors, which is for optimal solves. For
+infeasible and unbounded ones the ports are held to Scala's status, iterations and restarts.
 
 ## Rust
 
@@ -207,10 +240,11 @@ were taken), imported as `prima_lp`; the directory keeps its name. Its documenta
 held to the same fixtures: the sparse matrix, `LpProblem` and its builder, KKT evaluation, the
 certificates, scaling, restarted PDHG on float64, presolve with postsolve, and the MPS reader.
 On every fixture it takes Scala's path and reaches Scala's answer bit for bit. It builds with
-DuckDB 2.0's tooling (CMake settings, Makefile targets, clang-format 11.0.1, Catch2) and is
-written to MISRA C++:2023, checked with clang-tidy, cppcheck and the sanitizers;
-[`cpp/MISRA.md`](cpp/MISRA.md) records rule by rule what that covers and what it does not.
-`cpp/README.md` has the details.
+DuckDB 2.0's tooling (CMake settings, Makefile targets, clang-format 11.0.1, Catch2). It is
+written with MISRA C++:2023 in view and checked with clang-tidy, cppcheck and the sanitizers,
+which cover part of that standard; this is not a certified compliance claim.
+[`cpp/MISRA.md`](cpp/MISRA.md) records rule by rule what is checked, what was reviewed by hand
+and where the code deviates. `cpp/README.md` has the details.
 
 ```bash
 cd cpp && make && build/release/test/run
@@ -220,9 +254,27 @@ cd cpp && make && build/release/test/run
 
 `ada/` ports the core to SPARK Ada: the sparse matrix, the LP, scaling, KKT evaluation, the
 certificates, restarted PDHG and presolve. gnatprove proves it free of run-time errors (SPARK
-Silver), and it is held to the same fixtures as the Rust port, bit for bit. `ada/README.md`
-says what is proved, what is assumed, and where it departs from Scala to make the proofs go
-through.
+Silver: 1,765 checks, none unproved), and it is held to the same fixtures as the Rust port, bit
+for bit. That is a proof that the code cannot overflow, index out of range or divide by zero,
+not that it computes the right answer; the fixtures are the evidence for that. `ada/README.md`
+says what is proved, the one assumption and the one body outside SPARK, and where it departs
+from Scala to make the proofs go through. The fixes #34 made to the other cores are not
+in it yet; no fixture exercises them.
+
+```bash
+cd ada && alr build && alr exec -- gnatprove -P prima_spark.gpr -j0   # the proofs take minutes
+cd tests && alr build && ./bin/conformance ../../fixtures/lp
+```
+
+## Lean
+
+`lean/` is a Lake project on Lean 4 and Mathlib. `PrimaProofs/` holds the theorems; `fixturecheck`
+re-verifies every fixture's answer and certificate in exact rational arithmetic and exits
+non-zero on a failure.
+
+```bash
+cd lean && lake exe cache get && lake build && lake exe fixturecheck
+```
 
 ## Python
 
@@ -267,15 +319,17 @@ for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install
 
 ## Contributing
 
-`main` is protected: changes arrive as pull requests, and the CI checks -- the source checks,
-the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job on 3.10
-and 3.15, and the JavaScript job on Node 20 and 26 -- have to pass before one merges. The JDK 28 early-access leg reports without gating.
+`main` is protected: changes arrive as pull requests, and the required CI checks -- the source
+checks, the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job
+on 3.10 and 3.15, and the JavaScript job on Node 20 and 26 -- have to pass before one merges. The
+JDK 28 early-access leg reports without gating. The C++, SPARK and Lean jobs run on every pull
+request too but are not yet required checks; the SPARK proofs take about 40 minutes.
 
 ## Releasing
 
-A `vX.Y.Z` tag on `main` runs `release.yml`, `release-python.yml` and `release-npm.yml`, which
-publish to Maven Central, PyPI and npm. PyPI and npm use trusted publishing, so no token is
-stored for them. [RELEASING.md](RELEASING.md) covers the one-time setup for each registry and
+A `vX.Y.Z` tag on `main` runs `release.yml`, `release-python.yml`, `release-npm.yml` and
+`release-crates.yml`, which publish to Maven Central, PyPI, npm and crates.io. PyPI, npm and
+crates.io use trusted publishing, so no token is stored for them. [RELEASING.md](RELEASING.md) covers the one-time setup for each registry and
 the steps for each release.
 
 ## Licence

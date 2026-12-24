@@ -9,6 +9,7 @@
 
 #include "catch.hpp"
 #include "fixtures.hpp"
+#include "kernels.hpp"
 
 using prima_test::Bits;
 
@@ -693,4 +694,44 @@ TEST_CASE("only presolve makes a PresolveResult", "[presolve]") {
 	// A result presolve made is still an ordinary value.
 	CHECK(std::is_copy_constructible<prima::PresolveResult>::value);
 	CHECK(std::is_move_constructible<prima::PresolveResult>::value);
+}
+
+namespace {
+//! A deterministic sequence spread over several magnitudes and both signs, as the Rust
+//! kernel tests generate theirs.
+std::vector<double> MixedValues(std::size_t n, std::uint64_t seed) {
+	std::vector<double> out;
+	out.reserve(n);
+	std::uint64_t state = seed;
+	for (std::size_t i = 0U; i < n; i++) {
+		state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+		const double u = static_cast<double>(state >> 11U) / 9007199254740992.0;
+		out.push_back((u - 0.5) * std::pow(10.0, static_cast<double>(state % 7U) - 3.0));
+	}
+	return out;
+}
+} // namespace
+
+TEST_CASE("the fused reduction is the two separate ones to the bit", "[kernels]") {
+	// Mixed signs and magnitudes, so a sum added in any other order, or one accumulator fed
+	// the other's terms, shows in the last bits; every length, the empty one included.
+	for (const std::size_t n : {0U, 1U, 2U, 3U, 7U, 8U, 9U, 64U, 1000U, 1001U}) {
+		const std::vector<double> x = MixedValues(n, 7U + n);
+		const std::vector<double> y = MixedValues(n, 31U + n);
+		const prima::kernels::NormAndDot both = prima::kernels::SquaredNormAndDot(x, y);
+		CAPTURE(n);
+		CHECK(Bits(both.squared_norm) == Bits(prima::kernels::SquaredNorm(x)));
+		CHECK(Bits(both.dot) == Bits(prima::kernels::Dot(x, y)));
+	}
+	// And not vacuously: here the two sums differ from each other, and the norm from the same
+	// terms added in reverse, so the comparisons above can fail.
+	const std::vector<double> x = MixedValues(1000U, 1007U);
+	const std::vector<double> y = MixedValues(1000U, 1031U);
+	const prima::kernels::NormAndDot both = prima::kernels::SquaredNormAndDot(x, y);
+	CHECK(Bits(both.squared_norm) != Bits(both.dot));
+	double reversed = 0.0;
+	for (std::size_t i = x.size(); i > 0U; i--) {
+		reversed += x[i - 1U] * x[i - 1U];
+	}
+	CHECK(Bits(both.squared_norm) != Bits(reversed));
 }

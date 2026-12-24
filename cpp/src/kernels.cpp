@@ -59,6 +59,17 @@ double SquaredNorm(const std::vector<double> &x) {
 	return s;
 }
 
+NormAndDot SquaredNormAndDot(const std::vector<double> &x, const std::vector<double> &y) {
+	Require(x.size() == y.size(), "SquaredNormAndDot: length mismatch");
+	double sq = 0.0;
+	double xy = 0.0;
+	for (std::size_t i = 0U; i < x.size(); i++) {
+		sq += x[i] * x[i];
+		xy += x[i] * y[i];
+	}
+	return NormAndDot {sq, xy};
+}
+
 void PrimalStep(const std::vector<double> &x, const std::vector<double> &kty, const std::vector<double> &cost,
                 const std::vector<double> &lower, const std::vector<double> &upper, double tau,
                 std::vector<double> &out) {

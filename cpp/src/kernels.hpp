@@ -34,6 +34,26 @@ void AxpbyInto(double alpha, const std::vector<double> &x, double beta, std::vec
 void ScaleInto(double alpha, const std::vector<double> &x, std::vector<double> &out);
 [[nodiscard]] double Dot(const std::vector<double> &x, const std::vector<double> &y);
 [[nodiscard]] double SquaredNorm(const std::vector<double> &x);
+
+//! What SquaredNormAndDot returns.
+struct NormAndDot {
+	double squared_norm;
+	double dot;
+};
+
+//! SquaredNorm(x) and Dot(x, y) in one pass, each to the bit what the separate function
+//! returns: the two sums are independent, each has its own accumulator, and each adds its
+//! terms in the separate function's order. Only the loop is shared.
+//!
+//! A strict left-to-right sum is one dependency chain, so it costs a floating-point add's
+//! latency per element and the compiler may not reorder it; two chains in one loop overlap and
+//! take about the time of one. The gain is small, because the sums are a small part of a solve,
+//! and here it was not cleanly measurable: on TIMES demo12 after presolve (4,469 columns, 2,825
+//! rows; 30,000 iterations; the best CPU time of 50 solves of each build, on an Apple M5 Pro) a
+//! solve took 1.38 s before and 1.31 s after with the library as CMake builds it, and 1.35 s
+//! both before and after with the same sources compiled in one command -- a difference of the
+//! size that relinking alone makes. Solver::Step is the caller.
+[[nodiscard]] NormAndDot SquaredNormAndDot(const std::vector<double> &x, const std::vector<double> &y);
 //! out = clamp(x - tau (c - K' y), lower, upper)
 void PrimalStep(const std::vector<double> &x, const std::vector<double> &kty, const std::vector<double> &cost,
                 const std::vector<double> &lower, const std::vector<double> &upper, double tau,

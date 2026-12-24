@@ -246,6 +246,30 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       i += 1
     sum
 
+  def squaredNormAndDot(x: Array[Double], y: Array[Double], out: Array[Double]): Unit =
+    // The same lane-wise partial sums as `squaredNorm` and `dot`, reduced the
+    // same way and finished with the same scalar tail, so each result is the
+    // one the separate kernel gives on this machine. One pass reads `x` once.
+    val n     = x.length
+    val bound = species.loopBound(n)
+    var accSq = DoubleVector.zero(species)
+    var accXy = DoubleVector.zero(species)
+    var i     = 0
+    while i < bound do
+      val vx = DoubleVector.fromArray(species, x, i)
+      val vy = DoubleVector.fromArray(species, y, i)
+      accSq = accSq.add(vx.mul(vx))
+      accXy = accXy.add(vx.mul(vy))
+      i += species.length
+    var sq = accSq.reduceLanes(VectorOperators.ADD)
+    var xy = accXy.reduceLanes(VectorOperators.ADD)
+    while i < n do
+      sq += x(i) * x(i)
+      xy += x(i) * y(i)
+      i += 1
+    out(0) = sq
+    out(1) = xy
+
   def primalStep(
       x: Array[Double],
       ktY: Array[Double],

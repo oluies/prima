@@ -91,6 +91,31 @@ trait Kernels extends AutoCloseable:
     */
   def squaredNorm(x: Vec): Double
 
+  /** Both reductions the step-size rule takes over the dual movement, in one
+    * pass: `out(0) := squaredNorm(x)` and `out(1) := dot(x, y)`.
+    *
+    * Each result is exactly what the separate kernel returns, bit for bit: the
+    * two sums are independent, each has its own accumulator, and each adds its
+    * terms in the order the separate kernel does. Only the loop is shared.
+    *
+    * That is the whole reason it exists. A strict left-to-right sum is one
+    * dependency chain -- every addition waits for the one before it -- so a
+    * reduction costs the latency of a floating-point add per element however
+    * wide the machine is, and no compiler may reorder it. Two such chains do
+    * not wait for each other, so run in one loop they take about the time of
+    * one.
+    *
+    * The gain is small, because the sums are a small part of a solve. On TIMES
+    * demo12 after presolve (4,469 columns, 2,825 rows; 30,000 iterations; the
+    * best CPU time of six solves in one JVM, three runs each of the build
+    * before and after, on an Apple M5 Pro) a solve took 1.64 s before and
+    * 1.59 s after, about 3%. `Pdhg.step` is the caller.
+    *
+    * `out` needs two elements and is written, not returned, so the inner loop
+    * allocates nothing on any backend.
+    */
+  def squaredNormAndDot(x: Vec, y: Vec, out: Array[Double]): Unit
+
   // -- fused PDHG steps -----------------------------------------------------
 
   /** The primal half-step, projected onto the variable box:

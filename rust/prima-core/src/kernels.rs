@@ -39,6 +39,20 @@ pub trait Kernels {
     fn scale(&self, alpha: f64, x: &[f64], out: &mut [f64]);
     fn dot(&self, x: &[f64], y: &[f64]) -> f64;
     fn squared_norm(&self, x: &[f64]) -> f64;
+    /// `(squared_norm(x), dot(x, y))` in one pass, each to the bit what the separate kernel
+    /// returns: the two sums are independent, each has its own accumulator, and each adds its
+    /// terms in the separate kernel's order. Only the loop is shared.
+    ///
+    /// A strict left-to-right sum is one dependency chain, so it costs a floating-point add's
+    /// latency per element and no compiler may reorder it; two chains in one loop overlap and
+    /// take about the time of one. The gain is small, because the sums are a small part of a
+    /// solve: on TIMES demo12 after presolve (4,469 columns, 2,825 rows; 30,000 iterations; the
+    /// best CPU time of 40 solves of each build, on an Apple M5 Pro) a solve took 1.50 s before
+    /// and 1.44 s after, about 4%. [`crate::pdhg`]'s step is the caller.
+    ///
+    /// # Panics
+    /// When the lengths differ.
+    fn squared_norm_and_dot(&self, x: &[f64], y: &[f64]) -> (f64, f64);
     /// `out = clamp(x - tau (c - K^T y), lower, upper)`.
     #[allow(clippy::too_many_arguments)]
     fn primal_step(
@@ -120,6 +134,16 @@ impl Kernels for F64Kernels {
             s += v * v;
         }
         s
+    }
+
+    fn squared_norm_and_dot(&self, x: &[f64], y: &[f64]) -> (f64, f64) {
+        assert_eq!(x.len(), y.len(), "squared_norm_and_dot: length mismatch");
+        let (mut sq, mut xy) = (0.0, 0.0);
+        for (a, b) in x.iter().zip(y) {
+            sq += a * a;
+            xy += a * b;
+        }
+        (sq, xy)
     }
 
     fn primal_step(
@@ -251,6 +275,17 @@ impl Kernels for F32Kernels {
             s += v * v;
         }
         s as f64
+    }
+
+    fn squared_norm_and_dot(&self, x: &[f64], y: &[f64]) -> (f64, f64) {
+        assert_eq!(x.len(), y.len(), "squared_norm_and_dot: length mismatch");
+        let (mut sq, mut xy) = (0.0f32, 0.0f32);
+        for (&a, &b) in x.iter().zip(y) {
+            let a = a as f32;
+            sq += a * a;
+            xy += a * b as f32;
+        }
+        (sq as f64, xy as f64)
     }
 
     fn primal_step(
@@ -399,6 +434,13 @@ impl<const LANES: usize> Kernels for SimdKernels<LANES> {
         Self::reduce(x, x)
     }
 
+    /// The same `LANES` partial sums for each, added in the same order, so each result is the
+    /// one the separate kernel gives. Not fused: these are already `LANES` chains each.
+    fn squared_norm_and_dot(&self, x: &[f64], y: &[f64]) -> (f64, f64) {
+        assert_eq!(x.len(), y.len(), "squared_norm_and_dot: length mismatch");
+        (Self::reduce(x, x), Self::reduce(x, y))
+    }
+
     /// Lane by lane in fixed-size chunks, so the compiler can widen it; per element it is
     /// exactly the scalar step and clamp, so the result is bit-identical.
     fn primal_step(
@@ -469,6 +511,46 @@ mod tests {
             k.axpby_into(0.25, &x, 1.0, &mut y2);
             assert_eq!(out.map(f64::to_bits), y2.map(f64::to_bits), "{}", k.name());
         }
+    }
+
+    /// The fused reduction is the two separate ones to the bit, on every backend and at every
+    /// length, the empty one included. Values of mixed sign and magnitude, so a sum added in
+    /// any other order, or one accumulator leaking into the other, shows in the last bits.
+    #[test]
+    fn the_fused_reduction_is_the_two_separate_ones_to_the_bit() {
+        let backends: [&dyn Kernels; 5] = [
+            &F64Kernels,
+            &F32Kernels,
+            &SimdKernels::<2>,
+            &SimdKernels::<4>,
+            &SimdKernels::<8>,
+        ];
+        for k in backends {
+            for n in [0, 1, 2, 3, 7, 8, 9, 64, 1000, 1001] {
+                let (x, y) = (values(n, 7 + n as u64), values(n, 31 + n as u64));
+                let (sq, xy) = k.squared_norm_and_dot(&x, &y);
+                let who = k.name();
+                assert_eq!(
+                    sq.to_bits(),
+                    k.squared_norm(&x).to_bits(),
+                    "{who} norm, n={n}"
+                );
+                assert_eq!(xy.to_bits(), k.dot(&x, &y).to_bits(), "{who} dot, n={n}");
+            }
+        }
+        // And not vacuously: on these values the two sums differ from each other and from a
+        // reversed sum, so the bit comparison above can fail.
+        let (x, y) = (values(1000, 7 + 1000), values(1000, 31 + 1000));
+        let (sq, xy) = F64Kernels.squared_norm_and_dot(&x, &y);
+        assert_ne!(sq.to_bits(), xy.to_bits());
+        let reversed: f64 = x.iter().rev().map(|v| v * v).sum();
+        assert_ne!(sq.to_bits(), reversed.to_bits());
+    }
+
+    #[test]
+    #[should_panic(expected = "length mismatch")]
+    fn the_fused_reduction_refuses_mismatched_lengths() {
+        let _ = F64Kernels.squared_norm_and_dot(&[1.0, 2.0], &[1.0]);
     }
 
     /// A deterministic sequence spread over several magnitudes and both signs.

@@ -128,6 +128,41 @@ abstract class KernelContractSuite(backendName: String) extends munit.FunSuite:
     }
   }
 
+  test(s"$backendName: squaredNormAndDot is squaredNorm and dot, each to the bit") {
+    withKernels { k =>
+      val small = k.upload(Array(1.0, 2.0, 3.0))
+      val other = k.upload(Array(4.0, -5.0, 6.0))
+      val out   = Array(Double.NaN, Double.NaN)
+      k.squaredNormAndDot(small, other, out)
+      assertEqualsDouble(out(0), 14.0, tol)
+      assertEqualsDouble(out(1), 12.0, tol)
+
+      // Exact, deliberately: the fused kernel promises the separate kernels'
+      // own bits, whatever order this backend sums in. Mixed signs and
+      // magnitudes, so a sum taken in another order, or one accumulator fed
+      // the other's terms, lands on different last bits; and lengths on both
+      // sides of a vector width, the empty one included.
+      Seq(0, 1, 2, 3, 4, 5, 7, 8, 9, 37, 200).foreach { n =>
+        val xs = Array.tabulate(n)(i => (if i % 3 == 0 then -1.0 else 1.0) * (0.1 + i) * math.pow(10.0, (i % 5) - 2))
+        val ys = Array.tabulate(n)(i => (if i % 4 == 1 then -1.0 else 1.0) * (0.7 + 0.3 * i) / (1.0 + i % 7))
+        val x  = k.upload(xs)
+        val y  = k.upload(ys)
+        k.squaredNormAndDot(x, y, out)
+        assertEquals(
+          java.lang.Double.doubleToRawLongBits(out(0)),
+          java.lang.Double.doubleToRawLongBits(k.squaredNorm(x)),
+          s"squared norm at length $n",
+        )
+        assertEquals(
+          java.lang.Double.doubleToRawLongBits(out(1)),
+          java.lang.Double.doubleToRawLongBits(k.dot(x, y)),
+          s"dot at length $n",
+        )
+        if n == 200 then assertNotEquals(out(0), out(1), "the two sums must not be the same number here")
+      }
+    }
+  }
+
   test(s"$backendName: primalStep projects onto the box") {
     withKernels { k =>
       val x     = k.upload(Array(0.0, 0.0, 0.0))

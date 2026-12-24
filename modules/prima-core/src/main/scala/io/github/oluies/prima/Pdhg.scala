@@ -208,6 +208,9 @@ object Pdhg:
     private val hostKx  = new Array[Double](m)
     private val hostKtY = new Array[Double](n)
 
+    // Where `squaredNormAndDot` leaves its two sums each iteration.
+    private val dualSums = new Array[Double](2)
+
     private var stepSize     = 0.0
     private var primalWeight = 1.0
     private var weightSum    = 0.0
@@ -381,12 +384,17 @@ object Pdhg:
         k.axpby(0.5, kxBar, -0.5, kx, kdx)
 
         val dxSq = k.squaredNorm(dx)
-        val dySq = k.squaredNorm(dy)
+        // `||dy||^2` and `dy' K dx` in one pass over `dy`. Each is the number
+        // the separate kernel returns, to the bit; see `squaredNormAndDot` for
+        // why one loop is faster than two. The interaction is computed even
+        // when the movement turns out to be zero, where it is not read.
+        k.squaredNormAndDot(dy, kdx, dualSums)
+        val dySq = dualSums(0)
         movement = 0.5 * (primalWeight * dxSq + dySq / primalWeight)
 
         if movement == 0.0 then accepted = true
         else
-          val interaction = math.abs(k.dot(dy, kdx))
+          val interaction = math.abs(dualSums(1))
           val limit = if interaction > 0.0 then movement / interaction else Double.PositiveInfinity
 
           // Two competing adjustments: converge towards the largest step the

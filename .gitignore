@@ -24,3 +24,6 @@ rust/prima-wasm/js/node_modules/
 
 # Lean
 lean/.lake/
+
+# crapper output
+.metrics/

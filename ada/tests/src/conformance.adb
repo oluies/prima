@@ -5,6 +5,8 @@
 --    from reversed triplets gives it back;
 --  - PDHG at 1e-9 takes Scala's path (status, iterations, restarts) and, for an optimum,
 --    reaches Scala's answer bit for bit (objective, primal, dual, reduced costs);
+--  - for a solve that ends PrimalInfeasible or DualInfeasible, the vector the status was
+--    declared on (the dual, the primal) is the fixture's certificate bit for bit;
 --  - the KKT evaluation of Scala's optimal vectors reproduces Scala's (to 1e-12, as the Rust
 --    suite checks; bit-for-bit agreement is counted and reported too);
 --  - presolve reduces as Scala does (statistics, flags, the reduced problem bit for bit);
@@ -51,12 +53,16 @@ procedure Conformance is
 
    --  Counts per section, for the summary.
    type Section is
-     (Consistent, Pdhg_Path, Pdhg_Answer, Kkt_Section, Presolve_Section, Restored_Section,
-      Solved_Section);
+     (Consistent, Pdhg_Path, Pdhg_Answer, Certificate, Kkt_Section, Presolve_Section,
+      Restored_Section, Solved_Section);
    Passed  : array (Section) of Natural := [others => 0];
    Tried   : array (Section) of Natural := [others => 0];
    Kkt_Bit_Exact, Kkt_Fields : Natural := 0;
    Fell_Back : Natural := 0;
+
+   --  The scala solves that carry a certificate today: infeasible,
+   --  presolve-hides-infeasibility, presolve-slows-infeasibility and unbounded.
+   Minimum_Certificates : constant := 4;
 
    procedure Fail (Name, What : String) is
    begin
@@ -281,6 +287,36 @@ procedure Conformance is
             Passed (Pdhg_Answer) := Passed (Pdhg_Answer) + 1;
          end if;
       end if;
+      --  The vector a certificate status was declared on, bit for bit: the dual for
+      --  PrimalInfeasible, the primal for DualInfeasible. The exporter writes certificate for
+      --  exactly these two statuses, so one missing here, or present beside another status,
+      --  fails.
+      declare
+         Status : constant String := Str (F (Want, "status"));
+         Cert_Ok : Boolean := True;
+      begin
+         if Status = "PrimalInfeasible" or else Status = "DualInfeasible" then
+            Tried (Certificate) := Tried (Certificate) + 1;
+            Checks := Checks + 1;
+            if not Has_Field (Want, "certificate") then
+               Fail (Name, "pdhg: " & Status & " without a certificate in the fixture");
+            else
+               if Status = "PrimalInfeasible" then
+                  Check_Bits (Name, "pdhg certificate (dual)", S.Dual,
+                              Floats (F (Want, "certificate")), Cert_Ok);
+               else
+                  Check_Bits (Name, "pdhg certificate (primal)", S.Primal,
+                              Floats (F (Want, "certificate")), Cert_Ok);
+               end if;
+               if Cert_Ok then
+                  Passed (Certificate) := Passed (Certificate) + 1;
+               end if;
+            end if;
+         else
+            Check (not Has_Field (Want, "certificate"), Name,
+                   "pdhg: a certificate beside status " & Status);
+         end if;
+      end;
    end Pdhg_Check;
 
    procedure Kkt_Check (Name : String; P : LP; D : JV) is
@@ -513,6 +549,10 @@ begin
              & " not ported)");
    if Names.Is_Empty or else Fell_Back = 0 then
       Fail ("suite", "no fixtures, or no fixture took the presolve fallback");
+   end if;
+   if Tried (Certificate) < Minimum_Certificates then
+      Fail ("suite", "only" & Tried (Certificate)'Image & " certificates compared, fewer than"
+            & Natural'Image (Minimum_Certificates));
    end if;
    if Failures > 0 then
       Put_Line ("FAILED:" & Failures'Image & " failures");

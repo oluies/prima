@@ -168,10 +168,12 @@ TEST_CASE("the solver reports bad parameters, shapes and warm starts", "[pdhg]")
 
 TEST_CASE("a warm start from the answer converges at once", "[pdhg]") {
 	const auto fixtures = prima_test::FixturesIn("fixtures/lp");
+	std::size_t found = 0;
 	for (const auto &f : fixtures) {
 		if (f.first != "product-mix") {
 			continue;
 		}
+		found += 1U;
 		const prima::LpProblem p = prima_test::Problem(f.second);
 		const auto first = prima::Solve(p, prima_test::FixtureParams());
 		REQUIRE(first.HasValue());
@@ -185,14 +187,18 @@ TEST_CASE("a warm start from the answer converges at once", "[pdhg]") {
 		// the cold solve's iterations.
 		CHECK(again.Value().iterations < first.Value().iterations);
 	}
+	// A missing fixture would otherwise leave the loop body, and so the test, unrun.
+	REQUIRE(found == 1U);
 }
 
 TEST_CASE("cancellation and the time limit stop a solve at a checkpoint", "[pdhg]") {
 	const auto fixtures = prima_test::LpFixtures();
+	std::size_t found = 0;
 	for (const auto &f : fixtures) {
 		if (f.first != "presolve-slows-infeasibility") {
 			continue;
 		}
+		found += 1U;
 		const prima::LpProblem p = prima_test::Problem(f.second);
 		const std::atomic<bool> cancelled(true);
 		const auto s = prima::SolveWith(p, prima_test::FixtureParams(), nullptr, &cancelled);
@@ -207,13 +213,17 @@ TEST_CASE("cancellation and the time limit stop a solve at a checkpoint", "[pdhg
 		CHECK(t.Value().status == prima::SolveStatus::TIME_LIMIT);
 		CHECK(t.Value().iterations == timed.evaluation_frequency);
 	}
+	// A missing fixture would otherwise leave the loop body, and so the test, unrun.
+	REQUIRE(found == 1U);
 }
 
 TEST_CASE("a proven status leaves nothing to solve or restore", "[presolve]") {
+	std::size_t found = 0;
 	for (const auto &f : prima_test::LpFixtures()) {
 		if (f.first != "infeasible") {
 			continue;
 		}
+		found += 1U;
 		const auto r = prima::Presolve(prima_test::Problem(f.second));
 		REQUIRE(r.HasValue());
 		REQUIRE(r.Value().ProvenInfeasible());
@@ -221,6 +231,8 @@ TEST_CASE("a proven status leaves nothing to solve or restore", "[presolve]") {
 		CHECK_FALSE(r.Value().Solve(prima::PdhgParams(), nullptr).HasValue());
 		CHECK_FALSE(r.Value().Restore(prima::LpSolution()).HasValue());
 	}
+	// A missing fixture would otherwise leave the loop body, and so the test, unrun.
+	REQUIRE(found == 1U);
 }
 
 TEST_CASE("the MPS reader's conventions and errors", "[mps]") {
@@ -309,10 +321,12 @@ TEST_CASE("CSR whose last pointer stops short of the entries is rejected", "[pro
 }
 
 TEST_CASE("a warm start's step size and primal weight must be finite and positive when given", "[pdhg]") {
+	std::size_t found = 0;
 	for (const auto &f : prima_test::FixturesIn("fixtures/lp")) {
 		if (f.first != "product-mix") {
 			continue;
 		}
+		found += 1U;
 		const prima::LpProblem p = prima_test::Problem(f.second);
 		prima::WarmStart ws;
 		ws.primal.assign(p.NumVariables(), 0.0);
@@ -330,6 +344,8 @@ TEST_CASE("a warm start's step size and primal weight must be finite and positiv
 		REQUIRE(ok.HasValue());
 		CHECK(ok.Value().status == prima::SolveStatus::OPTIMAL);
 	}
+	// A missing fixture would otherwise leave the loop body, and so the test, unrun.
+	REQUIRE(found == 1U);
 }
 
 TEST_CASE("a restored DualInfeasible carries a recession direction, not a feasible point", "[presolve]") {

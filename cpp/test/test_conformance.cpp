@@ -60,7 +60,7 @@ prima::PresolveResult PresolveOrFail(const prima::LpProblem &p) {
 
 TEST_CASE("every LP fixture is a consistent problem", "[conformance]") {
 	const auto fixtures = prima_test::LpFixtures();
-	REQUIRE(fixtures.size() >= 17U);
+	REQUIRE(fixtures.size() >= 28U);
 	for (const auto &f : fixtures) {
 		INFO(f.first);
 		const prima::LpProblem p = Problem(f.second);
@@ -115,7 +115,7 @@ TEST_CASE("the KKT of Scala's answers matches Scala's", "[conformance][kkt]") {
 		}
 		checked += 1U;
 	}
-	CHECK(checked >= 15U);
+	CHECK(checked >= 24U);
 	CHECK(bit_exact == fields);
 	WARN("KKT of Scala's vectors: " << checked << " optimal fixtures, " << bit_exact << "/" << fields
 	                                << " fields bit for bit");
@@ -210,6 +210,7 @@ TEST_CASE("PDHG reaches Scala's answer, bit for bit, by Scala's path", "[conform
 	std::size_t fixtures = 0;
 	std::size_t optimal = 0;
 	std::size_t same_path = 0;
+	std::size_t certificates = 0;
 	std::ostringstream report;
 	for (const auto &f : prima_test::LpFixtures()) {
 		const std::string &name = f.first;
@@ -234,6 +235,19 @@ TEST_CASE("PDHG reaches Scala's answer, bit for bit, by Scala's path", "[conform
 			          .empty());
 			optimal += 1U;
 		}
+		// The vector a certificate status was declared on, bit for bit: the dual for
+		// PrimalInfeasible, the primal for DualInfeasible. The exporter writes `certificate`
+		// for exactly these two statuses, so one missing here, or present beside another
+		// status, fails.
+		const std::string status = want.at("status").get<std::string>();
+		if (status == "PrimalInfeasible" || status == "DualInfeasible") {
+			REQUIRE(want.contains("certificate"));
+			const std::vector<double> &got = (status == "PrimalInfeasible") ? s.dual : s.primal;
+			CHECK(BitDifferences(name, "certificate", got, Floats(want.at("certificate"), NAN_VALUE)).empty());
+			certificates += 1U;
+		} else {
+			CHECK_FALSE(want.contains("certificate"));
+		}
 		if (d.contains("expected") && d.at("expected").contains("objective")) {
 			CHECK(Close(s.objective_value, d.at("expected").at("objective").get<double>(), 1e-7));
 		}
@@ -241,9 +255,12 @@ TEST_CASE("PDHG reaches Scala's answer, bit for bit, by Scala's path", "[conform
 		       << want.at("iterations") << ", restarts " << s.restarts << "/" << want.at("restarts") << "\n";
 		fixtures += 1U;
 	}
-	CHECK(fixtures >= 17U);
-	WARN("PDHG: " << fixtures << " fixtures, " << same_path << " on Scala's path, " << optimal
-	              << " optima compared bit for bit\n"
+	CHECK(fixtures >= 28U);
+	// Four today: infeasible, presolve-hides-infeasibility, presolve-slows-infeasibility and
+	// unbounded.
+	CHECK(certificates >= 4U);
+	WARN("PDHG: " << fixtures << " fixtures, " << same_path << " on Scala's path, " << optimal << " optima and "
+	              << certificates << " certificates compared bit for bit\n"
 	              << report.str());
 }
 
@@ -283,7 +300,7 @@ TEST_CASE("presolve reduces every fixture as Scala does", "[conformance][presolv
 		CHECK(got.num_equalities == w.num_equalities);
 		checked += 1U;
 	}
-	CHECK(checked >= 20U);
+	CHECK(checked >= 27U);
 	WARN("presolve: " << checked << " reduced problems compared bit for bit");
 }
 
@@ -353,6 +370,6 @@ TEST_CASE("presolve then restore takes Scala's path to Scala's answer", "[confor
 		}
 		checked += 1U;
 	}
-	CHECK(checked >= 23U);
+	CHECK(checked >= 27U);
 	WARN("presolve then restore: " << checked << " restored solutions compared");
 }

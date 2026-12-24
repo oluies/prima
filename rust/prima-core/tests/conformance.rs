@@ -81,7 +81,7 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
 fn every_lp_fixture_is_a_consistent_problem() {
     let fixtures = lp_fixtures();
     assert!(
-        fixtures.len() >= 17,
+        fixtures.len() >= 28,
         "only {} LP fixtures found",
         fixtures.len()
     );
@@ -148,7 +148,7 @@ fn kkt_of_scalas_answers_matches_scala() {
         }
         checked += 1;
     }
-    assert!(checked >= 15, "only {checked} optimal fixtures checked");
+    assert!(checked >= 24, "only {checked} optimal fixtures checked");
 }
 
 #[test]
@@ -278,6 +278,7 @@ fn fixture_params() -> prima_lp::PdhgParams {
 fn pdhg_reaches_scalas_answer_on_every_fixture() {
     let params = fixture_params();
     let mut report = Vec::new();
+    let mut certificates = 0;
     for (name, d) in lp_fixtures() {
         let p = problem(&d);
         let s = prima_lp::solve(&p, &params);
@@ -310,6 +311,7 @@ fn pdhg_reaches_scalas_answer_on_every_fixture() {
                 &floats(&want["reduced_costs"], f64::NAN),
             );
         }
+        certificates += assert_certificate(&name, "scala", &s, want);
         if let Some(obj) = d["expected"]["objective"].as_f64() {
             assert!(
                 close(s.objective_value, obj, 1e-7),
@@ -323,6 +325,13 @@ fn pdhg_reaches_scalas_answer_on_every_fixture() {
         ));
     }
     println!("{}", report.join("\n"));
+    println!("{certificates} certificates compared bit for bit");
+    // Four today: infeasible, presolve-hides-infeasibility, presolve-slows-infeasibility and
+    // unbounded.
+    assert!(
+        certificates >= 4,
+        "only {certificates} scala certificates compared"
+    );
 }
 
 #[test]
@@ -354,6 +363,38 @@ fn pdhg_takes_scalas_path_on_every_fixture() {
 
 fn reduced_problem(d: &Value) -> LpProblem {
     problem(d)
+}
+
+/// The vector a certificate status was declared on, against the fixture's `certificate`, bit for
+/// bit: the dual for `PrimalInfeasible`, the primal for `DualInfeasible`. Returns how many
+/// certificates were compared, 0 or 1, for the caller's floor.
+///
+/// A fixture solve with a certificate status and no `certificate`, or with one beside any other
+/// status, fails: the exporter writes the field for exactly these two statuses.
+fn assert_certificate(name: &str, what: &str, s: &prima_lp::LpSolution, want: &Value) -> usize {
+    let got = match want["status"].as_str().unwrap() {
+        "PrimalInfeasible" => &s.dual,
+        "DualInfeasible" => &s.primal,
+        other => {
+            assert!(
+                want.get("certificate").is_none(),
+                "{name}.{what}: a certificate beside status {other}"
+            );
+            return 0;
+        }
+    };
+    assert!(
+        want["certificate"].is_array(),
+        "{name}.{what}: {} without a certificate",
+        want["status"]
+    );
+    assert_bits(
+        name,
+        &format!("{what}.certificate"),
+        got,
+        &floats(&want["certificate"], f64::NAN),
+    );
+    1
 }
 
 fn assert_bits(name: &str, field: &str, got: &[f64], want: &[f64]) {
@@ -446,7 +487,7 @@ fn presolve_reduces_every_fixture_as_scala_does() {
         );
         checked += 1;
     }
-    assert!(checked >= 20, "only {checked} reduced problems compared");
+    assert!(checked >= 27, "only {checked} reduced problems compared");
 }
 
 /// `PresolveResult::solve`, with its fallback to the original when the reduced solve hits the
@@ -563,7 +604,7 @@ fn presolve_then_restore_takes_scalas_path_and_answer() {
         }
         checked += 1;
     }
-    assert!(checked >= 23, "only {checked} restored solutions compared");
+    assert!(checked >= 27, "only {checked} restored solutions compared");
 }
 
 /// A MILP objective or bound: a number when finite, else `"Infinity"`, `"-Infinity"` or `"NaN"`.
@@ -638,8 +679,9 @@ fn branch_and_bound_explores_scalas_tree_and_reaches_its_answer() {
     }
 }
 
-/// One solution object against Scala's: status, path, and for an optimum every bit.
-fn assert_solution(name: &str, what: &str, s: &prima_lp::LpSolution, want: &Value) {
+/// One solution object against Scala's: status, path, for an optimum every bit, and for a
+/// certificate status the certificate's. Returns the number of certificates compared.
+fn assert_solution(name: &str, what: &str, s: &prima_lp::LpSolution, want: &Value) -> usize {
     assert_eq!(
         s.status.name(),
         want["status"].as_str().unwrap(),
@@ -673,6 +715,7 @@ fn assert_solution(name: &str, what: &str, s: &prima_lp::LpSolution, want: &Valu
             &floats(&want["dual"], f64::NAN),
         );
     }
+    assert_certificate(name, what, s, want)
 }
 
 #[test]
@@ -684,6 +727,7 @@ fn float32_kernels_take_scalas_single_precision_path() {
         ..Default::default()
     };
     let mut checked = 0;
+    let mut certificates = 0;
     for (name, d) in lp_fixtures() {
         let s = prima_lp::pdhg::solve_on(
             &problem(&d),
@@ -692,15 +736,20 @@ fn float32_kernels_take_scalas_single_precision_path() {
             None,
             &|| false,
         );
-        assert_solution(&name, "float32", &s, &d["float32"]);
+        certificates += assert_solution(&name, "float32", &s, &d["float32"]);
         checked += 1;
     }
-    assert!(checked >= 25, "only {checked} float32 solves compared");
+    assert!(checked >= 28, "only {checked} float32 solves compared");
+    assert!(
+        certificates >= 3,
+        "only {certificates} float32 certificates compared"
+    );
 }
 
 #[test]
 fn mixed_precision_takes_scalas_two_passes() {
     let mut checked = 0;
+    let mut certificates = 0;
     for (name, d) in lp_fixtures() {
         let want = &d["mixed"];
         let r = prima_lp::mixed_precision::solve(
@@ -725,10 +774,14 @@ fn mixed_precision_takes_scalas_two_passes() {
             ),
             "{name}: reduced iterations and restarts, refinement iterations, refined"
         );
-        assert_solution(&name, "mixed", &r.solution, &want["solution"]);
+        certificates += assert_solution(&name, "mixed", &r.solution, &want["solution"]);
         checked += 1;
     }
-    assert!(checked >= 25, "only {checked} mixed solves compared");
+    assert!(checked >= 28, "only {checked} mixed solves compared");
+    assert!(
+        certificates >= 4,
+        "only {certificates} mixed certificates compared"
+    );
 }
 
 // -- the modelling layer ----------------------------------------------------------------------

@@ -459,3 +459,36 @@ fn a_restored_solution_carries_no_step_size_or_primal_weight() {
     assert_eq!(limited.status, SolveStatus::IterationLimit);
     assert!(limited.final_step_size.is_nan() && limited.final_primal_weight.is_nan());
 }
+
+#[test]
+fn certificates_with_supplied_norms_agree_with_the_ones_that_compute_them() {
+    // `Solve` computes the matrix's norms once and passes them in; the answers have to be the
+    // same bits as the functions that compute them per call, on a certificate and on a
+    // direction that is not one.
+    use prima_lp::certificates::{
+        dual_infeasibility_with, primal_infeasibility, primal_infeasibility_with,
+    };
+    for name in [
+        "infeasible",
+        "unbounded",
+        "presolve-hides-infeasibility",
+        "product-mix",
+    ] {
+        let p = fixture(name);
+        let s = prima_lp::solve(&p, &params());
+        let (cols, rows) = (
+            p.constraint_matrix.column_norms(),
+            p.constraint_matrix.row_norms(),
+        );
+        assert_eq!(
+            primal_infeasibility(&p, &s.dual, None).map(f64::to_bits),
+            primal_infeasibility_with(&p, &s.dual, None, &cols).map(f64::to_bits),
+            "{name}: primal infeasibility"
+        );
+        assert_eq!(
+            dual_infeasibility(&p, &s.primal, None).map(f64::to_bits),
+            dual_infeasibility_with(&p, &s.primal, None, &rows).map(f64::to_bits),
+            "{name}: dual infeasibility"
+        );
+    }
+}

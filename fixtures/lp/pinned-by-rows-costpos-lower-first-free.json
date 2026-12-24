@@ -29,7 +29,9 @@
       "col_indices": [],
       "values": []
     },
-    "restored": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 5.0, "primal": [1.5,0.5], "dual": [1.0,2.0,0.0], "reduced_costs": [0.0,0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 5.0, "dual_objective": 5.0}}
+    "restored": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 5.0, "primal": [1.5,0.5], "dual": [1.0,2.0,0.0], "reduced_costs": [0.0,0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 5.0, "dual_objective": 5.0}},
+    "fallback_max_iterations": 50000,
+    "solved": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": 5.0, "primal": [1.5,0.5], "dual": [1.0,2.0,0.0], "reduced_costs": [0.0,0.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": 5.0, "dual_objective": 5.0}}
   },
   "float32": {"status": "Optimal", "iterations": 64, "restarts": 0, "objective": 5.000000199145456, "primal": [1.500000076315926,0.4999999701976776], "dual": [1.0000000671794258,2.892669439315796,0.8926700949668884], "reduced_costs": [6.732743336179681E-7,0.0], "kkt": {"primal_residual_norm": 7.631592602308501E-8, "dual_residual_norm": 5.922938274668006E-7, "primal_objective": 5.000000199145456, "dual_objective": 4.999999150882212}},
   "mixed": {"reduced_iterations": 64, "reduced_restarts": 0, "refinement_iterations": 64, "refined": true, "solution": {"status": "Optimal", "iterations": 64, "restarts": 0, "objective": 5.0, "primal": [1.4999999999999984,0.5000000000000044], "dual": [0.999999999999997,2.892669767141345,0.892669767141338], "reduced_costs": [-3.1086244689504383E-15,2.9976021664879227E-15], "kkt": {"primal_residual_norm": 1.5543122344752192E-15, "dual_residual_norm": 3.552713678800501E-15, "primal_objective": 5.0, "dual_objective": 5.0000000000000036}}}

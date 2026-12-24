@@ -449,6 +449,54 @@ fn presolve_reduces_every_fixture_as_scala_does() {
     assert!(checked >= 20, "only {checked} reduced problems compared");
 }
 
+/// `PresolveResult::solve`, with its fallback to the original when the reduced solve hits the
+/// ceiling (#27): the same verdict, path and summed iteration count as Scala's.
+#[test]
+fn presolve_solve_falls_back_as_scala_does() {
+    let mut checked = 0;
+    let mut fell_back = 0;
+    for (name, d) in lp_fixtures() {
+        let pre = &d["presolve"];
+        let want = &pre["solved"];
+        if want.is_null() {
+            continue;
+        }
+        let params = prima_lp::PdhgParams {
+            max_iterations: pre["fallback_max_iterations"].as_u64().unwrap() as usize,
+            ..fixture_params()
+        };
+        let s = prima_lp::presolve(&problem(&d)).solve(&params, &|| false);
+        assert_eq!(
+            s.status.name(),
+            want["status"].as_str().unwrap(),
+            "{name}: status"
+        );
+        assert_eq!(
+            s.iterations as u64,
+            want["iterations"].as_u64().unwrap(),
+            "{name}: iterations"
+        );
+        assert_eq!(
+            s.restarts as u64,
+            want["restarts"].as_u64().unwrap(),
+            "{name}: restarts"
+        );
+        // Vectors travel for an optimum only, as for `restored`.
+        if want["status"] == "Optimal" {
+            assert_bits(&name, "dual", &s.dual, &floats(&want["dual"], f64::NAN));
+        }
+        if s.iterations > params.max_iterations {
+            fell_back += 1;
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "no fixture has a presolve solve to check");
+    assert!(
+        fell_back > 0,
+        "no fixture took the fallback, so it went untested"
+    );
+}
+
 #[test]
 fn presolve_then_restore_takes_scalas_path_and_answer() {
     let params = fixture_params();

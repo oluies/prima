@@ -29,6 +29,22 @@ class PdhgSuite extends munit.FunSuite:
     assertEquals(solution.status, SolveStatus.PrimalInfeasible, s"$solution")
   }
 
+  // #27. The original problem was always certified; its presolved form ran to the iteration
+  // limit, because only the current iterate was tested and it orbits the ray there. The test
+  // is on the default parameters, as a caller of `linprog(presolve=True)` gets them.
+  test("an infeasible problem stays certified after presolve folds its singleton rows") {
+    val problem = LpFixtures.presolveHidesInfeasibility.problem
+    val pre     = Presolve(problem)
+    assertEquals(pre.provenStatus, None, "presolve alone must not settle it, or this tests nothing")
+    assert(pre.stats.singletonRows > 0, s"${pre.stats}")
+    val reduced = Pdhg.solve(pre.reduced, PdhgParams.default)
+    assertEquals(reduced.status, SolveStatus.PrimalInfeasible, s"$reduced")
+    // The dual returned is the certificate itself, whichever iterate supplied it.
+    val shortfall = Certificates.primalInfeasibility(pre.reduced, Array.from(reduced.dual))
+    assert(shortfall.exists(_ <= PdhgParams.default.infeasibilityTolerance), s"shortfall $shortfall")
+    assertEquals(Pdhg.solve(problem, PdhgParams.default).status, SolveStatus.PrimalInfeasible)
+  }
+
   test("detects an unbounded objective with a certificate") {
     val solution = Pdhg.solve(LpFixtures.unbounded.problem, params)
     assertEquals(solution.status, SolveStatus.DualInfeasible, s"$solution")

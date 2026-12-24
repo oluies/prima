@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use prima_lp::milp::{self, BnbParams, MilpSolution};
-use prima_lp::{LpProblem, LpSolution, PdhgParams, WarmStart, presolve};
+use prima_lp::{LpProblem, LpSolution, PdhgParams, presolve};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -147,12 +147,9 @@ fn solve_lp<'py>(
             let r = presolve::presolve(&p);
             match r.proven_status() {
                 Some(status) => Err(status),
-                None => Ok(r.restore(&prima_lp::pdhg::solve_with(
-                    r.reduced(),
-                    &params,
-                    None::<&WarmStart>,
-                    &cancelled,
-                ))),
+                // Falls back to the original problem when the reduced solve hits its
+                // iteration limit (#27).
+                None => Ok(r.solve(&params, &cancelled)),
             }
         } else {
             Ok(prima_lp::pdhg::solve_with(&p, &params, None, &cancelled))

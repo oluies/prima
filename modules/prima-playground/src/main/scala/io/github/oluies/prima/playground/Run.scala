@@ -100,16 +100,22 @@ object Run:
     if settings.integer && instance.isMixedInteger then solveMilp(instance, settings, started)
     else solveLp(instance, settings, started)
 
-  /** One LP solve, through presolve when asked. */
-  def lp(problem: LpProblem, params: PdhgParams, presolve: Boolean): LpSolution =
+  /** One LP solve, through presolve when asked.
+    *
+    * With `fallback`, the library's own path: a presolved solve that hits its iteration limit is
+    * tried again on the original (`PresolveResult.solve`, #27). The trace's capped solves stop
+    * at their cap by design, so they go without it, or each would run twice.
+    */
+  def lp(problem: LpProblem, params: PdhgParams, presolve: Boolean, fallback: Boolean = false): LpSolution =
     if !presolve then Pdhg.solve(problem, params)
     else
       val p = Presolve(problem)
       p.provenStatus match
         // Presolve settled it outright: solve the original, which reaches the same verdict
         // and, unlike a bare status, comes with vectors to show.
-        case Some(_) => Pdhg.solve(problem, params)
-        case None    => p.restore(Pdhg.solve(p.reduced, params))
+        case Some(_)          => Pdhg.solve(problem, params)
+        case None if fallback => p.solve(params)
+        case None             => p.restore(Pdhg.solve(p.reduced, params))
 
   /** The KKT error at doubling iteration caps, up to the cap that finished the solve.
     *
@@ -130,14 +136,39 @@ object Run:
     }
     points.filter(_.iterations > 0).distinctBy(_.iterations)
 
+  /** The convergence trace of the solve `s` reports, and a note when the fallback ran.
+    *
+    * One solve cannot pass its own limit, so a count above it means `PresolveResult.solve` ran
+    * the original after the presolved solve ran out. Which answer it kept decides which path
+    * the trace follows: the original's if that one was conclusive (`s` is then the original's
+    * solve, its count the sum of both), the presolved one's otherwise. Either way the curve ends
+    * on the answer shown, counted in its own solve's iterations.
+    */
+  def traceOf(problem: LpProblem, settings: Settings, s: LpSolution): (IndexedSeq[TracePoint], Option[String]) =
+    val limit    = settings.lp.maxIterations
+    val fellBack = settings.presolve && s.iterations > limit
+    if !fellBack then ((trace(problem, settings, s.iterations) :+ point(s)).distinctBy(_.iterations), None)
+    else if s.status.isConclusive then
+      val own = s.iterations - limit
+      val original = settings.copy(presolve = false)
+      (
+        (trace(problem, original, own) :+ point(s).copy(iterations = own)).distinctBy(_.iterations),
+        Some(s"the presolved solve hit its limit of $limit; the original was solved after it, in $own"),
+      )
+    else
+      (
+        (trace(problem, settings, limit) :+ point(s).copy(iterations = limit)).distinctBy(_.iterations),
+        Some(s"the presolved solve hit its limit of $limit, and so did the original; the presolved answer is shown"),
+      )
+
   private def point(s: LpSolution): TracePoint =
     TracePoint(s.iterations, s.kkt.primalResidualNorm, s.kkt.dualResidualNorm, s.kkt.absoluteGap)
 
   private def solveLp(instance: MpsInstance, settings: Settings, started: Long): Outcome =
     val problem = instance.problem
-    val s       = lp(problem, settings.lp, settings.presolve)
+    val s       = lp(problem, settings.lp, settings.presolve, fallback = true)
     val millis  = System.currentTimeMillis() - started
-    val history = (trace(problem, settings, s.iterations) :+ point(s)).distinctBy(_.iterations)
+    val (history, fallback) = traceOf(problem, settings, s)
     val duals   = instance.translation.originalDuals(s.dual)
     val optimal = s.status == SolveStatus.Optimal
     Outcome(
@@ -155,7 +186,7 @@ object Run:
         "dual residual"     -> sci(s.kkt.dualResidualNorm),
         "duality gap"       -> sci(s.kkt.absoluteGap),
         "dual objective"    -> num(s.dualObjectiveValue),
-      ) ++ presolveFact(problem, settings),
+      ) ++ presolveFact(problem, settings) ++ fallback.map("fallback" -> _),
       variables = variables(instance, s.primal, Some(s.reducedCosts)),
       constraints = constraints(instance, s.primal, Some(duals)),
       trace = history,

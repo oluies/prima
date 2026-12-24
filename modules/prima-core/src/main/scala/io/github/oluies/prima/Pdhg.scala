@@ -424,7 +424,17 @@ object Pdhg:
           val currentError = current.weighted(primalWeight)
           val average      = if weightSum > 0.0 then Some(evaluateAverage()) else None
 
+          // The average is tested for a certificate too, as PDLP does, and not only for
+          // convergence. On an infeasible problem the current iterate can orbit the Farkas
+          // ray without settling on it while the average does: on the presolved
+          // `tech-capacity-limit` of #27 the current dual stalled 1e-5 short for 200,000
+          // iterations while every restart point -- an average -- was a certificate to 1e-9
+          // or better from iteration 448. `evaluateAverage` has just left the average in the
+          // host mirror, so `classify` reads it, and `finish` returns it as the certificate.
+          val averageStatus = average.filterNot(converged).flatMap(_ => classify())
+
           if average.exists(converged) then Some((SolveStatus.Optimal, average.get))
+          else if averageStatus.isDefined then Some((averageStatus.get, average.get))
           else
             val averageError = average.map(_.weighted(primalWeight)).getOrElse(Double.PositiveInfinity)
             val useAverage   = averageError < currentError

@@ -19,5 +19,5 @@
     "unbounded_if_feasible": false
   },
   "float32": {"status": "PrimalInfeasible", "iterations": 768, "restarts": 5},
-  "mixed": {"reduced_iterations": 448, "reduced_restarts": 3, "refinement_iterations": 576, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 576, "restarts": 4}}
+  "mixed": {"reduced_iterations": 384, "reduced_restarts": 3, "refinement_iterations": 576, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 576, "restarts": 4}}
 }

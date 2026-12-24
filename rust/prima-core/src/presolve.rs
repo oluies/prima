@@ -8,7 +8,7 @@
 //! caused a column to be fixed are priced after that column's reduced cost is known.
 
 use crate::kkt;
-use crate::pdhg::{LpSolution, SolveStatus};
+use crate::pdhg::{self, LpSolution, PdhgParams, SolveStatus};
 use crate::problem::{LpBuilder, LpProblem};
 // Java's min and max, NaN and signed zeros included, as the Scala presolve uses them.
 use crate::reproducible::{max, min};
@@ -83,6 +83,40 @@ impl PresolveResult {
         self.reduced
             .as_ref()
             .expect("a reduced problem exists when no status is proven")
+    }
+
+    /// Solve the reduced problem and map the answer back, falling back to the original when the
+    /// reduced solve ends at its iteration limit; as Scala's `PresolveResult.solve`, whose note
+    /// gives the reason (#27). The iterations and time reported are the sum of both solves.
+    ///
+    /// # Panics
+    /// When presolve already proved the status: there is nothing to solve.
+    pub fn solve(&self, params: &PdhgParams, cancelled: &dyn Fn() -> bool) -> LpSolution {
+        let first = self.restore(&pdhg::solve_with(self.reduced(), params, None, cancelled));
+        if first.status != SolveStatus::IterationLimit {
+            return first;
+        }
+        let fallback = PdhgParams {
+            time_limit_millis: params
+                .time_limit_millis
+                .map(|t| t.saturating_sub(first.solve_time_millis)),
+            ..params.clone()
+        };
+        let second = pdhg::solve_with(&self.original, &fallback, None, cancelled);
+        let (iterations, millis) = (
+            first.iterations + second.iterations,
+            first.solve_time_millis + second.solve_time_millis,
+        );
+        let kept = if second.status.is_conclusive() {
+            second
+        } else {
+            first
+        };
+        LpSolution {
+            iterations,
+            solve_time_millis: millis,
+            ..kept
+        }
     }
 
     /// Map a solution of the reduced problem back onto the original, duals included.

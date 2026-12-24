@@ -1,0 +1,39 @@
+{
+  "name": "presolve-hides-infeasibility",
+  "rows": 30,
+  "cols": 13,
+  "num_equalities": 4,
+  "objective": [100.0,90.0,60.0,80.0,0.0,0.0,0.0,80.0,0.0,0.0,0.0,0.0,0.0],
+  "objective_offset": 0.0,
+  "rhs": [10000.0,5000.0,6000.0,8000.0,0.0,0.0,0.0,-50.0,0.0,0.0,-300.0,-300.0,0.0,0.0,0.0,0.0,0.0,0.0,-0.0,-0.0,-0.0,-0.0,-0.0,-0.0,-500.0,-500.0,-500.0,-500.0,-120.0,-40.0],
+  "lower": [null,null,null,null,null,null,null,null,null,null,null,null,null],
+  "upper": [null,null,null,null,null,null,null,null,null,null,null,null,null],
+  "row_ptr": [0,4,6,10,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,28,30,32,34,36,38,39,40,41,42,44,45],
+  "col_indices": [3,4,6,11,5,11,7,8,10,12,9,12,0,1,2,2,3,7,3,7,4,5,6,8,9,10,0,4,1,5,2,6,0,8,1,9,2,10,11,12,11,12,0,1,1],
+  "values": [1.0,1.0,1.0,-1.0,1.0,1.0,1.0,1.0,1.0,-1.0,1.0,1.0,1.0,1.0,1.0,-1.0,1.0,1.0,-1.0,-1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,-1.0,0.5,-1.0,0.8,-1.0,0.5,-1.0,1.0,-1.0,0.2,-1.0,1.0,1.0,-1.0,-1.0,-1.0,-1.0,-1.0],
+  "expected": {"status": "PrimalInfeasible"},
+  "scala": {"status": "PrimalInfeasible", "iterations": 15680, "restarts": 11},
+  "presolve": {
+    "stats": {"fixed_columns": 0, "empty_columns": 0, "empty_rows": 0, "singleton_rows": 19},
+    "proven_infeasible": false,
+    "unbounded_if_feasible": false,
+    "reduced": {
+      "rows": 11,
+      "cols": 13,
+      "num_equalities": 4,
+      "objective": [100.0,90.0,60.0,80.0,0.0,0.0,0.0,80.0,0.0,0.0,0.0,0.0,0.0],
+      "objective_offset": 0.0,
+      "rhs": [10000.0,5000.0,6000.0,8000.0,-0.0,-0.0,-0.0,-0.0,-0.0,-0.0,-120.0],
+      "lower": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,-500.0,-500.0],
+      "upper": [null,40.0,50.0,300.0,null,null,null,300.0,null,null,null,500.0,500.0],
+      "row_ptr": [0,4,6,10,12,14,16,18,20,22,24,26],
+      "col_indices": [3,4,6,11,5,11,7,8,10,12,9,12,0,4,1,5,2,6,0,8,1,9,2,10,0,1],
+      "values": [1.0,1.0,1.0,-1.0,1.0,1.0,1.0,1.0,1.0,-1.0,1.0,1.0,1.0,-1.0,0.5,-1.0,0.8,-1.0,0.5,-1.0,1.0,-1.0,0.2,-1.0,-1.0,-1.0]
+    },
+    "restored": {"status": "PrimalInfeasible", "iterations": 192, "restarts": 2},
+    "fallback_max_iterations": 50000,
+    "solved": {"status": "PrimalInfeasible", "iterations": 192, "restarts": 2}
+  },
+  "float32": {"status": "PrimalInfeasible", "iterations": 17792, "restarts": 12},
+  "mixed": {"reduced_iterations": 2624, "reduced_restarts": 7, "refinement_iterations": 15808, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 15808, "restarts": 11}}
+}

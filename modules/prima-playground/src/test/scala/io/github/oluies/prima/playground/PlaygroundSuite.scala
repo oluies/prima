@@ -95,6 +95,45 @@ class PlaygroundSuite extends munit.FunSuite:
     assertEquals(o.trace.last.iterations.toString, o.facts.toMap.apply("iterations"))
   }
 
+  // `traceOf` after `PresolveResult.solve`'s fallback (#27). Each test hands it what the library
+  // reports in that case: the kept solve, its count summed with the other's.
+
+  test("when the original's answer was kept, the trace follows the original to that answer") {
+    val p        = Run.parse(Examples.transport.mps).toOption.get.problem
+    val settings = Settings(maxIterations = 1_000)
+    val original = io.github.oluies.prima.Pdhg.solve(p, settings.lp)
+    assert(original.status.isConclusive, s"$original")
+    val reported      = original.copy(iterations = original.iterations + 1_000)
+    val (trace, note) = Run.traceOf(p, settings, reported)
+    assertEquals(trace.last.iterations, original.iterations, "ends on the answer, in its own count")
+    assertEquals(trace.last.primalResidual, original.kkt.primalResidualNorm)
+    assertEquals(
+      trace.init.map(_.iterations),
+      Run.trace(p, settings.copy(presolve = false), original.iterations).map(_.iterations),
+      "the original's path, not the presolved one",
+    )
+    assert(note.exists(_.contains("the original was solved after it")), s"$note")
+  }
+
+  test("when both solves ran out, the trace follows the presolved path and ends at the limit") {
+    val p         = Run.parse(Examples.transport.mps).toOption.get.problem
+    val settings  = Settings(maxIterations = 64)
+    val presolved = Run.lp(p, settings.lp, presolve = true)
+    assertEquals(presolved.status.toString, "IterationLimit")
+    val (trace, note) = Run.traceOf(p, settings, presolved.copy(iterations = 2 * 64))
+    assertEquals(trace.last.iterations, 64)
+    assertEquals(trace.last.primalResidual, presolved.kkt.primalResidualNorm)
+    assert(note.exists(_.contains("and so did the original")), s"$note")
+  }
+
+  test("without a fallback there is no note, and the trace ends on the solve") {
+    val p             = Run.parse(Examples.transport.mps).toOption.get.problem
+    val s             = Run.lp(p, Settings().lp, presolve = true, fallback = true)
+    val (trace, note) = Run.traceOf(p, Settings(), s)
+    assertEquals(note, None)
+    assertEquals(trace.last.iterations, s.iterations)
+  }
+
   test("a parse error is returned, not thrown") {
     val r = Run.parse("ROWS\n N COST\n Q BAD\nENDATA\n")
     assert(r.isLeft)

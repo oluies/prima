@@ -22,6 +22,11 @@ object FixtureExport:
 
   private val params = PdhgParams(epsAbs = 1e-9, epsRel = 1e-9, maxIterations = 200_000)
 
+  /** The iteration ceiling `presolve.solved` is exported at: under what `presolve-slows-
+    * infeasibility`'s reduced form needs and over what its original does, so the fallback runs.
+    */
+  private val FallbackCeiling = 50_000
+
   /** The device pass on its own: PDHG on `Float32Kernels` at the tolerance and iteration
     * ceiling `MixedPrecision` gives it by default.
     */
@@ -89,7 +94,11 @@ object FixtureExport:
     sb ++= s"    \"unbounded_if_feasible\": ${r.unboundedIfFeasible}"
     if r.provenStatus.isEmpty then
       sb ++= ",\n    \"reduced\": {\n" + problemFields(r.reduced, "      ") + "\n    },\n"
-      sb ++= s"    \"restored\": ${solutionJson(p, r.restore(Pdhg.solve(r.reduced, params)))}"
+      sb ++= s"    \"restored\": ${solutionJson(p, r.restore(Pdhg.solve(r.reduced, params)))},\n"
+      // `PresolveResult.solve`, which falls back to the original when the reduced solve hits its
+      // limit (#27). At a ceiling below `params`', so the fallback is taken where it matters.
+      sb ++= s"    \"fallback_max_iterations\": $FallbackCeiling,\n"
+      sb ++= s"    \"solved\": ${solutionJson(p, r.solve(params.copy(maxIterations = FallbackCeiling)))}"
     sb ++= "\n  }"
     sb.result()
 
@@ -144,6 +153,12 @@ object FixtureExport:
     // PresolveSuite's regression for a singleton row the column's own bound dominates:
     // restore must leave `x >= -5e-8` unpriced beside `x >= 0`.
     write("dominated-singleton-row", json("dominated-singleton-row", dominatedSingletonRow, None))
+    // #27: an infeasible model whose presolved form the current dual iterate never certifies,
+    // so the presolve path's status holds the average-iterate certificate test in place.
+    val hidden = LpFixtures.presolveHidesInfeasibility
+    write(hidden.name, json(hidden.name, hidden.problem, Some(hidden)))
+    val slow = LpFixtures.presolveSlowsInfeasibility
+    write(slow.name, json(slow.name, slow.problem, Some(slow)))
 
   /** min 1e9*x over x in [0, inf) and the singleton row x >= -5e-8, which x's bound beats. */
   private def dominatedSingletonRow: LpProblem =

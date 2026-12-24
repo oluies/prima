@@ -1,0 +1,17 @@
+{
+  "name": "missing-section",
+  "rows": 3,
+  "cols": 2,
+  "num_equalities": 0,
+  "objective": [-3.0, -5.0],
+  "objective_offset": 0.0,
+  "rhs": [-4.0, -12.0, -18.0],
+  "lower": [0.0, 0.0],
+  "upper": [null, null],
+  "row_ptr": [0, 1, 2, 4],
+  "col_indices": [0, 1, 0, 1],
+  "values": [-1.0, -2.0, -3.0, -2.0],
+  "expected": {"status": "Optimal", "objective": -36.0, "primal": [2.0, 6.0]},
+  "scala": {"status": "Optimal", "iterations": 128, "restarts": 1, "objective": -36.00000000716861, "primal": [2.00000000106365, 6.0000000007955325], "dual": [0.0, 1.5000000002040492, 1.000000000206859], "reduced_costs": [6.205764790934154e-10, 8.21816392715391e-10], "kkt": {"primal_residual_norm": 5.039758962703433e-09, "dual_residual_norm": 0.0, "primal_objective": -36.00000000716861, "dual_objective": -36.00000000617205}},
+  "mixed": {"reduced_iterations": 64, "reduced_restarts": 0, "refinement_iterations": 64, "refined": true, "solution": {"status": "Optimal", "iterations": 64, "restarts": 0, "objective": -35.99999999876905, "primal": [2.0000000002748295, 5.999999999588912], "dual": [0.0, 1.499999999890204, 0.9999999998844485], "reduced_costs": [-3.4665470494132933e-10, -4.5069459275737245e-10], "kkt": {"primal_residual_norm": 2.312816604899126e-12, "dual_residual_norm": 5.68590179749583e-10, "primal_objective": -35.99999999876905, "dual_objective": -35.999999996602526}}}
+}

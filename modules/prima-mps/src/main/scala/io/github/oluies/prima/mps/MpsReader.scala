@@ -183,18 +183,32 @@ object MpsReader:
               // from its field position instead.
               val valueless = Set("FR", "MI", "PL", "BV")
 
-              // Field position alone cannot resolve this: the bound-set name is
-              // optional and the valueless kinds may still carry an ignored
-              // value, so `MI BND X 0.0` and `MI X 0.0` put the column in
-              // different places. RHS and RANGES settle the same ambiguity by
-              // parity; here the column names are already known, so membership
-              // settles it -- taking the *last* candidate that names a column. The
-              // column follows the set name, so a set name that happens to equal a
-              // column's (`UP X Y 5` with columns X and Y) must not take Y's bound.
-              val candidates =
-                if valueless.contains(kind) then tokens.drop(1)
-                else tokens.slice(1, math.max(2, tokens.length - 1))
-              val colName = candidates.findLast(cols.contains).getOrElse {
+              // The bound-set name is optional, and the valueless kinds may still
+              // carry an ignored value, so the column's field depends on the kind and
+              // the field count:
+              //   - a kind that takes a value has it last, and the column just before
+              //     it: `UP X 5` or `UP BND X 5`;
+              //   - a valueless kind with four fields is `FR BND X 0`, the column
+              //     third; with two, `FR X`;
+              //   - with three, `FR BND X` and `FR X 0` both occur. The last field is
+              //     the column when it names one and is not a number, the ignored
+              //     value otherwise.
+              // Column names can be anything, numbers included, so membership alone
+              // (first or last match) misplaced `MI BND 7 0` with a column called "0",
+              // and a set name equal to a column's took that column's bound.
+              val candidates: IndexedSeq[String] =
+                if !valueless.contains(kind) then
+                  if tokens.length < 3 then
+                    throw MpsParseException(s"BOUNDS entry has no value: '$line'")
+                  IndexedSeq(tokens(tokens.length - 2))
+                else tokens.length match
+                  case 2 => IndexedSeq(tokens(1))
+                  case 3 =>
+                    val last = tokens(2)
+                    if cols.contains(last) && last.toDoubleOption.isEmpty then IndexedSeq(last)
+                    else IndexedSeq(tokens(1), last)
+                  case _ => IndexedSeq(tokens(2))
+              val colName = candidates.find(cols.contains).getOrElse {
                 // Unknown columns used to be invented on demand, unlike unknown
                 // rows which are rejected. That asymmetry is what made a
                 // misresolved name silent rather than loud.

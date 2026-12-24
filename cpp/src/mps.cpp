@@ -418,20 +418,37 @@ Status Reader::Bounds(const std::vector<std::string> &tokens, const std::string 
 		return Status::Failure("malformed BOUNDS entry: '" + line + "'");
 	}
 	const std::string kind = ToUpperAscii(tokens[0]);
-	// The valueless kinds may still carry an ignored value, and the bound-set name is
-	// optional, so position alone cannot find the column: membership does.
+	// The column's field depends on the kind and the field count, as in Scala's reader (see the
+	// note there): a kind that takes a value has the column just before it; a valueless kind has
+	// it third of four or second of two, and of three it is the last field when that names a
+	// column and is not a number. Membership alone misplaced `MI BND 7 0` with a column "0".
 	const bool valueless = (kind == "FR") || (kind == "MI") || (kind == "PL") || (kind == "BV");
-	const std::size_t candidates_end = valueless ? tokens.size() : std::max<std::size_t>(tokens.size() - 1U, 2U);
+	std::vector<std::size_t> candidates;
+	if (!valueless) {
+		if (tokens.size() < 3U) {
+			return Status::Failure("BOUNDS entry has no value: '" + line + "'");
+		}
+		candidates.push_back(tokens.size() - 2U);
+	} else if (tokens.size() == 2U) {
+		candidates.push_back(1U);
+	} else if (tokens.size() == 3U) {
+		if ((col_index_.count(tokens[2]) > 0U) && !ParseDouble(tokens[2]).has_value()) {
+			candidates.push_back(2U);
+		} else {
+			candidates.push_back(1U);
+			candidates.push_back(2U);
+		}
+	} else {
+		candidates.push_back(2U);
+	}
 	std::optional<std::size_t> column;
 	std::string tried;
-	for (std::size_t k = 1U; k < candidates_end; k++) {
+	for (const std::size_t k : candidates) {
 		if (!tried.empty()) {
 			tried += ", ";
 		}
 		tried += tokens[k];
-		// The last candidate naming a column: the column follows the set name, which may equal a
-		// column's own (`UP X Y 5` with columns X and Y), as in Scala and Rust.
-		if (col_index_.count(tokens[k]) > 0U) {
+		if ((!column.has_value()) && (col_index_.count(tokens[k]) > 0U)) {
 			column = col_index_.find(tokens[k])->second;
 		}
 	}

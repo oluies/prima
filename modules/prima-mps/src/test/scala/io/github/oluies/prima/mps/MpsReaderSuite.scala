@@ -216,6 +216,37 @@ class MpsReaderSuite extends munit.FunSuite:
     assertEquals(boundsOf(" FR X"), (Double.NegativeInfinity, Double.PositiveInfinity))
   }
 
+  test("a valueless bound's ignored value names no column, even when a column has that name") {
+    // Columns "0" and "7": ` MI BND 7 0` frees 7, whose ignored value happens to be "0".
+    // Taking the last token naming a column freed column 0 instead.
+    val text = (bound: String) =>
+      "ROWS\n N  C\n G  R1\nCOLUMNS\n    0    R1   1.0\n    7    R1   1.0\n" +
+        s"BOUNDS\n$bound\nENDATA\n"
+    val mi = MpsReader.fromString(text(" MI BND  7  0")).problem
+    assertEquals(mi.variableLower(1), Double.NegativeInfinity, "7 freed below")
+    assertEquals(mi.variableLower(0), 0.0, "0 left at its default")
+    val miNoSet = MpsReader.fromString(text(" MI 7  0")).problem
+    assertEquals(miNoSet.variableLower(1), Double.NegativeInfinity, "no set name: 7 freed below")
+    // Columns "1" and "17": ` BV BND 17 1` makes 17 binary, not 1.
+    val bvText = "ROWS\n N  C\n G  R1\nCOLUMNS\n    1    R1   1.0\n    17   R1   1.0\n" +
+      "BOUNDS\n BV BND  17  1\nENDATA\n"
+    val bv = MpsReader.fromString(bvText)
+    assertEquals(bv.integerColumns, Set(1), "17 (index 1) is the binary column")
+    assertEquals(bv.problem.variableUpper(1), 1.0)
+    assertEquals(bv.problem.variableUpper(0), Double.PositiveInfinity)
+  }
+
+  test("a bound that takes a value names its column in the field before the value") {
+    // ` UP X Z 5.0` with columns X and Y: Z is the column field and names nothing, so the line
+    // is rejected rather than bounding the set-name column X.
+    intercept[MpsParseException] {
+      MpsReader.fromString(
+        "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\n" +
+          "BOUNDS\n UP X  Z  5.0\nENDATA\n"
+      )
+    }
+  }
+
   test("a bound-set name that equals a column's names the set, not the column") {
     // With columns X and Y, `UP X Y 5.0` is set X, column Y. Taking the first token that names a
     // column gave X the bound and left Y at its defaults.

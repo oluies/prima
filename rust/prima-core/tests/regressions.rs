@@ -171,3 +171,44 @@ fn a_bound_set_name_that_equals_a_columns_names_the_set_not_the_column() {
         );
     }
 }
+
+#[test]
+fn a_valueless_bounds_ignored_value_names_no_column_even_when_a_column_has_that_name() {
+    // Columns "0" and "7": ` MI BND 7 0` frees 7; its ignored value happens to be "0".
+    let text = |bound: &str| {
+        format!(
+            "ROWS\n N  C\n G  R1\nCOLUMNS\n    0    R1   1.0\n    7    R1   1.0\nBOUNDS\n{bound}\nENDATA\n"
+        )
+    };
+    let mi = prima_lp::mps::from_str(&text(" MI BND  7  0"), "t")
+        .unwrap()
+        .problem;
+    assert_eq!(mi.lower[1], f64::NEG_INFINITY, "7 freed below");
+    assert_eq!(mi.lower[0], 0.0, "0 left at its default");
+    let no_set = prima_lp::mps::from_str(&text(" MI 7  0"), "t")
+        .unwrap()
+        .problem;
+    assert_eq!(
+        no_set.lower[1],
+        f64::NEG_INFINITY,
+        "no set name: 7 freed below"
+    );
+    // Columns "1" and "17": ` BV BND 17 1` makes 17 binary, not 1.
+    let bv = prima_lp::mps::from_str(
+        "ROWS\n N  C\n G  R1\nCOLUMNS\n    1    R1   1.0\n    17   R1   1.0\nBOUNDS\n BV BND  17  1\nENDATA\n",
+        "t",
+    )
+    .unwrap();
+    assert_eq!(bv.problem.upper[1], 1.0, "17 (index 1) is binary");
+    assert_eq!(bv.problem.upper[0], f64::INFINITY);
+}
+
+#[test]
+fn a_bound_that_takes_a_value_names_its_column_in_the_field_before_the_value() {
+    // ` UP X Z 5.0` with columns X and Y: Z is the column field and names nothing.
+    let r = prima_lp::mps::from_str(
+        "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\nBOUNDS\n UP X  Z  5.0\nENDATA\n",
+        "t",
+    );
+    assert!(r.is_err(), "{:?}", r.map(|i| i.problem.upper));
+}

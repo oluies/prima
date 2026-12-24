@@ -265,20 +265,30 @@ where
                     return err(format!("malformed BOUNDS entry: '{line}'"));
                 }
                 let kind = tokens[0].to_uppercase();
-                // The valueless kinds may still carry an ignored value, and the bound-set name
-                // is optional, so position alone cannot find the column: membership does.
+                // The column's field depends on the kind and the field count, as in Scala's
+                // reader (see the note there): a kind that takes a value has the column just
+                // before it; a valueless kind has it third of four or second of two, and of
+                // three it is the last field when that names a column and is not a number.
+                // Membership alone misplaced `MI BND 7 0` with a column called "0".
                 let valueless = matches!(kind.as_str(), "FR" | "MI" | "PL" | "BV");
-                let candidates: &[&str] = if valueless {
-                    &tokens[1..]
+                let candidates: Vec<&str> = if !valueless {
+                    if tokens.len() < 3 {
+                        return err(format!("BOUNDS entry has no value: '{line}'"));
+                    }
+                    vec![tokens[tokens.len() - 2]]
                 } else {
-                    &tokens[1..(tokens.len() - 1).max(2)]
+                    match tokens.len() {
+                        2 => vec![tokens[1]],
+                        3 if col_index.contains_key(tokens[2])
+                            && tokens[2].parse::<f64>().is_err() =>
+                        {
+                            vec![tokens[2]]
+                        }
+                        3 => vec![tokens[1], tokens[2]],
+                        _ => vec![tokens[2]],
+                    }
                 };
-                let Some(&col_name) = candidates
-                    .iter()
-                    // The last candidate naming a column: the column follows the set name, which
-                    // may equal a column's own (`UP X Y 5` with columns X and Y), as in Scala.
-                    .rev()
-                    .find(|t| col_index.contains_key(**t))
+                let Some(&col_name) = candidates.iter().find(|t| col_index.contains_key(**t))
                 else {
                     return err(format!(
                         "BOUNDS names no column declared in COLUMNS (tried {}) in: '{line}'",

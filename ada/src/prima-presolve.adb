@@ -111,6 +111,30 @@ package body Prima.Presolve with SPARK_Mode => On is
    function Above (Lo, Hi : Ext) return Boolean is
      (Lo.Kind = Finite and then Hi.Kind = Finite and then Lo.V > Hi.V);
 
+   --  Whether column C, fixed at Value, can be folded into its live rows. Folding moves
+   --  a * Value to each row's right-hand side; where the shift, or the right-hand side it
+   --  leaves, would not be a Real, the column stays in the problem. (Rust asks whether the
+   --  right-hand side is finite, as its values run to the end of binary64; a Real ends at Big.)
+   function Foldable (P : LP; T : Matrix; W : Work; C : Pos; Value : Real) return Boolean
+     with Pre => Valid (P) and then Valid (T) and then T.Rows = P.N and then T.Cols = P.M
+       and then W.M = P.M and then C <= P.N
+   is
+   begin
+      for K in T.Row_Ptr (C - 1) + 1 .. T.Row_Ptr (C) loop
+         if W.Row_Alive (T.Col_Idx (K)) then
+            declare
+               Shift : constant Long_Float :=
+                 W.Fixed_Shift (T.Col_Idx (K)) + Product (T.Values (K), Value);
+            begin
+               if abs Shift > Big or else abs (P.Rhs (T.Col_Idx (K)) - Shift) > Big then
+                  return False;
+               end if;
+            end;
+         end if;
+      end loop;
+      return True;
+   end Foldable;
+
    procedure Fix_Columns
      (P : LP; T : Matrix; Lower, Upper : Ext_Array; W : in out Work; Changed : in out Boolean)
      with Pre => Fits (P, T, Lower, Upper, W), Post => Fits (P, T, Lower, Upper, W)
@@ -122,6 +146,7 @@ package body Prima.Presolve with SPARK_Mode => On is
          --  Variables pinned by their own bounds carry no freedom.
          if W.Col_Alive (C) and then Lower (C).Kind = Finite
            and then Upper (C).Kind = Finite and then Lower (C).V = Upper (C).V
+           and then Foldable (P, T, W, C, Lower (C).V)
          then
             declare
                Value : constant Real := Lower (C).V;
@@ -183,16 +208,18 @@ package body Prima.Presolve with SPARK_Mode => On is
                      end if;
                   end;
                elsif Live = 1 then
-                  --  One entry: a bound on that variable in disguise.
-                  if abs Adjusted > Big or else abs A < Tiny then
-                     W.Ok := False;
-                  else
+                  --  One entry: a bound on that variable in disguise. Unless the bound is not
+                  --  a Real, or the coefficient is too small for the division to be known not
+                  --  to overflow; then the row stays. (Rust keeps the row when the bound is
+                  --  not finite. An Adjusted beyond Big stays too, and Build reports it.)
+                  if abs Adjusted <= Big and then abs A >= Tiny
+                    and then abs Quotient (Adjusted, A) <= Big
+                  then
                      declare
-                        Bound : Real := 0.0;
+                        Bound : constant Real := Quotient (Adjusted, A);
                         Lo : Ext := Lower (Col);
                         Hi : Ext := Upper (Col);
                      begin
-                        Store (Bound, Quotient (Adjusted, A), W.Ok);
                         if Is_Equality then
                            Lo := Max_With (Lo, Bound);
                            Hi := Min_With (Hi, Bound);
@@ -256,7 +283,14 @@ package body Prima.Presolve with SPARK_Mode => On is
                   --  feasible, which the reduced solve settles.
                   W.Unbounded_If_Feasible := True;
                   --  Down when the cost is positive (the lower bound is the infinite one).
-                  Push (W, (Kind => Empty_Column, Index => C, Value => 0.0,
+                  --  Restored at zero, or at the bound nearest it: a solve that ends without
+                  --  a conclusion still returns a point, and that point is inside the box.
+                  Push (W, (Kind => Empty_Column, Index => C,
+                            Value => (if Lower (C).Kind = Finite and then Lower (C).V > 0.0
+                                      then Lower (C).V
+                                      elsif Upper (C).Kind = Finite and then Upper (C).V < 0.0
+                                      then Upper (C).V
+                                      else 0.0),
                             Reduced_Cost => Cost,
                             Direction => (if Cost > 0.0 then -1.0 else 1.0), others => <>),
                         P.N, P.M);
@@ -527,6 +561,20 @@ package body Prima.Presolve with SPARK_Mode => On is
       Ok : Boolean := True;
       Eval_Ok : Boolean;
       Restored_Kkt : Kkt.Kkt_Error;
+      --  A Primal_Infeasible dual is a ray, a proof that no point satisfies the rows and the
+      --  bounds, and it has to stay one against the original. The reduced proof leans on the
+      --  bounds of the reduced problem, some of which presolve made out of singleton rows; the
+      --  original has those rows and not those bounds. So a singleton row is priced from the
+      --  ray alone -- -K_j'y, no cost in it -- and against the bound the reduced proof used
+      --  for its column, not from the reduced cost and the point, which mean nothing here.
+      Ray : constant Boolean := Reduced.Status = Primal_Infeasible;
+      --  For each column, the bounds it had in the problem the reduced solve saw: the reduced
+      --  problem's for a column that survived, the value on both sides for a fixed one, its
+      --  own otherwise. Read only for a ray.
+      Below : Ext_Array (1 .. N) := P.Lower;
+      Above : Ext_Array (1 .. N) := P.Upper;
+      --  The reduced problem has an optimum and presolve removed an improving direction.
+      Runs_Away : constant Boolean := R.Unbounded_If_Feasible and then Reduced.Status = Optimal;
    begin
       S := (N => N, M => M, others => <>);
       S.Iterations := Reduced.Iterations;
@@ -540,6 +588,18 @@ package body Prima.Presolve with SPARK_Mode => On is
       for I in 1 .. R.RM loop
          Dual (R.Row_Map (I)) := Reduced.Dual (I);
       end loop;
+      if Ray then
+         for J in 1 .. R.RN loop
+            Below (R.Column_Map (J)) := R.Reduced.Lower (J);
+            Above (R.Column_Map (J)) := R.Reduced.Upper (J);
+         end loop;
+         for K in 1 .. R.U loop
+            if R.Log (K).Kind = Fixed_Column then
+               Below (R.Log (K).Index) := Fin (R.Log (K).Value);
+               Above (R.Log (K).Index) := Fin (R.Log (K).Value);
+            end if;
+         end loop;
+      end if;
 
       for K in reverse 1 .. R.U loop
          declare
@@ -569,14 +629,24 @@ package body Prima.Presolve with SPARK_Mode => On is
                   declare
                      --  Priced only when it is the bound holding the variable, and only with a
                      --  price in the cone: a >= row cannot pull.
-                     X  : constant Real := Primal (U.Column);
-                     Rc : constant Real := Reduced0 (U.Column);
+                     Rc : Real := Reduced0 (U.Column);
                      Coefficient : constant Real := U.Coefficient;
-                     On_Bound : constant Boolean :=
-                       abs (X - U.Bound) <= 1.0e-7 * Max (1.0, abs U.Bound);
+                     Held : Ext := Fin (Primal (U.Column));
                      Price : Real := 0.0;
-                     In_Cone, Dominated : Boolean;
+                     On_Bound, In_Cone, Dominated : Boolean;
                   begin
+                     if Ray then
+                        Rc := 0.0;
+                        for Q in T.Row_Ptr (U.Column - 1) + 1 .. T.Row_Ptr (U.Column) loop
+                           Add (Rc, -(T.Values (Q) * Dual (T.Col_Idx (Q))), Ok);
+                        end loop;
+                        --  A positive reduced cost is valued at the lower bound, a negative
+                        --  at the upper, as Certificates.Primal_Infeasibility does.
+                        Held := (if Rc > 0.0 then Below (U.Column) else Above (U.Column));
+                     end if;
+                     --  An infinite bound is no bound to be on.
+                     On_Bound := Held.Kind = Finite
+                       and then abs (Held.V - U.Bound) <= 1.0e-7 * Max (1.0, abs U.Bound);
                      if Coefficient /= 0.0 then
                         if abs Coefficient >= Tiny then
                            Store (Price, Quotient (Rc, Coefficient), Ok);
@@ -597,8 +667,10 @@ package body Prima.Presolve with SPARK_Mode => On is
                        and then Rc /= 0.0 and then In_Cone
                      then
                         Dual (U.Index) := Price;
-                        --  The cost moves to the row rather than being counted twice.
-                        Store (Reduced0 (U.Column), Rc - Coefficient * Price, Ok);
+                        --  The cost moves to the row rather than being counted twice. (Read
+                        --  from the column, not Rc: for a ray Rc has no cost in it.)
+                        Store (Reduced0 (U.Column), Reduced0 (U.Column) - Coefficient * Price,
+                               Ok);
                      else
                         Dual (U.Index) := 0.0;
                      end if;
@@ -609,8 +681,22 @@ package body Prima.Presolve with SPARK_Mode => On is
 
       --  A Dual_Infeasible result carries its certificate in Primal: the direction, not the
       --  restored feasible point.
-      if R.Unbounded_If_Feasible and then Reduced.Status = Optimal then
-         Primal := [others => 0.0];
+      if Runs_Away or else Reduced.Status = Dual_Infeasible then
+         if Runs_Away then
+            --  The direction is all in the columns removed as unbounded.
+            Primal := [others => 0.0];
+         else
+            --  The reduced solve found a direction of its own, and the kept columns hold it.
+            --  A removed column was fixed or sat at a finite bound: it does not move along
+            --  any direction, and its value, which the loop above wrote, is not part of one.
+            for K in 1 .. R.U loop
+               if R.Log (K).Kind in Fixed_Column | Empty_Column then
+                  Primal (R.Log (K).Index) := 0.0;
+               end if;
+            end loop;
+         end if;
+         --  Either way the columns removed as unbounded improve the objective too, and are in
+         --  no row the direction could break.
          for K in 1 .. R.U loop
             if R.Log (K).Kind = Empty_Column and then R.Log (K).Direction /= 0.0 then
                Primal (R.Log (K).Index) := R.Log (K).Direction;
@@ -626,8 +712,7 @@ package body Prima.Presolve with SPARK_Mode => On is
          Primal_Objective (P, Primal, Objective, Obj_Ok);
          S.Status :=
            (if not (Ok and then Eval_Ok and then Obj_Ok) then Numerical_Error
-            elsif R.Unbounded_If_Feasible and then Reduced.Status = Optimal
-            then Dual_Infeasible
+            elsif Runs_Away then Dual_Infeasible
             else Reduced.Status);
          S.Objective_Value := Objective;
       end;
@@ -638,8 +723,10 @@ package body Prima.Presolve with SPARK_Mode => On is
       S.Reduced_Costs := Reduced0;
       S.Iterations := Reduced.Iterations;
       S.Restarts := Reduced.Restarts;
-      S.Final_Step_Size := Reduced.Final_Step_Size;
-      S.Final_Primal_Weight := Reduced.Final_Primal_Weight;
+      --  Unset: the step size and primal weight the reduced solve ended on are in the reduced
+      --  problem's scaling, and belong to no solve of the original.
+      S.Final_Step_Size := 0.0;
+      S.Final_Primal_Weight := 0.0;
    end Restore;
 
    procedure Solve

@@ -38,8 +38,18 @@ overflows. So:
   3e97, so a cap of 2^320 (about 2e96) was too small. 2^500 is about 3e150.
 - A divisor must be at least `Tiny` = 2^-500 in magnitude, except where the dividend is known
   to be no larger than it: scaling factors, the primal weight, the curvature interaction in the
-  step-size rule, the norm of a certificate's direction, singleton-row coefficients in
-  presolve. A smaller one is a numerical error (for a certificate, an absent one).
+  step-size rule, the norm of a certificate's direction. A smaller one is a numerical error
+  (for a certificate, an absent one). In presolve it is a reduction not made: see the next
+  point.
+- Presolve folds nothing whose result is not a `Real`. A fixed column stays in the problem
+  when its coefficient times its value would leave any live row a shift, or a right-hand side,
+  beyond `Big`; a singleton row stays when the bound it implies is beyond `Big`, or when its
+  coefficient is under `Tiny`, so that the division is not known to be finite. Scala and Rust
+  apply the same rule at the end of binary64: they keep the column or the row when the
+  result is not finite. So where they meet an infinity or a NaN this port returns the same
+  reduced problem, and where they fold a finite value beyond `Big` (or divide by a
+  coefficient under `Tiny`) this port keeps a row or a column they remove, which is the same
+  problem less reduced. Before, each of these was a presolve that reported a numerical error.
 - The step size is at most 2^200, and a larger proposal is a numerical error. Below that cap, a
   curvature limit beyond `Big` behaves exactly as an infinite one does in Scala (the rule's
   proposal exceeds the growth cap, and the step is accepted), so such a limit is treated as
@@ -71,11 +81,24 @@ Two differences come from what is not ported rather than from the arithmetic:
   cancelled or ran out of time; this port has neither cancellation nor a time limit, so it
   has neither status.
 
-A restored `Dual_Infeasible` is as in Scala and Rust: when presolve removed a column along
-which the objective runs away and the reduced solve is `Optimal`, `Restore` reports
-`Dual_Infeasible` with the recession direction in `Primal` (+1 on each such column, or -1 where
-the cost is positive, and zero elsewhere), not the restored feasible point. The sign is kept in
-the column's entry of the undo log (`Undo.Direction`).
+`Restore` is as in Scala and Rust:
+
+- When presolve removed a column along which the objective runs away and the reduced solve is
+  `Optimal`, it reports `Dual_Infeasible` with the recession direction in `Primal` (+1 on each
+  such column, or -1 where the cost is positive, and zero elsewhere), not the restored feasible
+  point. The sign is kept in the column's entry of the undo log (`Undo.Direction`).
+- When the reduced solve is itself `Dual_Infeasible`, `Primal` is that solve's direction on
+  the columns that survived, the sign on each column removed as unbounded, and zero on every
+  other removed column: a fixed column does not move along a direction.
+- When the reduced solve is `Primal_Infeasible`, `Dual` is a ray against the original. A
+  singleton row is priced from the ray alone (-K_j'y, no cost in it) and against the bound the
+  reduced problem had for its column, since the reduced proof may lean on a bound presolve
+  made out of that row.
+- A column removed as unbounded is restored at 0 clamped into its bounds, so a solve that ends
+  at its iteration limit returns a point inside the box.
+- `Final_Step_Size` and `Final_Primal_Weight` of a restored solution are zero, for unset, as
+  in C++ (Scala and Rust use NaN, which a `Real` cannot hold): the reduced solve's are in the
+  reduced problem's scaling.
 
 ## Floating-point reproducibility
 
@@ -116,7 +139,7 @@ The project file carries the switches: level 2's provers (cvc5, Z3, Alt-Ergo) wi
 200,000 steps per proof attempt in place of level 2's timeout, so that the result does not
 depend on the machine (the most any proof has needed is about 138,000 steps); unproved checks
 and flow warnings as errors. It takes 10 to 13 minutes on a ten-core machine. The summary of
-the last run, from `obj/gnatprove/gnatprove.out`: 1,772 checks, every one proved, none
+the last run, from `obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none
 justified.
 
 ```text
@@ -125,16 +148,16 @@ SPARK Analysis results        Total         Flow                                
 ---------------------------------------------------------------------------------------------------------------------------
 Data Dependencies                 .            .                                                   .           .          .
 Flow Dependencies                 .            .                                                   .           .          .
-Initialization                  160          160                                                   .           .          .
+Initialization                  161          161                                                   .           .          .
 Non-Aliasing                     92           92                                                   .           .          .
-Run-time Checks                1122            .    1122 (CVC5 18%, Trivial 13%, Z3 64%, altergo 6%)           .          .
-Assertions                       91            .       91 (CVC5 31%, Trivial 1%, Z3 62%, altergo 7%)           .          .
-Functional Contracts            237            .     237 (CVC5 30%, Trivial 2%, Z3 57%, altergo 11%)           .          .
+Run-time Checks                1177            .    1177 (CVC5 20%, Trivial 12%, Z3 60%, altergo 7%)           .          .
+Assertions                       91            .       91 (CVC5 32%, Trivial 1%, Z3 64%, altergo 3%)           .          .
+Functional Contracts            240            .     240 (CVC5 30%, Trivial 2%, Z3 57%, altergo 11%)           .          .
 LSP Verification                  .            .                                                   .           .          .
-Termination                      70           67                                              3 (Z3)           .          .
+Termination                      71           68                                3 (CVC5 33%, Z3 67%)           .          .
 Concurrency                       .            .                                                   .           .          .
 ---------------------------------------------------------------------------------------------------------------------------
-Total                          1772    319 (18%)                                          1453 (82%)           .          .
+Total                          1832    321 (18%)                                          1511 (82%)           .          .
 ```
 
 Silver is about safety, not correctness: the proofs show that the code cannot fail at run
@@ -201,7 +224,7 @@ The conformance program makes, for every fixture, the checks
   with Scala's summed iterations, and at least one fixture takes the fallback.
 
 It then makes the checks of `../rust/prima-core/tests/regressions.rs` that apply to this port,
-which need no fixture (13 checks, reported as `regressions`):
+which need no fixture (38 checks, reported as `regressions`):
 
 - min -x over x, u, v >= 0 with u + v = 1 restores to `Dual_Infeasible` with primal (1, 0, 0),
   which `Certificates.Dual_Infeasibility` accepts; and the mirror image, min x over x <= 0,
@@ -209,15 +232,28 @@ which need no fixture (13 checks, reported as `regressions`):
 - `From_Triplets` rejects two entries of `Big` at one position (and of -`Big` and -1e140 in a
   larger matrix), and still merges `Big` and -`Big`/2;
 - a problem whose row pointers end at 0 with one entry supplied is not `Valid`, and is once the
-  pointer reaches the entry.
+  pointer reaches the entry;
+- presolve leaves 10 z1 - 10 z2 + x >= 0 with z1 and z2 fixed at `Big` as it is, folds a
+  second fixed column beside one it cannot, and leaves the rows 1e-300 x >= 1e10 and
+  1e-100 x >= 1e100 as rows;
+- min -x - y with x - y + z >= 0 and z fixed at 5, whose reduced solve is `Dual_Infeasible`,
+  restores to a direction with 0 on z that `Certificates.Dual_Infeasibility` accepts;
+- x >= 1 and -x - y >= 0 with y >= 0, whose reduced solve is `Primal_Infeasible`, restores to a
+  dual with the reduced ray's weight on both rows, which `Certificates.Primal_Infeasibility`
+  accepts;
+- x in [3, inf) with cost -1 in no row is restored at 3 after a solve of three iterations, and
+  x in (-inf, -3] with cost 1 gives the direction (-1, 0);
+- a restored solution, and what `Presolve.Solve` returns from one, has a step size and a
+  primal weight of zero.
 
-The MPS and warm-start regressions have no counterpart: neither is ported.
+The MPS regressions have no counterpart, nor has the warm start built from a restored
+solution: neither is ported.
 
 It skips the fixtures' `float32` and `mixed` sections, as single-precision kernels and mixed
 precision are not ported. The last run:
 
 ```text
-regressions: 13 of 13
+regressions: 38 of 38
 fixtures: 28
   CONSISTENT: 28 of 28
   PDHG_PATH: 28 of 28

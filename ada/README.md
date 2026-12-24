@@ -50,8 +50,32 @@ overflows. So:
 - `Pow` covers a positive base and |exponent| < 1024, and refuses an overflowing, underflowing
   or subnormal result. The solver asks for `t ** -0.3` and `t ** -0.6` (t an iteration count),
   `x ** 0.5` and `x ** 1` (and, for a Pock-Chambolle alpha other than 1, `|a| ** alpha`).
+- `From_Triplets` rejects duplicate entries whose sum leaves the range of `Real`: the matrix
+  it returns is not `Valid`. Scala and Rust reject a sum that is not finite. Here the limit is
+  `Big`, and it applies to every partial sum of a run of duplicates, so `Big, Big, -Big` is
+  rejected although its total is in range.
 
 None of these limits is reached on any fixture: every check below passes bit for bit.
+
+Two differences come from what is not ported rather than from the arithmetic:
+
+- There is no `from_csr`. A problem is a record the caller fills in, and every operation
+  requires `Valid` of it, which for the matrix means row pointers that start at 0, never
+  decrease and end at the number of entries, and column indices in range. Row pointers that
+  stop short of the entries are therefore not a valid problem, as Rust's `from_csr` reports.
+  `Valid` does not do the rest of what `from_csr` does: it neither sorts a row's columns nor
+  merges duplicates (a caller with such entries builds the matrix with `From_Triplets`), and
+  it does not reject a box whose lower bound exceeds its upper bound.
+- `Presolve.Solve` keeps the first solve's answer and status whenever the fallback is not
+  conclusive. Scala and Rust report `Interrupted` or `TimeLimit` when the fallback was
+  cancelled or ran out of time; this port has neither cancellation nor a time limit, so it
+  has neither status.
+
+A restored `Dual_Infeasible` is as in Scala and Rust: when presolve removed a column along
+which the objective runs away and the reduced solve is `Optimal`, `Restore` reports
+`Dual_Infeasible` with the recession direction in `Primal` (+1 on each such column, or -1 where
+the cost is positive, and zero elsewhere), not the restored feasible point. The sign is kept in
+the column's entry of the undo log (`Undo.Direction`).
 
 ## Floating-point reproducibility
 
@@ -92,7 +116,7 @@ The project file carries the switches: level 2's provers (cvc5, Z3, Alt-Ergo) wi
 200,000 steps per proof attempt in place of level 2's timeout, so that the result does not
 depend on the machine (the most any proof has needed is about 138,000 steps); unproved checks
 and flow warnings as errors. It takes 10 to 13 minutes on a ten-core machine. The summary of
-the last run, from `obj/gnatprove/gnatprove.out`: 1,765 checks, every one proved, none
+the last run, from `obj/gnatprove/gnatprove.out`: 1,772 checks, every one proved, none
 justified.
 
 ```text
@@ -103,14 +127,14 @@ Data Dependencies                 .            .                                
 Flow Dependencies                 .            .                                                   .           .          .
 Initialization                  160          160                                                   .           .          .
 Non-Aliasing                     92           92                                                   .           .          .
-Run-time Checks                1115            .    1115 (CVC5 11%, Trivial 13%, Z3 70%, altergo 5%)           .          .
-Assertions                       91            .       91 (CVC5 18%, Trivial 1%, Z3 79%, altergo 3%)           .          .
-Functional Contracts            237            .     237 (CVC5 25%, Trivial 2%, Z3 62%, altergo 11%)           .          .
+Run-time Checks                1122            .    1122 (CVC5 18%, Trivial 13%, Z3 64%, altergo 6%)           .          .
+Assertions                       91            .       91 (CVC5 31%, Trivial 1%, Z3 62%, altergo 7%)           .          .
+Functional Contracts            237            .     237 (CVC5 30%, Trivial 2%, Z3 57%, altergo 11%)           .          .
 LSP Verification                  .            .                                                   .           .          .
 Termination                      70           67                                              3 (Z3)           .          .
 Concurrency                       .            .                                                   .           .          .
 ---------------------------------------------------------------------------------------------------------------------------
-Total                          1765    319 (18%)                                          1446 (82%)           .          .
+Total                          1772    319 (18%)                                          1453 (82%)           .          .
 ```
 
 Silver is about safety, not correctness: the proofs show that the code cannot fail at run
@@ -176,10 +200,24 @@ The conformance program makes, for every fixture, the checks
 - `Prima.Presolve.Solve`, at the fixture's `fallback_max_iterations`, reaches Scala's verdict
   with Scala's summed iterations, and at least one fixture takes the fallback.
 
+It then makes the checks of `../rust/prima-core/tests/regressions.rs` that apply to this port,
+which need no fixture (13 checks, reported as `regressions`):
+
+- min -x over x, u, v >= 0 with u + v = 1 restores to `Dual_Infeasible` with primal (1, 0, 0),
+  which `Certificates.Dual_Infeasibility` accepts; and the mirror image, min x over x <= 0,
+  with primal (-1, 0, 0);
+- `From_Triplets` rejects two entries of `Big` at one position (and of -`Big` and -1e140 in a
+  larger matrix), and still merges `Big` and -`Big`/2;
+- a problem whose row pointers end at 0 with one entry supplied is not `Valid`, and is once the
+  pointer reaches the entry.
+
+The MPS and warm-start regressions have no counterpart: neither is ported.
+
 It skips the fixtures' `float32` and `mixed` sections, as single-precision kernels and mixed
 precision are not ported. The last run:
 
 ```text
+regressions: 13 of 13
 fixtures: 28
   CONSISTENT: 28 of 28
   PDHG_PATH: 28 of 28

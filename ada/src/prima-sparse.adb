@@ -148,6 +148,8 @@ package body Prima.Sparse with SPARK_Mode => On is
                         J : constant Pos := Sorted (Q);
                      begin
                         exit when J > K or else TR (J) /= R or else TC (J) /= C;
+                        --  Each entry is a Real, but the sum of duplicates can leave the
+                        --  range: Add then clears Ok, and the matrix returned is not Valid.
                         Add (V, TV (J), Ok);
                         Q := Q + 1;
                      end;

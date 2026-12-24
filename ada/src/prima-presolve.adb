@@ -255,8 +255,11 @@ package body Prima.Presolve with SPARK_Mode => On is
                   --  The objective runs away along this column. Unbounded only if the rest is
                   --  feasible, which the reduced solve settles.
                   W.Unbounded_If_Feasible := True;
+                  --  Down when the cost is positive (the lower bound is the infinite one).
                   Push (W, (Kind => Empty_Column, Index => C, Value => 0.0,
-                            Reduced_Cost => Cost, others => <>), P.N, P.M);
+                            Reduced_Cost => Cost,
+                            Direction => (if Cost > 0.0 then -1.0 else 1.0), others => <>),
+                        P.N, P.M);
                else
                   W.Fixed_Value (C) := At_Bound.V;
                   Push (W, (Kind => Empty_Column, Index => C, Value => At_Bound.V,
@@ -603,6 +606,17 @@ package body Prima.Presolve with SPARK_Mode => On is
             end case;
          end;
       end loop;
+
+      --  A Dual_Infeasible result carries its certificate in Primal: the direction, not the
+      --  restored feasible point.
+      if R.Unbounded_If_Feasible and then Reduced.Status = Optimal then
+         Primal := [others => 0.0];
+         for K in 1 .. R.U loop
+            if R.Log (K).Kind = Empty_Column and then R.Log (K).Direction /= 0.0 then
+               Primal (R.Log (K).Index) := R.Log (K).Direction;
+            end if;
+         end loop;
+      end if;
 
       Kkt.Evaluate (P, Primal, Dual, Restored_Kkt, Eval_Ok);
       declare

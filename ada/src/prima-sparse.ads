@@ -4,6 +4,10 @@
 --  sorted by column. A construction that fails (a sum beyond Big, or an internal inconsistency
 --  the checks below catch) returns a matrix with Row_Ptr (0) = 1, which is not Valid; callers
 --  test Valid before use.
+--
+--  Valid requires the last row pointer to equal Nnz, so row pointers that stop short of the
+--  entries (which would drop the entries after the last pointer) are rejected, as Rust's
+--  from_csr rejects them.
 
 package Prima.Sparse with SPARK_Mode => On is
 
@@ -24,6 +28,10 @@ package Prima.Sparse with SPARK_Mode => On is
    --  From (row, col, value) triplets in any order, as Scala's fromTriplets: sorted by row then
    --  column (stably, so duplicates are summed in input order), and an entry that sums to
    --  exactly zero dropped.
+   --
+   --  Duplicates whose sum leaves the range of Real are rejected: the result is not Valid.
+   --  Scala and Rust reject a sum that is not finite; here the limit is Big, and it applies to
+   --  every partial sum of a run of duplicates, not only to the last.
    function From_Triplets
      (Rows, Cols : Count; TR, TC : Pos_Array; TV : Real_Array) return Matrix
      with Pre => TR'First = 1 and then TC'First = 1 and then TV'First = 1

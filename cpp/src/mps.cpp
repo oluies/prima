@@ -150,8 +150,68 @@ bool IsPlainDecimal(const std::string &token) {
 	return plain;
 }
 
+//! Whether `body`, an unsigned decimal that from_chars found outside a double's range, is too
+//! large rather than too small. It is one or the other by a wide margin, so the sign of its
+//! decimal exponent decides: the exponent written, plus where the first significant digit
+//! stands from the point. A mantissa of zeros is zero whatever its exponent.
+bool IsTooLarge(const std::string &body) {
+	const std::string digits = "0123456789";
+	const std::size_t n = body.size();
+	std::size_t i = 0U;
+	while ((i < n) && (body[i] == '0')) {
+		i += 1U;
+	}
+	// The first significant digit: how many digits it has after it before the point, or how
+	// many zeros before it after the point.
+	std::size_t integer_digits = 0U;
+	while ((i < n) && (digits.find(body[i]) != std::string::npos)) {
+		integer_digits += 1U;
+		i += 1U;
+	}
+	std::size_t fraction_zeros = 0U;
+	bool significant = (integer_digits > 0U);
+	if ((!significant) && (i < n) && (body[i] == '.')) {
+		i += 1U;
+		while ((i < n) && (body[i] == '0')) {
+			fraction_zeros += 1U;
+			i += 1U;
+		}
+		significant = (i < n) && (digits.find(body[i]) != std::string::npos);
+	}
+	// The exponent's magnitude, saturating: past the cap it outweighs any number of digits a
+	// token can hold.
+	const std::size_t cap = std::numeric_limits<std::size_t>::max() / 100U;
+	std::size_t exponent = 0U;
+	bool negative = false;
+	const std::size_t e = body.find_first_of("eE");
+	if (e != std::string::npos) {
+		std::size_t k = e + 1U;
+		negative = (k < n) && (body[k] == '-');
+		while (k < n) {
+			const std::size_t digit = digits.find(body[k]);
+			if ((digit != std::string::npos) && (exponent < cap)) {
+				exponent = (exponent * 10U) + digit;
+			}
+			k += 1U;
+		}
+	}
+	// The decimal exponent of the first significant digit is integer_digits - 1 + exponent, or
+	// -(fraction_zeros + 1) + exponent; the value is too large when that is positive.
+	bool too_large = false;
+	if (!significant) {
+		too_large = false;
+	} else if (integer_digits > 0U) {
+		too_large = negative ? ((integer_digits - 1U) > exponent) : ((integer_digits > 1U) || (exponent > 0U));
+	} else {
+		too_large = (!negative) && (exponent > (fraction_zeros + 1U));
+	}
+	return too_large;
+}
+
 //! A number as Rust's f64::from_str reads one: an optional sign, then decimal digits with an
-//! optional point and exponent, or inf, infinity or nan in any case; correctly rounded.
+//! optional point and exponent, or inf, infinity or nan in any case; correctly rounded. A
+//! decimal past the range reads as an infinity and one too small to hold as zero, as Rust and
+//! Java read them, where from_chars reports an error and no value.
 std::optional<double> ParseDouble(const std::string &token) {
 	std::string body = token;
 	bool negate = false;
@@ -170,8 +230,15 @@ std::optional<double> ParseDouble(const std::string &token) {
 	const char *first = body.data();
 	const char *last = first + body.size(); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 	const std::from_chars_result parsed = std::from_chars(first, last, value, std::chars_format::general);
-	if ((parsed.ec != std::errc()) || (parsed.ptr != last)) {
+	if (parsed.ptr != last) {
 		return std::nullopt;
+	}
+	if (parsed.ec == std::errc::result_out_of_range) {
+		value = IsTooLarge(body) ? INF : 0.0;
+	} else if (parsed.ec != std::errc()) {
+		return std::nullopt;
+	} else {
+		// In range: from_chars set the value.
 	}
 	return negate ? -value : value;
 }
@@ -581,21 +648,87 @@ std::pair<double, double> Bracket(const RowSpec &r) {
 	return b;
 }
 
+//! The first column of a row whose coefficient is not finite, or whose coefficients, listed
+//! more than once, sum to a value that is not. Summed in the order SparseMatrix::FromTriplets
+//! will sum them (a stable sort by column keeps the order they were listed in), which refuses
+//! such a sum without the names; the reader reports it with them.
+std::optional<std::size_t> ColumnNotFinite(const std::vector<Term> &entries) {
+	std::vector<Term> sorted = entries;
+	std::stable_sort(sorted.begin(), sorted.end(),
+	                 [](const Term &a, const Term &b) { return a.variable < b.variable; });
+	std::optional<std::size_t> found;
+	std::size_t k = 0U;
+	while ((k < sorted.size()) && (!found.has_value())) {
+		const std::size_t c = sorted[k].variable;
+		double sum = sorted[k].coefficient;
+		std::size_t j = k + 1U;
+		while ((j < sorted.size()) && (sorted[j].variable == c)) {
+			sum += sorted[j].coefficient;
+			j += 1U;
+		}
+		if (!std::isfinite(sum)) {
+			found = c;
+		}
+		k = j;
+	}
+	return found;
+}
+
+//! What is wrong with a column's cost or bounds, if anything.
+Status CheckColumn(const ColSpec &c) {
+	Status status = Status::Ok();
+	if (!std::isfinite(c.objective)) {
+		status = Status::Failure("column '" + c.name + "' has an objective coefficient that is not finite");
+	} else if (c.lower > c.upper) {
+		status = Status::Failure("column '" + c.name + "' has empty bounds [" + std::to_string(c.lower) + ", " +
+		                         std::to_string(c.upper) + "]");
+	} else if (std::isnan(c.lower) || std::isnan(c.upper) || (c.lower == INF) || (c.upper == -INF)) {
+		status = Status::Failure("column '" + c.name + "' has a bound that is not finite where it has to be: [" +
+		                         std::to_string(c.lower) + ", " + std::to_string(c.upper) + "]");
+	} else {
+		// A cost that is a number, and bounds with a number between them.
+	}
+	return status;
+}
+
+//! What is wrong with a row's right-hand side, range or coefficients, if anything.
+Status CheckRow(const RowSpec &r, const std::vector<ColSpec> &cols) {
+	Status status = Status::Ok();
+	const std::optional<std::size_t> column = ColumnNotFinite(r.entries);
+	if (!std::isfinite(r.rhs)) {
+		status = Status::Failure("row '" + r.name + "' has a right-hand side that is not finite");
+	} else if (r.range.has_value() && std::isnan(*r.range)) {
+		status = Status::Failure("row '" + r.name + "' has a range that is not finite");
+	} else if (column.has_value()) {
+		status = Status::Failure("row '" + r.name + "' has a coefficient on column '" + cols[*column].name +
+		                         "' that is not finite");
+	} else {
+		// Every value the row needs is a number.
+	}
+	return status;
+}
+
 Expected<MpsInstance> Reader::Finish() const {
 	if (objective_name_.empty()) {
 		return Expected<MpsInstance>::Failure("no objective row (an N row) was declared");
+	}
+	// A token past the double range reads as an infinity, and NaN is a token too. An infinite
+	// bound is a bound left open. Anywhere else a value that is not finite is refused here, by
+	// name, in the three readers alike.
+	if (!std::isfinite(obj_constant_)) {
+		return Expected<MpsInstance>::Failure("the objective's constant is not finite");
 	}
 	LpBuilder builder(cols_.size());
 	builder.ObjectiveOffset(obj_constant_);
 	for (std::size_t i = 0U; i < cols_.size(); i++) {
 		const ColSpec &c = cols_[i];
+		const Status column = CheckColumn(c);
+		if (!column.IsOk()) {
+			return Expected<MpsInstance>::From(column);
+		}
 		const Status cost = builder.ObjectiveCoefficient(i, c.objective);
 		if (!cost.IsOk()) {
 			return Expected<MpsInstance>::From(cost);
-		}
-		if (c.lower > c.upper) {
-			return Expected<MpsInstance>::Failure("column '" + c.name + "' has empty bounds [" +
-			                                      std::to_string(c.lower) + ", " + std::to_string(c.upper) + "]");
 		}
 		const Status box = builder.Bounds(i, c.lower, c.upper);
 		if (!box.IsOk()) {
@@ -603,6 +736,10 @@ Expected<MpsInstance> Reader::Finish() const {
 		}
 	}
 	for (const RowSpec &r : rows_) {
+		const Status row = CheckRow(r, cols_);
+		if (!row.IsOk()) {
+			return Expected<MpsInstance>::From(row);
+		}
 		const std::pair<double, double> b = Bracket(r);
 		const Status added = builder.Constraint(r.entries, b.first, b.second);
 		if (!added.IsOk()) {

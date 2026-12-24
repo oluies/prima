@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 #include "catch.hpp"
 #include "fixtures.hpp"
@@ -417,4 +419,262 @@ TEST_CASE("what counts as an ignored value is plain decimal, the same in every r
 	REQUIRE(q.HasValue());
 	CHECK(q.Value().problem.lower[0] == -inf);
 	CHECK(q.Value().problem.lower[1] == -inf);
+}
+
+// The known bugs of the next review round, each again the C++ third of a Scala and a Rust test.
+
+TEST_CASE("presolve does not fold a shift or a bound that is not finite", "[presolve]") {
+	// 10 z1 - 10 z2 + x >= 0 and x + y >= 1, z1 and z2 fixed at 1e308: each product overflows,
+	// with opposite signs, so the row's shift would be NaN.
+	const auto p = prima::LpProblem::FromCsr({0.0, 0.0, 1.0, 1.0}, 0.0, {0U, 3U, 5U}, {0U, 1U, 2U, 2U, 3U},
+	                                         {10.0, -10.0, 1.0, 1.0, 1.0}, {0.0, 1.0}, 0U, {1e308, 1e308, 0.0, 0.0},
+	                                         {1e308, 1e308, INF, INF});
+	REQUIRE(p.HasValue());
+	const auto pre = prima::Presolve(p.Value());
+	INFO(pre.Message());
+	REQUIRE(pre.HasValue());
+	CHECK_FALSE(pre.Value().ProvenStatus().has_value());
+	// Neither column can be folded into the row, so both stay and nothing else follows.
+	CHECK(pre.Value().Stats().Total() == 0U);
+	REQUIRE(pre.Value().Reduced().has_value());
+	CHECK(pre.Value().Reduced()->rhs == p.Value().rhs);
+	CHECK(pre.Value().Reduced()->lower == p.Value().lower);
+	CHECK(pre.Value().Reduced()->upper == p.Value().upper);
+	CHECK(pre.Value().Reduced()->constraint_matrix.values == p.Value().constraint_matrix.values);
+
+	// 1e-300 x >= 1e10 with x >= 0: the bound it implies, 1e310, is not a double. The row stays.
+	const auto q = prima::LpProblem::FromCsr({1.0, 1.0}, 0.0, {0U, 1U, 3U}, {0U, 0U, 1U}, {1e-300, 1.0, 1.0},
+	                                         {1e10, 1.0}, 0U, {0.0, 0.0}, {INF, INF});
+	REQUIRE(q.HasValue());
+	const auto kept = prima::Presolve(q.Value());
+	REQUIRE(kept.HasValue());
+	CHECK_FALSE(kept.Value().ProvenStatus().has_value());
+	CHECK(kept.Value().Stats().singleton_rows == 0U);
+	REQUIRE(kept.Value().Reduced().has_value());
+	CHECK(kept.Value().Reduced()->rhs == q.Value().rhs);
+	CHECK(kept.Value().Reduced()->lower == q.Value().lower);
+	CHECK(kept.Value().Reduced()->upper == q.Value().upper);
+}
+
+namespace {
+std::string Mps(const std::string &columns, const std::string &rhs, const std::string &bounds) {
+	return "ROWS\n N  C\n G  R1\nCOLUMNS\n" + columns + "RHS\n" + rhs + "BOUNDS\n" + bounds + "ENDATA\n";
+}
+} // namespace
+
+TEST_CASE("an MPS entry listed twice whose sum overflows is an error", "[mps]") {
+	const auto e = prima::ReadMps(Mps("    X    R1   1e308\n    X    R1   1e308\n", "", ""), "t");
+	REQUIRE_FALSE(e.HasValue());
+	// By the names in the file, as the Scala and Rust readers report it.
+	CHECK(Mentions(e.Message(), "row 'R1' has a coefficient on column 'X' that is not finite"));
+	// A sum that stays finite is still merged.
+	const auto ok = prima::ReadMps(Mps("    X    R1   1.0\n    X    R1   2.0\n", "", ""), "t");
+	REQUIRE(ok.HasValue());
+	CHECK(ok.Value().problem.constraint_matrix.values == std::vector<double> {3.0});
+}
+
+TEST_CASE("an MPS number past the double range reads as infinity or zero", "[mps]") {
+	// An infinite bound is a bound left open; a coefficient too small to hold is zero.
+	const auto inst = prima::ReadMps(Mps("    X    R1   1.0\n    Y    R1   1e-400\n    Y    C    1.0\n",
+	                                     "    RHS  R1   1.0\n", " UP BND  X  1e400\n LO BND  Y  -1e400\n"),
+	                                 "t");
+	INFO(inst.Message());
+	REQUIRE(inst.HasValue());
+	const prima::LpProblem &p = inst.Value().problem;
+	CHECK(p.upper == std::vector<double> {INF, INF});
+	CHECK(p.lower == std::vector<double> {0.0, -INF});
+	CHECK(p.constraint_matrix.col_indices == std::vector<std::size_t> {0U});
+	CHECK(p.constraint_matrix.values == std::vector<double> {1.0});
+	// Where the magnitude lies does not depend on how the digits are written.
+	for (const std::string big : {"0.001e500", "100000e399", "+1E+400", "00012.5e400"}) {
+		const auto up = prima::ReadMps(Mps("    X    R1   1.0\n", "", " UP BND  X  " + big + "\n"), "t");
+		INFO(big << ": " << up.Message());
+		REQUIRE(up.HasValue());
+		CHECK(up.Value().problem.upper[0] == INF);
+	}
+	for (const std::string small : {"1000e-500", "0.00001e-399", "-1E-400", "0.0e999999999999999999999"}) {
+		const auto up = prima::ReadMps(Mps("    X    R1   1.0\n", "", " UP BND  X  " + small + "\n"), "t");
+		INFO(small << ": " << up.Message());
+		REQUIRE(up.HasValue());
+		CHECK(up.Value().problem.upper[0] == 0.0);
+	}
+}
+
+TEST_CASE("an MPS value that is not finite where one is needed is an error", "[mps]") {
+	const std::string x = "    X    R1   1.0\n";
+	const std::vector<std::pair<std::string, std::string>> cases = {
+	    {Mps("    X    R1   1e400\n", "", ""), "row 'R1'"},
+	    {Mps("    X    C    1e400\n", "", ""), "objective"},
+	    {Mps(x, "    RHS  R1   1e400\n", ""), "right-hand side"},
+	    {Mps(x, "    RHS  C    1e400\n", ""), "objective"},
+	    {Mps(x, "", " FX BND  X  1e400\n"), "bound"},
+	    {Mps(x, "", " LO BND  X  1e400\n"), "bound"},
+	    {Mps(x, "", " UP BND  X  -1e400\n"), "bound"},
+	    {Mps(x, "", " UP BND  X  NaN\n"), "bound"},
+	    {"ROWS\n N  C\n G  R1\nCOLUMNS\n" + x + "RANGES\n    RNG  R1   NaN\nENDATA\n", "range"},
+	};
+	for (const auto &c : cases) {
+		const auto e = prima::ReadMps(c.first, "t");
+		INFO(c.second << ": " << e.Message());
+		REQUIRE_FALSE(e.HasValue());
+		CHECK(Mentions(e.Message(), c.second));
+		CHECK(Mentions(e.Message(), "not finite"));
+	}
+}
+
+TEST_CASE("a restored DualInfeasible from a reduced DualInfeasible solve is a ray", "[presolve]") {
+	// min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself ends
+	// DualInfeasible, and z's value has no place in the direction.
+	prima::LpBuilder b(3U);
+	REQUIRE(b.ObjectiveCoefficient(0U, -1.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(1U, -1.0).IsOk());
+	REQUIRE(b.Bounds(0U, 0.0, INF).IsOk());
+	REQUIRE(b.Bounds(1U, 0.0, INF).IsOk());
+	REQUIRE(b.Bounds(2U, 5.0, 5.0).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}, {1U, -1.0}, {2U, 1.0}}, 0.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const prima::LpProblem &problem = built.Value().problem;
+	const auto pre = prima::Presolve(problem);
+	REQUIRE(pre.HasValue());
+	const auto reduced = prima::Solve(*pre.Value().Reduced(), prima::PdhgParams());
+	REQUIRE(reduced.HasValue());
+	REQUIRE(reduced.Value().status == prima::SolveStatus::DUAL_INFEASIBLE);
+	const auto s = pre.Value().Restore(reduced.Value());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::DUAL_INFEASIBLE);
+	CHECK(s.Value().primal[2] == 0.0);
+	const auto shortfall = prima::DualInfeasibility(problem, s.Value().primal, nullptr);
+	REQUIRE(shortfall.has_value());
+	CHECK(*shortfall <= prima::PdhgParams().infeasibility_tolerance);
+}
+
+TEST_CASE("a restored PrimalInfeasible prices a singleton row as part of the ray", "[presolve]") {
+	// x free, y >= 0, x >= 1 and -x - y >= 0. Presolve folds x >= 1 into x's lower bound, and
+	// the reduced proof leans on that bound; the original's has to put the weight on the row.
+	prima::LpBuilder b(2U);
+	REQUIRE(b.ObjectiveCoefficient(0U, 1.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(1U, 1.0).IsOk());
+	REQUIRE(b.Bounds(1U, 0.0, INF).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}}, 1.0).IsOk());
+	REQUIRE(b.GreaterThan({{0U, -1.0}, {1U, -1.0}}, 0.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const prima::LpProblem &problem = built.Value().problem;
+	const auto pre = prima::Presolve(problem);
+	REQUIRE(pre.HasValue());
+	CHECK(pre.Value().Stats().singleton_rows == 1U);
+	const auto reduced = prima::Solve(*pre.Value().Reduced(), prima::PdhgParams());
+	REQUIRE(reduced.HasValue());
+	REQUIRE(reduced.Value().status == prima::SolveStatus::PRIMAL_INFEASIBLE);
+	const auto s = pre.Value().Restore(reduced.Value());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::PRIMAL_INFEASIBLE);
+	// The row takes exactly what its column's bound carried in the reduced proof.
+	CHECK(s.Value().dual == std::vector<double> {reduced.Value().dual[0], reduced.Value().dual[0]});
+	const auto shortfall = prima::PrimalInfeasibility(problem, s.Value().dual, nullptr);
+	REQUIRE(shortfall.has_value());
+	CHECK(*shortfall <= prima::PdhgParams().infeasibility_tolerance);
+}
+
+TEST_CASE("a column removed as unbounded is restored inside its bounds", "[presolve]") {
+	// min -x + u + v with x in [3, inf) in no row, and u + 2v >= 2 over u, v >= 0.
+	prima::LpBuilder b(3U);
+	REQUIRE(b.ObjectiveCoefficient(0U, -1.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(1U, 1.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(2U, 1.0).IsOk());
+	REQUIRE(b.Bounds(0U, 3.0, INF).IsOk());
+	REQUIRE(b.Bounds(1U, 0.0, INF).IsOk());
+	REQUIRE(b.Bounds(2U, 0.0, INF).IsOk());
+	REQUIRE(b.GreaterThan({{1U, 1.0}, {2U, 2.0}}, 2.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const auto pre = prima::Presolve(built.Value().problem);
+	REQUIRE(pre.HasValue());
+	CHECK(pre.Value().UnboundedIfFeasible());
+	prima::PdhgParams brief;
+	brief.max_iterations = 3U;
+	const auto reduced = prima::Solve(*pre.Value().Reduced(), brief);
+	REQUIRE(reduced.HasValue());
+	const auto s = pre.Value().Restore(reduced.Value());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::ITERATION_LIMIT);
+	CHECK(s.Value().primal[0] == 3.0);
+	// The same with the infinite side below: x in (-inf, -3] with cost 1.
+	prima::LpBuilder c(2U);
+	REQUIRE(c.ObjectiveCoefficient(0U, 1.0).IsOk());
+	REQUIRE(c.ObjectiveCoefficient(1U, 1.0).IsOk());
+	REQUIRE(c.Bounds(0U, -INF, -3.0).IsOk());
+	REQUIRE(c.Bounds(1U, 0.0, INF).IsOk());
+	REQUIRE(c.GreaterThan({{1U, 1.0}}, 1.0).IsOk());
+	const auto below_built = c.Build();
+	REQUIRE(below_built.HasValue());
+	const auto below = prima::Presolve(below_built.Value().problem);
+	REQUIRE(below.HasValue());
+	// Nothing is left to iterate on, so this one ends Optimal and becomes the direction.
+	const auto below_reduced = prima::Solve(*below.Value().Reduced(), brief);
+	REQUIRE(below_reduced.HasValue());
+	const auto d = below.Value().Restore(below_reduced.Value());
+	REQUIRE(d.HasValue());
+	CHECK(d.Value().status == prima::SolveStatus::DUAL_INFEASIBLE);
+	CHECK(d.Value().primal == std::vector<double> {-1.0, 0.0});
+}
+
+TEST_CASE("a restored solution carries no step size or primal weight", "[presolve]") {
+	// x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
+	// belong to that problem's scaling, not the original's.
+	prima::LpBuilder b(3U);
+	for (std::size_t j = 0U; j < 3U; j++) {
+		REQUIRE(b.ObjectiveCoefficient(j, 1.0).IsOk());
+	}
+	REQUIRE(b.Bounds(0U, 2.0, 2.0).IsOk());
+	REQUIRE(b.Bounds(1U, 0.0, INF).IsOk());
+	REQUIRE(b.Bounds(2U, 0.0, INF).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}, {1U, 1.0}, {2U, 2.0}}, 4.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const auto pre = prima::Presolve(built.Value().problem);
+	REQUIRE(pre.HasValue());
+	const auto reduced = prima::Solve(*pre.Value().Reduced(), prima_test::FixtureParams());
+	REQUIRE(reduced.HasValue());
+	CHECK(reduced.Value().final_step_size > 0.0);
+	CHECK(reduced.Value().final_primal_weight > 0.0);
+	const auto s = pre.Value().Restore(reduced.Value());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::OPTIMAL);
+	// Zero is this type's unset, as in a default LpSolution; Scala and Rust use NaN.
+	CHECK(s.Value().final_step_size == 0.0);
+	CHECK(s.Value().final_primal_weight == 0.0);
+	const auto ws = prima::WarmStart::FromSolution(s.Value());
+	REQUIRE(ws.HasValue());
+	CHECK_FALSE(ws.Value().step_size.has_value());
+	CHECK_FALSE(ws.Value().primal_weight.has_value());
+	// Solve returns the restored solution, so the same holds there; when it falls back to the
+	// original and that solve is not conclusive either, the restored point is still what comes
+	// back.
+	const auto solved = pre.Value().Solve(prima_test::FixtureParams(), nullptr);
+	REQUIRE(solved.HasValue());
+	CHECK(solved.Value().final_step_size == 0.0);
+	CHECK(solved.Value().final_primal_weight == 0.0);
+	prima::PdhgParams brief;
+	brief.max_iterations = 3U;
+	const auto limited = pre.Value().Solve(brief, nullptr);
+	REQUIRE(limited.HasValue());
+	CHECK(limited.Value().status == prima::SolveStatus::ITERATION_LIMIT);
+	CHECK(limited.Value().final_step_size == 0.0);
+	CHECK(limited.Value().final_primal_weight == 0.0);
+}
+
+TEST_CASE("only presolve makes a PresolveResult", "[presolve]") {
+	// Restore indexes with the undo records and the maps it holds, so nothing but the presolve
+	// that computed them may supply them; Scala and Rust keep the constructor to themselves too.
+	using Indices = std::vector<std::size_t>;
+	const bool constructible =
+	    std::is_constructible<prima::PresolveResult, prima::LpProblem, std::optional<prima::LpProblem>,
+	                          prima::PresolveStats, std::vector<prima::PresolveResult::Undo>, Indices, Indices, bool,
+	                          bool, std::vector<std::pair<std::size_t, double>>>::value;
+	CHECK_FALSE(constructible);
+	// A result presolve made is still an ordinary value.
+	CHECK(std::is_copy_constructible<prima::PresolveResult>::value);
+	CHECK(std::is_move_constructible<prima::PresolveResult>::value);
 }

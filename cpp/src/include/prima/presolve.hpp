@@ -38,6 +38,12 @@ struct PresolveStats {
 	[[nodiscard]] std::size_t Total() const;
 };
 
+class PresolveResult;
+
+//! Presolve with the pass limit given: passes stop once one changes nothing, or after
+//! max_passes.
+Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_passes);
+
 class PresolveResult {
 public:
 	//! One logged reduction, for Restore.
@@ -56,10 +62,6 @@ public:
 		double coefficient = 0.0;
 		double bound = 0.0;
 	};
-
-	PresolveResult(LpProblem original, std::optional<LpProblem> reduced, PresolveStats stats, std::vector<Undo> undo,
-	               std::vector<std::size_t> column_map, std::vector<std::size_t> row_map, bool proven_infeasible,
-	               bool unbounded_if_feasible, std::vector<std::pair<std::size_t, double>> improving_directions);
 
 	//! The accessors returning references are ref-qualified (rule 6.8.4): there is no reference
 	//! into a temporary result to be had.
@@ -89,6 +91,14 @@ public:
 	Expected<LpSolution> Restore(const LpSolution &solution) const;
 
 private:
+	//! Only PresolveWith makes one, as in Scala and Rust: Restore uses the undo records and the
+	//! maps as indices into the original, and trusts them because presolve computed them.
+	friend Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_passes);
+
+	PresolveResult(LpProblem original, std::optional<LpProblem> reduced, PresolveStats stats, std::vector<Undo> undo,
+	               std::vector<std::size_t> column_map, std::vector<std::size_t> row_map, bool proven_infeasible,
+	               bool unbounded_if_feasible, std::vector<std::pair<std::size_t, double>> improving_directions);
+
 	LpProblem original_;
 	std::optional<LpProblem> reduced_;
 	PresolveStats stats_;
@@ -105,10 +115,6 @@ private:
 
 //! Reduce `problem` as far as the exact rules allow, in at most 20 passes (the Scala default).
 Expected<PresolveResult> Presolve(const LpProblem &problem);
-
-//! Presolve with the pass limit given: passes stop once one changes nothing, or after
-//! max_passes.
-Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_passes);
 
 } // namespace prima
 

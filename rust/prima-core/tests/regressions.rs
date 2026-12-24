@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use prima_lp::certificates::dual_infeasibility;
+use prima_lp::certificates::{dual_infeasibility, primal_infeasibility};
 use prima_lp::pdhg::{self, WarmStart};
 use prima_lp::{LpBuilder, LpProblem, PdhgParams, SolveStatus, SparseMatrix, presolve};
 use serde_json::Value;
@@ -232,4 +232,230 @@ fn what_counts_as_an_ignored_value_is_plain_decimal_the_same_in_every_reader() {
     .problem;
     assert_eq!(q.lower[0], f64::NEG_INFINITY, "FR X -1.5e3 frees X");
     assert_eq!(q.lower[1], f64::NEG_INFINITY, "FR BND 7 frees 7");
+}
+
+// The known bugs of the next review round, each again the Rust half of a Scala and a C++ test.
+
+#[test]
+fn presolve_does_not_fold_a_shift_or_a_bound_that_is_not_finite() {
+    // 10 z1 - 10 z2 + x >= 0 and x + y >= 1, z1 and z2 fixed at 1e308: each product overflows,
+    // with opposite signs, so the row's shift would be NaN.
+    let inf = f64::INFINITY;
+    let p = LpProblem::from_csr(
+        vec![0.0, 0.0, 1.0, 1.0],
+        0.0,
+        &[0, 3, 5],
+        &[0, 1, 2, 2, 3],
+        &[10.0, -10.0, 1.0, 1.0, 1.0],
+        vec![0.0, 1.0],
+        0,
+        vec![1e308, 1e308, 0.0, 0.0],
+        vec![1e308, 1e308, inf, inf],
+    )
+    .unwrap();
+    let pre = presolve(&p);
+    assert_eq!(pre.proven_status(), None);
+    // Neither column can be folded into the row, so both stay and nothing else follows.
+    assert_eq!(pre.stats.total(), 0);
+    assert_eq!(pre.reduced(), &p);
+
+    // 1e-300 x >= 1e10 with x >= 0: the bound it implies, 1e310, is not a double. The row stays.
+    let q = LpProblem::from_csr(
+        vec![1.0, 1.0],
+        0.0,
+        &[0, 1, 3],
+        &[0, 0, 1],
+        &[1e-300, 1.0, 1.0],
+        vec![1e10, 1.0],
+        0,
+        vec![0.0, 0.0],
+        vec![inf, inf],
+    )
+    .unwrap();
+    let pre = presolve(&q);
+    assert_eq!(pre.proven_status(), None);
+    assert_eq!(pre.stats.singleton_rows, 0);
+    assert_eq!(pre.reduced(), &q);
+}
+
+fn mps(columns: &str, rhs: &str, bounds: &str) -> String {
+    format!("ROWS\n N  C\n G  R1\nCOLUMNS\n{columns}RHS\n{rhs}BOUNDS\n{bounds}ENDATA\n")
+}
+
+#[test]
+fn an_mps_entry_listed_twice_whose_sum_overflows_is_an_error() {
+    let text = mps("    X    R1   1e308\n    X    R1   1e308\n", "", "");
+    let e = prima_lp::mps::from_str(&text, "t").unwrap_err();
+    assert!(e.0.contains("not finite"), "{e}");
+    // A sum that stays finite is still merged.
+    let text = mps("    X    R1   1.0\n    X    R1   2.0\n", "", "");
+    let ok = prima_lp::mps::from_str(&text, "t").unwrap();
+    assert_eq!(ok.problem.constraint_matrix.values, vec![3.0]);
+}
+
+#[test]
+fn an_mps_number_past_the_double_range_reads_as_infinity_or_zero() {
+    // An infinite bound is a bound left open; a coefficient too small to hold is zero.
+    let text = mps(
+        "    X    R1   1.0\n    Y    R1   1e-400\n    Y    C    1.0\n",
+        "    RHS  R1   1.0\n",
+        " UP BND  X  1e400\n LO BND  Y  -1e400\n",
+    );
+    let p = prima_lp::mps::from_str(&text, "t").unwrap().problem;
+    assert_eq!(p.upper, vec![f64::INFINITY, f64::INFINITY]);
+    assert_eq!(p.lower, vec![0.0, f64::NEG_INFINITY]);
+    assert_eq!(p.constraint_matrix.col_indices, vec![0]);
+    assert_eq!(p.constraint_matrix.values, vec![1.0]);
+}
+
+#[test]
+fn an_mps_value_that_is_not_finite_where_one_is_needed_is_an_error() {
+    let x = "    X    R1   1.0\n";
+    let cases = [
+        (mps("    X    R1   1e400\n", "", ""), "row 'R1'"),
+        (mps("    X    C    1e400\n", "", ""), "objective"),
+        (mps(x, "    RHS  R1   1e400\n", ""), "right-hand side"),
+        (mps(x, "    RHS  C    1e400\n", ""), "objective"),
+        (mps(x, "", " FX BND  X  1e400\n"), "bound"),
+        (mps(x, "", " LO BND  X  1e400\n"), "bound"),
+        (mps(x, "", " UP BND  X  -1e400\n"), "bound"),
+        (mps(x, "", " UP BND  X  NaN\n"), "bound"),
+        (
+            format!("ROWS\n N  C\n G  R1\nCOLUMNS\n{x}RANGES\n    RNG  R1   NaN\nENDATA\n"),
+            "range",
+        ),
+    ];
+    for (text, want) in cases {
+        let e = prima_lp::mps::from_str(&text, "t").expect_err(want);
+        assert!(
+            e.0.contains(want) && e.0.contains("not finite"),
+            "{e} should mention {want:?}"
+        );
+    }
+}
+
+#[test]
+fn a_restored_dual_infeasible_from_a_reduced_dual_infeasible_solve_is_a_ray() {
+    // min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself ends
+    // DualInfeasible, and z's value has no place in the direction.
+    let mut b = LpBuilder::new(3);
+    b.objective_coefficient(0, -1.0);
+    b.objective_coefficient(1, -1.0);
+    b.bounds(0, 0.0, f64::INFINITY);
+    b.bounds(1, 0.0, f64::INFINITY);
+    b.bounds(2, 5.0, 5.0);
+    b.greater_than(vec![(0, 1.0), (1, -1.0), (2, 1.0)], 0.0);
+    let problem = b.build().0;
+    let pre = presolve(&problem);
+    let reduced = prima_lp::solve(pre.reduced(), &PdhgParams::default());
+    assert_eq!(reduced.status, SolveStatus::DualInfeasible);
+    let s = pre.restore(&reduced);
+    assert_eq!(s.status, SolveStatus::DualInfeasible);
+    assert_eq!(s.primal[2], 0.0);
+    let shortfall = dual_infeasibility(&problem, &s.primal, None);
+    assert!(
+        shortfall.is_some_and(|v| v <= PdhgParams::default().infeasibility_tolerance),
+        "{shortfall:?}"
+    );
+}
+
+#[test]
+fn a_restored_primal_infeasible_prices_a_singleton_row_as_part_of_the_ray() {
+    // x free, y >= 0, x >= 1 and -x - y >= 0. Presolve folds x >= 1 into x's lower bound, and
+    // the reduced proof leans on that bound; the original's has to put the weight on the row.
+    let mut b = LpBuilder::new(2);
+    b.objective_coefficient(0, 1.0);
+    b.objective_coefficient(1, 1.0);
+    b.bounds(1, 0.0, f64::INFINITY);
+    b.greater_than(vec![(0, 1.0)], 1.0);
+    b.greater_than(vec![(0, -1.0), (1, -1.0)], 0.0);
+    let problem = b.build().0;
+    let pre = presolve(&problem);
+    assert_eq!(pre.stats.singleton_rows, 1);
+    let reduced = prima_lp::solve(pre.reduced(), &PdhgParams::default());
+    assert_eq!(reduced.status, SolveStatus::PrimalInfeasible);
+    let s = pre.restore(&reduced);
+    assert_eq!(s.status, SolveStatus::PrimalInfeasible);
+    // The row takes exactly what its column's bound carried in the reduced proof.
+    assert_eq!(s.dual, vec![reduced.dual[0], reduced.dual[0]]);
+    let shortfall = primal_infeasibility(&problem, &s.dual, None);
+    assert!(
+        shortfall.is_some_and(|v| v <= PdhgParams::default().infeasibility_tolerance),
+        "{shortfall:?}"
+    );
+}
+
+/// min -x + u + v with x in [3, inf) in no row, and u + 2v >= 2 over u, v >= 0.
+fn unbounded_column_with_a_lower_bound() -> LpProblem {
+    let mut b = LpBuilder::new(3);
+    b.objective_coefficient(0, -1.0);
+    b.objective_coefficient(1, 1.0);
+    b.objective_coefficient(2, 1.0);
+    b.bounds(0, 3.0, f64::INFINITY);
+    b.bounds(1, 0.0, f64::INFINITY);
+    b.bounds(2, 0.0, f64::INFINITY);
+    b.greater_than(vec![(1, 1.0), (2, 2.0)], 2.0);
+    b.build().0
+}
+
+#[test]
+fn a_column_removed_as_unbounded_is_restored_inside_its_bounds() {
+    let problem = unbounded_column_with_a_lower_bound();
+    let pre = presolve(&problem);
+    assert!(pre.unbounded_if_feasible);
+    let short = PdhgParams {
+        max_iterations: 3,
+        ..Default::default()
+    };
+    let s = pre.restore(&prima_lp::solve(pre.reduced(), &short));
+    assert_eq!(s.status, SolveStatus::IterationLimit);
+    assert_eq!(s.primal[0], 3.0);
+    // The same with the infinite side below: x in (-inf, -3] with cost 1.
+    let mut b = LpBuilder::new(2);
+    b.objective_coefficient(0, 1.0);
+    b.objective_coefficient(1, 1.0);
+    b.bounds(0, f64::NEG_INFINITY, -3.0);
+    b.bounds(1, 0.0, f64::INFINITY);
+    b.greater_than(vec![(1, 1.0)], 1.0);
+    let problem = b.build().0;
+    let pre = presolve(&problem);
+    // Nothing is left to iterate on, so this one ends Optimal and becomes the direction.
+    let s = pre.restore(&prima_lp::solve(pre.reduced(), &short));
+    assert_eq!(s.status, SolveStatus::DualInfeasible);
+    assert_eq!(s.primal, vec![-1.0, 0.0]);
+}
+
+#[test]
+fn a_restored_solution_carries_no_step_size_or_primal_weight() {
+    // x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
+    // belong to that problem's scaling, not the original's.
+    let mut b = LpBuilder::new(3);
+    for j in 0..3 {
+        b.objective_coefficient(j, 1.0);
+    }
+    b.bounds(0, 2.0, 2.0);
+    b.bounds(1, 0.0, f64::INFINITY);
+    b.bounds(2, 0.0, f64::INFINITY);
+    b.greater_than(vec![(0, 1.0), (1, 1.0), (2, 2.0)], 4.0);
+    let problem = b.build().0;
+    let pre = presolve(&problem);
+    let reduced = prima_lp::solve(pre.reduced(), &params());
+    assert!(reduced.final_step_size > 0.0 && reduced.final_primal_weight > 0.0);
+    let s = pre.restore(&reduced);
+    assert_eq!(s.status, SolveStatus::Optimal);
+    assert!(s.final_step_size.is_nan() && s.final_primal_weight.is_nan());
+    let ws = WarmStart::from_solution(&s);
+    assert_eq!((ws.step_size, ws.primal_weight), (None, None));
+    // `solve` returns the restored solution, so the same holds there; when it falls back to
+    // the original and that solve is not conclusive either, the restored point is still what
+    // comes back.
+    let solved = pre.solve(&params(), &|| false);
+    assert!(solved.final_step_size.is_nan() && solved.final_primal_weight.is_nan());
+    let short = PdhgParams {
+        max_iterations: 3,
+        ..Default::default()
+    };
+    let limited = pre.solve(&short, &|| false);
+    assert_eq!(limited.status, SolveStatus::IterationLimit);
+    assert!(limited.final_step_size.is_nan() && limited.final_primal_weight.is_nan());
 }

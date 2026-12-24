@@ -378,3 +378,53 @@ class MpsReaderSuite extends munit.FunSuite:
     val mps = "OBJSENSE\n    MAX\nROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\nENDATA\n"
     intercept[MpsParseException](MpsReader.fromString(mps))
   }
+
+  private def mps(columns: String, rhs: String, bounds: String): String =
+    s"ROWS\n N  C\n G  R1\nCOLUMNS\n${columns}RHS\n${rhs}BOUNDS\n${bounds}ENDATA\n"
+
+  test("an MPS entry listed twice whose sum overflows is an error") {
+    val e = intercept[MpsParseException] {
+      MpsReader.fromString(mps("    X    R1   1e308\n    X    R1   1e308\n", "", ""))
+    }
+    assert(e.getMessage.contains("not finite"), e.getMessage)
+    // A sum that stays finite is still merged.
+    val ok = MpsReader.fromString(mps("    X    R1   1.0\n    X    R1   2.0\n", "", ""))
+    assertEquals(ok.problem.constraintMatrix.values.toSeq, Seq(3.0))
+  }
+
+  test("an MPS number past the double range reads as infinity or zero") {
+    // An infinite bound is a bound left open; a coefficient too small to hold is zero.
+    val p = MpsReader
+      .fromString(
+        mps(
+          "    X    R1   1.0\n    Y    R1   1e-400\n    Y    C    1.0\n",
+          "    RHS  R1   1.0\n",
+          " UP BND  X  1e400\n LO BND  Y  -1e400\n",
+        )
+      )
+      .problem
+    assertEquals(p.variableUpper.toSeq, Seq(Double.PositiveInfinity, Double.PositiveInfinity))
+    assertEquals(p.variableLower.toSeq, Seq(0.0, Double.NegativeInfinity))
+    assertEquals(p.constraintMatrix.colIndices.toSeq, Seq(0))
+    assertEquals(p.constraintMatrix.values.toSeq, Seq(1.0))
+  }
+
+  test("an MPS value that is not finite where one is needed is an error") {
+    val x = "    X    R1   1.0\n"
+    val cases = Seq(
+      mps("    X    R1   1e400\n", "", "")       -> "row 'R1'",
+      mps("    X    C    1e400\n", "", "")       -> "objective",
+      mps(x, "    RHS  R1   1e400\n", "")        -> "right-hand side",
+      mps(x, "    RHS  C    1e400\n", "")        -> "objective",
+      mps(x, "", " FX BND  X  1e400\n")          -> "bound",
+      mps(x, "", " LO BND  X  1e400\n")          -> "bound",
+      mps(x, "", " UP BND  X  -1e400\n")         -> "bound",
+      mps(x, "", " UP BND  X  NaN\n")            -> "bound",
+      s"ROWS\n N  C\n G  R1\nCOLUMNS\n${x}RANGES\n    RNG  R1   NaN\nENDATA\n" -> "range",
+    )
+    cases.foreach { (text, want) =>
+      val e = intercept[MpsParseException](MpsReader.fromString(text))
+      assert(e.getMessage.contains(want) && e.getMessage.contains("not finite"), s"${e.getMessage} should mention $want")
+    }
+  }
+

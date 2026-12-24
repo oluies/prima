@@ -178,16 +178,44 @@ object Presolve:
         if target >= 0 then dual(target) = solution.dual(r)
         r += 1
 
-      // `c_j - K_j'y` over the rows whose duals are already restored. Rows still to
+      // `cost - K_j'y` over the rows whose duals are already restored. Rows still to
       // come in `undo` hold zero, so they contribute nothing yet.
       val transpose = original.constraintMatrix.transpose
-      def reducedCostNow(column: Int): Double =
-        var rc = original.objectiveRaw(column)
+      def priced(cost: Double, column: Int): Double =
+        var rc = cost
         var p  = transpose.rowPtr(column)
         while p < transpose.rowPtr(column + 1) do
           rc -= transpose.values(p) * dual(transpose.colIndices(p))
           p += 1
         rc
+      def reducedCostNow(column: Int): Double = priced(original.objectiveRaw(column), column)
+
+      // A `PrimalInfeasible` dual is a ray, a proof that no point satisfies the rows and the
+      // bounds, and it has to stay one against the original. The reduced proof leans on the
+      // bounds of the reduced problem, some of which presolve made out of singleton rows; the
+      // original has those rows and not those bounds. So a singleton row is priced from the
+      // ray alone -- `-K_j'y`, no cost in it -- and against the bound the reduced proof used
+      // for its column, not from the reduced cost and the point, which mean nothing here.
+      // Without this the example in PresolveSuite restored a dual that scored 8.6e-6 against
+      // a tolerance of 1e-8, under a status that says it is a certificate.
+      val ray = solution.status == SolveStatus.PrimalInfeasible
+      // For each original column, the bounds it had in the problem the reduced solve saw: the
+      // reduced problem's for a column that survived, the value on both sides for a fixed
+      // one, its own otherwise.
+      val boundBelow = if ray then original.lowerRaw.clone() else Array.emptyDoubleArray
+      val boundAbove = if ray then original.upperRaw.clone() else Array.emptyDoubleArray
+      if ray then
+        var k = 0
+        while k < columnMap.length do
+          boundBelow(columnMap(k)) = reducedOrNull.lowerRaw(k)
+          boundAbove(columnMap(k)) = reducedOrNull.upperRaw(k)
+          k += 1
+        undo.foreach {
+          case Undo.FixedColumn(index, value) =>
+            boundBelow(index) = value
+            boundAbove(index) = value
+          case _ => ()
+        }
 
       undo.foreach {
         case Undo.FixedColumn(index, value) =>
@@ -212,8 +240,13 @@ object Presolve:
           // strictly inside is slack and prices at zero — pricing it anyway
           // produces a dual outside the cone on a `>=` row, and leaves the
           // reduced cost no longer equal to `c - K'y`.
-          val x  = primal(column)
-          val rc = reduced0(column)
+          // For a ray, a positive reduced cost is valued at the lower bound and a negative
+          // one at the upper, as `Certificates.primalInfeasibility` does.
+          val rc = if ray then priced(0.0, column) else reduced0(column)
+          val x =
+            if !ray then primal(column)
+            else if rc > 0.0 then boundBelow(column)
+            else boundAbove(column)
           val onBound = math.abs(x - bound) <= 1e-7 * math.max(1.0, math.abs(bound))
           val price   = if coefficient != 0.0 then rc / coefficient else 0.0
           // A `>=` row can only push, so only a non-negative price is a dual of it.
@@ -237,8 +270,9 @@ object Presolve:
             dual(index) = price
             // Transfer the reduced cost to the row rather than counting it in
             // both places. A second singleton row on the same column then sees
-            // nothing left to claim and correctly prices at zero.
-            reduced0(column) = rc - coefficient * price
+            // nothing left to claim and correctly prices at zero. (Read from the column,
+            // not `rc`: for a ray `rc` has no cost in it.)
+            reduced0(column) = reduced0(column) - coefficient * price
           else dual(index) = 0.0
       }
 
@@ -254,8 +288,24 @@ object Presolve:
 
       // A `DualInfeasible` result carries its certificate in `primal`, as `Pdhg`'s does: the
       // direction, not a feasible point, which is what the restored point would otherwise be.
-      if status == SolveStatus.DualInfeasible && solution.status == SolveStatus.Optimal then
-        java.util.Arrays.fill(primal, 0.0)
+      if status == SolveStatus.DualInfeasible then
+        if solution.status == SolveStatus.Optimal then
+          // The reduced problem has an optimum, so the direction is all in the columns
+          // removed as unbounded.
+          java.util.Arrays.fill(primal, 0.0)
+        else
+          // The reduced solve found a direction of its own, and the kept columns hold it. A
+          // removed column was fixed or sat at a finite bound: it does not move along any
+          // direction, and its value, which the loop above wrote, is not part of one. With
+          // z fixed at 5 beside a direction of length 4e5, the 5 alone put the certificate's
+          // shortfall at 1.2e-5 against 1e-8.
+          undo.foreach {
+            case Undo.FixedColumn(index, _)    => primal(index) = 0.0
+            case Undo.EmptyColumn(index, _, _) => primal(index) = 0.0
+            case _                             => ()
+          }
+        // Either way the columns removed as unbounded improve the objective too, and are in
+        // no row the direction could break.
         improvingDirections.foreach((column, sign) => primal(column) = sign)
 
       val restoredPrimal = Unsafe.wrap(primal)
@@ -270,6 +320,10 @@ object Presolve:
         // not the reduced solve's, which describes a different problem.
         dualObjectiveValue = restoredKkt.dualObjective,
         kkt = restoredKkt,
+        // Unset: the step size and primal weight the reduced solve ended on are in the
+        // reduced problem's scaling, and a warm start of the original must not take them.
+        finalStepSize = Double.NaN,
+        finalPrimalWeight = Double.NaN,
       )
 
   end PresolveResult
@@ -315,12 +369,20 @@ object Presolve:
         .map(p => (transpose.colIndices(p), transpose.values(p)))
         .filter((r, _) => rowAlive(r))
 
-    def fixColumn(c: Int, value: Double): Unit =
-      colAlive(c) = false
-      fixedValue(c) = value
-      fixedColumns += 1
-      undo.prepend(Undo.FixedColumn(c, value))
-      colEntries(c).foreach { (r, a) => fixedShift(r) += a * value }
+    // Folding a column into its rows moves `a * value` to each right-hand side. Where that
+    // would leave one that is not finite -- the product overflows, or two of them do with
+    // opposite signs -- the column stays in the problem and this answers false. A NaN shift
+    // used to pass the contradiction test below and reach the builder as a NaN bound.
+    def fixColumn(c: Int, value: Double): Boolean =
+      val entries  = colEntries(c)
+      val foldable = entries.forall((r, a) => (rhs(r) - (fixedShift(r) + a * value)).isFinite)
+      if foldable then
+        colAlive(c) = false
+        fixedValue(c) = value
+        fixedColumns += 1
+        undo.prepend(Undo.FixedColumn(c, value))
+        entries.foreach { (r, a) => fixedShift(r) += a * value }
+      foldable
 
     var pass    = 0
     var changed = true
@@ -331,8 +393,7 @@ object Presolve:
       // Variables pinned by their own bounds carry no freedom.
       var c = 0
       while c < n && !infeasible do
-        if colAlive(c) && lower(c) == upper(c) && lower(c).isFinite then
-          fixColumn(c, lower(c))
+        if colAlive(c) && lower(c) == upper(c) && lower(c).isFinite && fixColumn(c, lower(c)) then
           changed = true
         c += 1
 
@@ -360,8 +421,10 @@ object Presolve:
               emptyRows += 1
               undo.prepend(Undo.EmptyRow(r))
               changed = true
-          else if entries.length == 1 then
-            // One entry means the row is a bound on that variable in disguise.
+          else if entries.length == 1 && (adjusted / entries.head._2).isFinite then
+            // One entry means the row is a bound on that variable in disguise. Unless the
+            // bound is not a number a double holds (the division overflows); then the row
+            // stays.
             val (col, a) = entries.head
             val bound    = adjusted / a
             var lo       = lower(col)
@@ -410,7 +473,13 @@ object Presolve:
             improving += ((c, if cost > 0.0 then -1.0 else 1.0))
             colAlive(c) = false
             emptyColumns += 1
-            undo.prepend(Undo.EmptyColumn(c, 0.0, cost))
+            // Restored at zero, or at the bound nearest it: a solve that ends without a
+            // conclusion still returns a point, and that point is inside the box.
+            val value =
+              if lower(c) > 0.0 then lower(c)
+              else if upper(c) < 0.0 then upper(c)
+              else 0.0
+            undo.prepend(Undo.EmptyColumn(c, value, cost))
           else
             colAlive(c) = false
             fixedValue(c) = at

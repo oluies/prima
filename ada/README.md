@@ -149,13 +149,18 @@ alr toolchain --select gnat_native=15.3.1 gprbuild=26.0.1
 
 cd ada
 alr build                                     # the library, warnings as errors
-alr build -- -XPRIMA_SPARK_ASSERTIONS=on      # the same, executing contracts and invariants
 alr exec -- gnatprove -P prima_spark.gpr -j0  # the proofs
 
 cd tests
 alr build
 ./bin/conformance ../../fixtures/lp           # the fixtures
+
+alr build -- -XPRIMA_SPARK_ASSERTIONS=on      # the tests and the library, with contracts,
+./bin/conformance ../../fixtures/lp           # invariants and the two assumed facts executing
 ```
+
+The switch belongs on the build of a program, as here: it rebuilds the library with assertions
+on, and they execute when that program runs. A later `alr build` without it rebuilds without.
 
 The conformance program makes, for every fixture, the checks
 `../rust/prima-core/tests/conformance.rs` makes of the core:

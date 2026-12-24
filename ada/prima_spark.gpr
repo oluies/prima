@@ -9,10 +9,14 @@ project Prima_Spark is
    for Create_Missing_Dirs use "True";
 
    --  Whether the contracts and loop invariants are also executed. Off by default: gnatprove
-   --  proves every one of them, so at run time they only cost time, and a great deal of it --
-   --  with them on, 30,000 iterations of TIMES demo12 took 100 s of CPU against 8 s without.
-   --  `-XPRIMA_SPARK_ASSERTIONS=on` turns them back on, for debugging a change before it is
-   --  proved.
+   --  proves them, so at run time they only cost time, and a great deal of it -- with them on,
+   --  30,000 iterations of TIMES demo12 took 100 s of CPU against 8 s without.
+   --
+   --  Two facts are taken on trust rather than proved (README.md, "What is assumed"): the
+   --  `pragma Assume` in Prima.Reproducible.Sqrt and the postcondition of Prima.Bits.To_Bits.
+   --  `-XPRIMA_SPARK_ASSERTIONS=on` executes those with everything else; CI runs the fixtures
+   --  that way as well as the default, and it is the mode for debugging a change before it
+   --  is proved.
    type On_Off is ("on", "off");
    Assertions : On_Off := external ("PRIMA_SPARK_ASSERTIONS", "off");
 

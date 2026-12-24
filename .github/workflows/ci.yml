@@ -589,6 +589,19 @@ jobs:
           ./bin/conformance ../../fixtures/lp | tee conformance.log
           tail -n 12 conformance.log >> "$GITHUB_STEP_SUMMARY"
 
+      # The same fixtures with the contracts and invariants executing. The library is built
+      # without them by default, since gnatprove proves them -- all but two facts it takes on
+      # trust: the `pragma Assume` on the square root in Prima.Reproducible, and the
+      # postcondition of Prima.Bits.To_Bits, whose body is outside SPARK. This run is what
+      # checks those two on every fixture, and what keeps the assertions-on build compiling.
+      - name: Conformance with assertions executing
+        working-directory: ada/tests
+        run: |
+          set -euo pipefail
+          alr --non-interactive build -- -XPRIMA_SPARK_ASSERTIONS=on
+          ./bin/conformance ../../fixtures/lp | tee conformance-assertions.log
+          echo "with assertions executing: $(tail -n 1 conformance-assertions.log)" >> "$GITHUB_STEP_SUMMARY"
+
   python:
     name: Python bindings (Python ${{ matrix.python }})
     runs-on: ubuntu-latest

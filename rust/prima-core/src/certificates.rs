@@ -10,9 +10,6 @@ use crate::reproducible::hypot;
 
 /// How far `y` is from proving the primal problem infeasible: a dual ray with `q . y > 0`
 /// whose reduced costs the bounds absorb and that stays in the dual cone.
-// `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
-// value is refused as a certificate rather than slipping through.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>) -> Option<f64> {
     primal_infeasibility_with(problem, y, aty, &problem.constraint_matrix.column_norms())
 }
@@ -20,6 +17,8 @@ pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>)
 /// [`primal_infeasibility`] with the matrix's column norms supplied. A solve tests a
 /// certificate at every checkpoint, twice, and the norms depend only on the matrix: Scala
 /// holds them in a `lazy val`, and this is how a caller here computes them once.
+// `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
+// value is refused as a certificate rather than slipping through.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn primal_infeasibility_with(
     problem: &LpProblem,
@@ -94,15 +93,14 @@ pub fn primal_infeasibility_with(
 
 /// How far `d` is from proving the problem unbounded: a primal ray with `c . d < 0` that keeps
 /// every row and finite bound.
-// `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
-// value is refused as a certificate rather than slipping through.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn dual_infeasibility(problem: &LpProblem, d: &[f64], kd: Option<&[f64]>) -> Option<f64> {
     dual_infeasibility_with(problem, d, kd, &problem.constraint_matrix.row_norms())
 }
 
 /// [`dual_infeasibility`] with the matrix's row norms supplied; see
 /// [`primal_infeasibility_with`].
+// `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
+// value is refused as a certificate rather than slipping through.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn dual_infeasibility_with(
     problem: &LpProblem,

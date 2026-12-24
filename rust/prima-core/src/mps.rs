@@ -425,15 +425,51 @@ fn bracket(r: &RowSpec) -> (f64, f64) {
     }
 }
 
+/// The first column of a row whose coefficient is not finite, or whose coefficients, listed
+/// more than once, sum to a value that is not. Summed in the order `SparseMatrix::from_triplets`
+/// will sum them (a stable sort by column keeps the order they were listed in), which panics
+/// on such a sum; the reader reports it.
+fn column_not_finite(entries: &[(usize, f64)]) -> Option<usize> {
+    let mut sorted = entries.to_vec();
+    sorted.sort_by_key(|&(c, _)| c);
+    let mut k = 0;
+    while k < sorted.len() {
+        let (c, mut sum) = sorted[k];
+        let mut j = k + 1;
+        while j < sorted.len() && sorted[j].0 == c {
+            sum += sorted[j].1;
+            j += 1;
+        }
+        if !sum.is_finite() {
+            return Some(c);
+        }
+        k = j;
+    }
+    None
+}
+
 fn build(
     name: String,
     objective_constant: f64,
     rows: Vec<RowSpec>,
     cols: Vec<ColSpec>,
 ) -> Result<MpsInstance, MpsError> {
+    // A token past the double range reads as an infinity, as `str::parse` and Java read it,
+    // and `NaN` is a token too. An infinite bound is a bound left open. Anywhere else a value
+    // that is not finite is refused here, by name, in the three readers alike; the builder
+    // would panic on some and pass others on to the solver.
+    if !objective_constant.is_finite() {
+        return err("the objective's constant is not finite".into());
+    }
     let mut builder = LpBuilder::new(cols.len());
     builder.objective_offset(objective_constant);
     for (i, c) in cols.iter().enumerate() {
+        if !c.objective.is_finite() {
+            return err(format!(
+                "column '{}' has an objective coefficient that is not finite",
+                c.name
+            ));
+        }
         builder.objective_coefficient(i, c.objective);
         if c.lower > c.upper {
             return err(format!(
@@ -441,9 +477,34 @@ fn build(
                 c.name, c.lower, c.upper
             ));
         }
+        if c.lower.is_nan()
+            || c.upper.is_nan()
+            || c.lower == f64::INFINITY
+            || c.upper == f64::NEG_INFINITY
+        {
+            return err(format!(
+                "column '{}' has a bound that is not finite where it has to be: [{}, {}]",
+                c.name, c.lower, c.upper
+            ));
+        }
         builder.bounds(i, c.lower, c.upper);
     }
     for r in &rows {
+        if !r.rhs.is_finite() {
+            return err(format!(
+                "row '{}' has a right-hand side that is not finite",
+                r.name
+            ));
+        }
+        if r.range.is_some_and(f64::is_nan) {
+            return err(format!("row '{}' has a range that is not finite", r.name));
+        }
+        if let Some(c) = column_not_finite(&r.entries) {
+            return err(format!(
+                "row '{}' has a coefficient on column '{}' that is not finite",
+                r.name, cols[c].name
+            ));
+        }
         let (lo, hi) = bracket(r);
         builder.constraint(r.entries.clone(), lo, hi);
     }

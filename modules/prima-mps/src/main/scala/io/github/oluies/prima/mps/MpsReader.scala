@@ -329,23 +329,66 @@ object MpsReader:
       throw MpsParseException(s"'$token' is not a number, in: '$line'")
     )
 
+  /** The first column of a row whose coefficient is not finite, or whose coefficients, listed
+    * more than once, sum to a value that is not.
+    *
+    * Summed in the order `SparseMatrix.fromTriplets` will sum them (a stable sort by column
+    * keeps the order they were listed in), which refuses such a sum with a `require`; the
+    * reader reports it as a parse error, with the names.
+    */
+  private def columnNotFinite(entries: collection.Seq[(Int, Double)]): Option[Int] =
+    val sorted = entries.sortBy(_._1)
+    var found  = Option.empty[Int]
+    var k      = 0
+    while k < sorted.length && found.isEmpty do
+      val c   = sorted(k)._1
+      var sum = sorted(k)._2
+      var j   = k + 1
+      while j < sorted.length && sorted(j)._1 == c do
+        sum += sorted(j)._2
+        j += 1
+      if !sum.isFinite then found = Some(c)
+      k = j
+    found
+
   private def build(
       name: String,
       objectiveConstant: Double,
       rows: IndexedSeq[RowSpec],
       cols: IndexedSeq[ColSpec],
   ): MpsInstance =
+    // A token past the double range reads as an infinity, as Java and Rust's `str::parse`
+    // read it, and `NaN` is a token too. An infinite bound is a bound left open. Anywhere
+    // else a value that is not finite is refused here, by name, in the three readers alike;
+    // the builder would refuse some with an `IllegalArgumentException` that names an index.
+    if !objectiveConstant.isFinite then
+      throw MpsParseException("the objective's constant is not finite")
     val builder = LpProblem.builder(cols.length)
     builder.objectiveOffset(objectiveConstant)
 
     cols.foreach { c =>
+      if !c.objective.isFinite then
+        throw MpsParseException(s"column '${c.name}' has an objective coefficient that is not finite")
       builder.objectiveCoefficient(c.index, c.objective)
       if c.lower > c.upper then
         throw MpsParseException(s"column '${c.name}' has empty bounds [${c.lower}, ${c.upper}]")
+      if c.lower.isNaN || c.upper.isNaN || c.lower.isPosInfinity || c.upper.isNegInfinity then
+        throw MpsParseException(
+          s"column '${c.name}' has a bound that is not finite where it has to be: [${c.lower}, ${c.upper}]"
+        )
       builder.bounds(c.index, c.lower, c.upper)
     }
 
     rows.foreach { r =>
+      if !r.rhs.isFinite then
+        throw MpsParseException(s"row '${r.name}' has a right-hand side that is not finite")
+      if r.range.exists(_.isNaN) then
+        throw MpsParseException(s"row '${r.name}' has a range that is not finite")
+      columnNotFinite(r.entries).foreach { c =>
+        throw MpsParseException(
+          s"row '${r.name}' has a coefficient on column '${cols(c).name}' that is not finite"
+        )
+      }
       val (lo, hi) = bracket(r)
       builder.constraint(r.entries.toSeq, lo, hi)
     }

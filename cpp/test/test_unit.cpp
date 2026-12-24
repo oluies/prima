@@ -456,6 +456,72 @@ TEST_CASE("presolve does not fold a shift or a bound that is not finite", "[pres
 	CHECK(kept.Value().Reduced()->upper == q.Value().upper);
 }
 
+namespace {
+std::string Mps(const std::string &columns, const std::string &rhs, const std::string &bounds) {
+	return "ROWS\n N  C\n G  R1\nCOLUMNS\n" + columns + "RHS\n" + rhs + "BOUNDS\n" + bounds + "ENDATA\n";
+}
+} // namespace
+
+TEST_CASE("an MPS entry listed twice whose sum overflows is an error", "[mps]") {
+	const auto e = prima::ReadMps(Mps("    X    R1   1e308\n    X    R1   1e308\n", "", ""), "t");
+	REQUIRE_FALSE(e.HasValue());
+	// By the names in the file, as the Scala and Rust readers report it.
+	CHECK(Mentions(e.Message(), "row 'R1' has a coefficient on column 'X' that is not finite"));
+	// A sum that stays finite is still merged.
+	const auto ok = prima::ReadMps(Mps("    X    R1   1.0\n    X    R1   2.0\n", "", ""), "t");
+	REQUIRE(ok.HasValue());
+	CHECK(ok.Value().problem.constraint_matrix.values == std::vector<double> {3.0});
+}
+
+TEST_CASE("an MPS number past the double range reads as infinity or zero", "[mps]") {
+	// An infinite bound is a bound left open; a coefficient too small to hold is zero.
+	const auto inst = prima::ReadMps(Mps("    X    R1   1.0\n    Y    R1   1e-400\n    Y    C    1.0\n",
+	                                     "    RHS  R1   1.0\n", " UP BND  X  1e400\n LO BND  Y  -1e400\n"),
+	                                 "t");
+	INFO(inst.Message());
+	REQUIRE(inst.HasValue());
+	const prima::LpProblem &p = inst.Value().problem;
+	CHECK(p.upper == std::vector<double> {INF, INF});
+	CHECK(p.lower == std::vector<double> {0.0, -INF});
+	CHECK(p.constraint_matrix.col_indices == std::vector<std::size_t> {0U});
+	CHECK(p.constraint_matrix.values == std::vector<double> {1.0});
+	// Where the magnitude lies does not depend on how the digits are written.
+	for (const std::string big : {"0.001e500", "100000e399", "+1E+400", "00012.5e400"}) {
+		const auto up = prima::ReadMps(Mps("    X    R1   1.0\n", "", " UP BND  X  " + big + "\n"), "t");
+		INFO(big << ": " << up.Message());
+		REQUIRE(up.HasValue());
+		CHECK(up.Value().problem.upper[0] == INF);
+	}
+	for (const std::string small : {"1000e-500", "0.00001e-399", "-1E-400", "0.0e999999999999999999999"}) {
+		const auto up = prima::ReadMps(Mps("    X    R1   1.0\n", "", " UP BND  X  " + small + "\n"), "t");
+		INFO(small << ": " << up.Message());
+		REQUIRE(up.HasValue());
+		CHECK(up.Value().problem.upper[0] == 0.0);
+	}
+}
+
+TEST_CASE("an MPS value that is not finite where one is needed is an error", "[mps]") {
+	const std::string x = "    X    R1   1.0\n";
+	const std::vector<std::pair<std::string, std::string>> cases = {
+	    {Mps("    X    R1   1e400\n", "", ""), "row 'R1'"},
+	    {Mps("    X    C    1e400\n", "", ""), "objective"},
+	    {Mps(x, "    RHS  R1   1e400\n", ""), "right-hand side"},
+	    {Mps(x, "    RHS  C    1e400\n", ""), "objective"},
+	    {Mps(x, "", " FX BND  X  1e400\n"), "bound"},
+	    {Mps(x, "", " LO BND  X  1e400\n"), "bound"},
+	    {Mps(x, "", " UP BND  X  -1e400\n"), "bound"},
+	    {Mps(x, "", " UP BND  X  NaN\n"), "bound"},
+	    {"ROWS\n N  C\n G  R1\nCOLUMNS\n" + x + "RANGES\n    RNG  R1   NaN\nENDATA\n", "range"},
+	};
+	for (const auto &c : cases) {
+		const auto e = prima::ReadMps(c.first, "t");
+		INFO(c.second << ": " << e.Message());
+		REQUIRE_FALSE(e.HasValue());
+		CHECK(Mentions(e.Message(), c.second));
+		CHECK(Mentions(e.Message(), "not finite"));
+	}
+}
+
 TEST_CASE("a restored DualInfeasible from a reduced DualInfeasible solve is a ray", "[presolve]") {
 	// min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself ends
 	// DualInfeasible, and z's value has no place in the direction.

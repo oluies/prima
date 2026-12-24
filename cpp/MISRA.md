@@ -143,7 +143,7 @@ value does not change, and `[[nodiscard]]` on every function whose result means 
 | Guideline | Category | About | Enforced by |
 | --- | --- | --- | --- |
 | Rule 8.0.1 | Advisory | Parenthesise to make meaning explicit | deviation D4 for arithmetic; logical and relational operands parenthesised (manual) |
-| Rule 8.1.1 | Required | A non-transient lambda does not capture `this` implicitly | not used: the one lambda (a sort comparator) is transient and captures nothing |
+| Rule 8.1.1 | Required | A non-transient lambda does not capture `this` implicitly | not used: the two lambdas (sort comparators) are transient and capture nothing |
 | Rule 8.1.2 | Advisory | Non-transient lambdas capture explicitly | not used, as above |
 | Rule 8.2.1 | Required | Cast from a virtual base only with `dynamic_cast` | not used: no inheritance |
 | Rule 8.2.2 | Required | No C-style or functional-notation casts | clang-tidy `cppcoreguidelines-pro-type-cstyle-cast`; compiler `-Wold-style-cast`; manual for functional casts: none |

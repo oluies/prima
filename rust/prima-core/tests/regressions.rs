@@ -278,6 +278,62 @@ fn presolve_does_not_fold_a_shift_or_a_bound_that_is_not_finite() {
     assert_eq!(pre.reduced(), &q);
 }
 
+fn mps(columns: &str, rhs: &str, bounds: &str) -> String {
+    format!("ROWS\n N  C\n G  R1\nCOLUMNS\n{columns}RHS\n{rhs}BOUNDS\n{bounds}ENDATA\n")
+}
+
+#[test]
+fn an_mps_entry_listed_twice_whose_sum_overflows_is_an_error() {
+    let text = mps("    X    R1   1e308\n    X    R1   1e308\n", "", "");
+    let e = prima_lp::mps::from_str(&text, "t").unwrap_err();
+    assert!(e.0.contains("not finite"), "{e}");
+    // A sum that stays finite is still merged.
+    let text = mps("    X    R1   1.0\n    X    R1   2.0\n", "", "");
+    let ok = prima_lp::mps::from_str(&text, "t").unwrap();
+    assert_eq!(ok.problem.constraint_matrix.values, vec![3.0]);
+}
+
+#[test]
+fn an_mps_number_past_the_double_range_reads_as_infinity_or_zero() {
+    // An infinite bound is a bound left open; a coefficient too small to hold is zero.
+    let text = mps(
+        "    X    R1   1.0\n    Y    R1   1e-400\n    Y    C    1.0\n",
+        "    RHS  R1   1.0\n",
+        " UP BND  X  1e400\n LO BND  Y  -1e400\n",
+    );
+    let p = prima_lp::mps::from_str(&text, "t").unwrap().problem;
+    assert_eq!(p.upper, vec![f64::INFINITY, f64::INFINITY]);
+    assert_eq!(p.lower, vec![0.0, f64::NEG_INFINITY]);
+    assert_eq!(p.constraint_matrix.col_indices, vec![0]);
+    assert_eq!(p.constraint_matrix.values, vec![1.0]);
+}
+
+#[test]
+fn an_mps_value_that_is_not_finite_where_one_is_needed_is_an_error() {
+    let x = "    X    R1   1.0\n";
+    let cases = [
+        (mps("    X    R1   1e400\n", "", ""), "row 'R1'"),
+        (mps("    X    C    1e400\n", "", ""), "objective"),
+        (mps(x, "    RHS  R1   1e400\n", ""), "right-hand side"),
+        (mps(x, "    RHS  C    1e400\n", ""), "objective"),
+        (mps(x, "", " FX BND  X  1e400\n"), "bound"),
+        (mps(x, "", " LO BND  X  1e400\n"), "bound"),
+        (mps(x, "", " UP BND  X  -1e400\n"), "bound"),
+        (mps(x, "", " UP BND  X  NaN\n"), "bound"),
+        (
+            format!("ROWS\n N  C\n G  R1\nCOLUMNS\n{x}RANGES\n    RNG  R1   NaN\nENDATA\n"),
+            "range",
+        ),
+    ];
+    for (text, want) in cases {
+        let e = prima_lp::mps::from_str(&text, "t").expect_err(want);
+        assert!(
+            e.0.contains(want) && e.0.contains("not finite"),
+            "{e} should mention {want:?}"
+        );
+    }
+}
+
 #[test]
 fn a_restored_dual_infeasible_from_a_reduced_dual_infeasible_solve_is_a_ray() {
     // min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself ends

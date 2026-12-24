@@ -208,8 +208,8 @@ object Pdhg:
     private val hostKx  = new Array[Double](m)
     private val hostKtY = new Array[Double](n)
 
-    // Where `squaredNormAndDot` leaves its two sums each iteration.
-    private val dualSums = new Array[Double](2)
+    // Where `squaredNormsAndDot` leaves its three sums each iteration.
+    private val stepSums = new Array[Double](3)
 
     private var stepSize     = 0.0
     private var primalWeight = 1.0
@@ -383,18 +383,18 @@ object Pdhg:
         // K dx = (K xBar - K x) / 2. No extra sparse product needed.
         k.axpby(0.5, kxBar, -0.5, kx, kdx)
 
-        val dxSq = k.squaredNorm(dx)
-        // `||dy||^2` and `dy' K dx` in one pass over `dy`. Each is the number
-        // the separate kernel returns, to the bit; see `squaredNormAndDot` for
-        // why one loop is faster than two. The interaction is computed even
+        // `||dx||^2`, `||dy||^2` and `dy' K dx` in one pass. Each is the number
+        // the separate kernel returns, to the bit; see `squaredNormsAndDot` for
+        // why one loop is faster than three. The interaction is computed even
         // when the movement turns out to be zero, where it is not read.
-        k.squaredNormAndDot(dy, kdx, dualSums)
-        val dySq = dualSums(0)
+        k.squaredNormsAndDot(dx, dy, kdx, stepSums)
+        val dxSq = stepSums(0)
+        val dySq = stepSums(1)
         movement = 0.5 * (primalWeight * dxSq + dySq / primalWeight)
 
         if movement == 0.0 then accepted = true
         else
-          val interaction = math.abs(dualSums(1))
+          val interaction = math.abs(stepSums(2))
           val limit = if interaction > 0.0 then movement / interaction else Double.PositiveInfinity
 
           // Two competing adjustments: converge towards the largest step the

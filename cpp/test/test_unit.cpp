@@ -712,28 +712,36 @@ std::vector<double> MixedValues(std::size_t n, std::uint64_t seed) {
 }
 } // namespace
 
-TEST_CASE("the fused reduction is the two separate ones to the bit", "[kernels]") {
+TEST_CASE("the fused reduction is the three separate ones to the bit", "[kernels]") {
 	// Mixed signs and magnitudes, so a sum added in any other order, or one accumulator fed
-	// the other's terms, shows in the last bits; every length, the empty one included.
-	for (const std::size_t n : {0U, 1U, 2U, 3U, 7U, 8U, 9U, 64U, 1000U, 1001U}) {
-		const std::vector<double> x = MixedValues(n, 7U + n);
-		const std::vector<double> y = MixedValues(n, 31U + n);
-		const prima::kernels::NormAndDot both = prima::kernels::SquaredNormAndDot(x, y);
-		CAPTURE(n);
-		CHECK(Bits(both.squared_norm) == Bits(prima::kernels::SquaredNorm(x)));
-		CHECK(Bits(both.dot) == Bits(prima::kernels::Dot(x, y)));
+	// another's terms, shows in the last bits; with x shorter than, as long as and longer than
+	// y, and either side empty.
+	const std::vector<std::size_t> lengths = {0U, 1U, 2U, 3U, 7U, 8U, 9U, 64U, 1000U, 1001U};
+	for (const std::size_t nx : lengths) {
+		for (const std::size_t ny : lengths) {
+			const std::vector<double> x = MixedValues(nx, 7U + nx);
+			const std::vector<double> y = MixedValues(ny, 31U + ny);
+			const std::vector<double> z = MixedValues(ny, 53U + ny);
+			const prima::kernels::NormsAndDot sums = prima::kernels::SquaredNormsAndDot(x, y, z);
+			CAPTURE(nx, ny);
+			CHECK(Bits(sums.x_squared_norm) == Bits(prima::kernels::SquaredNorm(x)));
+			CHECK(Bits(sums.y_squared_norm) == Bits(prima::kernels::SquaredNorm(y)));
+			CHECK(Bits(sums.y_dot_z) == Bits(prima::kernels::Dot(y, z)));
+		}
 	}
-	// And not vacuously: here the two sums differ from each other, and the norm from the same
+	// And not vacuously: here the three sums differ from one another, and a norm from the same
 	// terms added in reverse, so the comparisons above can fail.
 	const std::vector<double> x = MixedValues(1000U, 1007U);
-	const std::vector<double> y = MixedValues(1000U, 1031U);
-	const prima::kernels::NormAndDot both = prima::kernels::SquaredNormAndDot(x, y);
-	CHECK(Bits(both.squared_norm) != Bits(both.dot));
+	const std::vector<double> y = MixedValues(1001U, 1032U);
+	const std::vector<double> z = MixedValues(1001U, 1054U);
+	const prima::kernels::NormsAndDot sums = prima::kernels::SquaredNormsAndDot(x, y, z);
+	CHECK(Bits(sums.x_squared_norm) != Bits(sums.y_squared_norm));
+	CHECK(Bits(sums.y_squared_norm) != Bits(sums.y_dot_z));
 	double reversed = 0.0;
 	for (std::size_t i = x.size(); i > 0U; i--) {
 		reversed += x[i - 1U] * x[i - 1U];
 	}
-	CHECK(Bits(both.squared_norm) != Bits(reversed));
+	CHECK(Bits(sums.x_squared_norm) != Bits(reversed));
 }
 
 // The certificate tests with the matrix's norms supplied, as the solver calls them. The

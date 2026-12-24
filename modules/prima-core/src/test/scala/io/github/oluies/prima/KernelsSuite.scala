@@ -128,38 +128,41 @@ abstract class KernelContractSuite(backendName: String) extends munit.FunSuite:
     }
   }
 
-  test(s"$backendName: squaredNormAndDot is squaredNorm and dot, each to the bit") {
+  test(s"$backendName: squaredNormsAndDot is squaredNorm twice and dot, each to the bit") {
     withKernels { k =>
-      val small = k.upload(Array(1.0, 2.0, 3.0))
-      val other = k.upload(Array(4.0, -5.0, 6.0))
-      val out   = Array(Double.NaN, Double.NaN)
-      k.squaredNormAndDot(small, other, out)
-      assertEqualsDouble(out(0), 14.0, tol)
-      assertEqualsDouble(out(1), 12.0, tol)
+      val x   = k.upload(Array(1.0, 2.0, 3.0, 4.0))
+      val y   = k.upload(Array(1.0, 2.0, 3.0))
+      val z   = k.upload(Array(4.0, -5.0, 6.0))
+      val out = Array(Double.NaN, Double.NaN, Double.NaN)
+      k.squaredNormsAndDot(x, y, z, out)
+      assertEqualsDouble(out(0), 30.0, tol)
+      assertEqualsDouble(out(1), 14.0, tol)
+      assertEqualsDouble(out(2), 12.0, tol)
 
       // Exact, deliberately: the fused kernel promises the separate kernels'
       // own bits, whatever order this backend sums in. Mixed signs and
       // magnitudes, so a sum taken in another order, or one accumulator fed
-      // the other's terms, lands on different last bits; and lengths on both
-      // sides of a vector width, the empty one included.
-      Seq(0, 1, 2, 3, 4, 5, 7, 8, 9, 37, 200).foreach { n =>
-        val xs = Array.tabulate(n)(i => (if i % 3 == 0 then -1.0 else 1.0) * (0.1 + i) * math.pow(10.0, (i % 5) - 2))
-        val ys = Array.tabulate(n)(i => (if i % 4 == 1 then -1.0 else 1.0) * (0.7 + 0.3 * i) / (1.0 + i % 7))
-        val x  = k.upload(xs)
-        val y  = k.upload(ys)
-        k.squaredNormAndDot(x, y, out)
-        assertEquals(
-          java.lang.Double.doubleToRawLongBits(out(0)),
-          java.lang.Double.doubleToRawLongBits(k.squaredNorm(x)),
-          s"squared norm at length $n",
-        )
-        assertEquals(
-          java.lang.Double.doubleToRawLongBits(out(1)),
-          java.lang.Double.doubleToRawLongBits(k.dot(x, y)),
-          s"dot at length $n",
-        )
-        if n == 200 then assertNotEquals(out(0), out(1), "the two sums must not be the same number here")
-      }
+      // another's terms, lands on different last bits; with `x` shorter than,
+      // as long as and longer than `y`, lengths on both sides of a vector
+      // width, and either side empty.
+      def mixed(n: Int, shift: Int): Array[Double] =
+        Array.tabulate(n) { i =>
+          val t = i + shift
+          (if t % 3 == 0 then -1.0 else 1.0) * (0.1 + t) * math.pow(10.0, (t % 5) - 2) / (1.0 + t % 7)
+        }
+      def bits(v: Double): Long = java.lang.Double.doubleToRawLongBits(v)
+      val lengths = Seq(0, 1, 2, 3, 4, 5, 7, 8, 9, 37, 200)
+      for nx <- lengths; ny <- lengths do
+        val vx = k.upload(mixed(nx, 0))
+        val vy = k.upload(mixed(ny, 11))
+        val vz = k.upload(mixed(ny, 23))
+        k.squaredNormsAndDot(vx, vy, vz, out)
+        assertEquals(bits(out(0)), bits(k.squaredNorm(vx)), s"squared norm of x at lengths $nx and $ny")
+        assertEquals(bits(out(1)), bits(k.squaredNorm(vy)), s"squared norm of y at lengths $nx and $ny")
+        assertEquals(bits(out(2)), bits(k.dot(vy, vz)), s"dot at lengths $nx and $ny")
+        if nx == 200 && ny == 37 then
+          assertNotEquals(out(0), out(1), "the sums must not be the same number here")
+          assertNotEquals(out(1), out(2), "the sums must not be the same number here")
     }
   }
 

@@ -246,29 +246,33 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       i += 1
     sum
 
-  def squaredNormAndDot(x: Array[Double], y: Array[Double], out: Array[Double]): Unit =
+  def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
     // The same lane-wise partial sums as `squaredNorm` and `dot`, reduced the
-    // same way and finished with the same scalar tail, so each result is the
-    // one the separate kernel gives on this machine. One pass reads `x` once.
-    val n     = x.length
+    // same way and finished with the same scalar tails, so each result is the
+    // one the separate kernel gives on this machine. The sum over `x` is taken
+    // by `squaredNorm` itself: it is already several chains wide, so there is
+    // no latency to hide by running it alongside. The two over `y` share a
+    // loop, which reads `y` once.
+    out(0) = squaredNorm(x)
+    val n     = y.length
     val bound = species.loopBound(n)
-    var accSq = DoubleVector.zero(species)
-    var accXy = DoubleVector.zero(species)
+    var accYy = DoubleVector.zero(species)
+    var accYz = DoubleVector.zero(species)
     var i     = 0
     while i < bound do
-      val vx = DoubleVector.fromArray(species, x, i)
       val vy = DoubleVector.fromArray(species, y, i)
-      accSq = accSq.add(vx.mul(vx))
-      accXy = accXy.add(vx.mul(vy))
+      val vz = DoubleVector.fromArray(species, z, i)
+      accYy = accYy.add(vy.mul(vy))
+      accYz = accYz.add(vy.mul(vz))
       i += species.length
-    var sq = accSq.reduceLanes(VectorOperators.ADD)
-    var xy = accXy.reduceLanes(VectorOperators.ADD)
+    var yy = accYy.reduceLanes(VectorOperators.ADD)
+    var yz = accYz.reduceLanes(VectorOperators.ADD)
     while i < n do
-      sq += x(i) * x(i)
-      xy += x(i) * y(i)
+      yy += y(i) * y(i)
+      yz += y(i) * z(i)
       i += 1
-    out(0) = sq
-    out(1) = xy
+    out(1) = yy
+    out(2) = yz
 
   def primalStep(
       x: Array[Double],

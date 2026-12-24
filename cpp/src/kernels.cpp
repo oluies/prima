@@ -59,15 +59,27 @@ double SquaredNorm(const std::vector<double> &x) {
 	return s;
 }
 
-NormAndDot SquaredNormAndDot(const std::vector<double> &x, const std::vector<double> &y) {
-	Require(x.size() == y.size(), "SquaredNormAndDot: length mismatch");
-	double sq = 0.0;
-	double xy = 0.0;
-	for (std::size_t i = 0U; i < x.size(); i++) {
-		sq += x[i] * x[i];
-		xy += x[i] * y[i];
+NormsAndDot SquaredNormsAndDot(const std::vector<double> &x, const std::vector<double> &y,
+                               const std::vector<double> &z) {
+	Require(y.size() == z.size(), "SquaredNormsAndDot: length mismatch");
+	const std::size_t common = (x.size() < y.size()) ? x.size() : y.size();
+	double xx = 0.0;
+	double yy = 0.0;
+	double yz = 0.0;
+	for (std::size_t i = 0U; i < common; i++) {
+		xx += x[i] * x[i];
+		yy += y[i] * y[i];
+		yz += y[i] * z[i];
 	}
-	return NormAndDot {sq, xy};
+	// One of these two loops has nothing left to do.
+	for (std::size_t i = common; i < x.size(); i++) {
+		xx += x[i] * x[i];
+	}
+	for (std::size_t i = common; i < y.size(); i++) {
+		yy += y[i] * y[i];
+		yz += y[i] * z[i];
+	}
+	return NormsAndDot {xx, yy, yz};
 }
 
 void PrimalStep(const std::vector<double> &x, const std::vector<double> &kty, const std::vector<double> &cost,

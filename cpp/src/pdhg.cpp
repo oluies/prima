@@ -245,17 +245,17 @@ double Solver::Step() {
 		kernels::Axpby(1.0, y_next_, -1.0, y_, dy_);
 		// K dx = (K xBar - K x) / 2, from the extrapolation: no extra sparse product.
 		kernels::Axpby(0.5, kx_bar_, -0.5, kx_, kdx_);
-		const double dx_sq = kernels::SquaredNorm(dx_);
-		// ||dy||^2 and dy' K dx in one pass over dy, each the number the separate kernel returns;
-		// see kernels::SquaredNormAndDot. The interaction is computed even when the movement
-		// turns out to be zero, where it is not read.
-		const kernels::NormAndDot dual = kernels::SquaredNormAndDot(dy_, kdx_);
-		const double dy_sq = dual.squared_norm;
+		// ||dx||^2, ||dy||^2 and dy' K dx in one pass, each the number the separate kernel
+		// returns; see kernels::SquaredNormsAndDot. The interaction is computed even when the
+		// movement turns out to be zero, where it is not read.
+		const kernels::NormsAndDot sums = kernels::SquaredNormsAndDot(dx_, dy_, kdx_);
+		const double dx_sq = sums.x_squared_norm;
+		const double dy_sq = sums.y_squared_norm;
 		movement = 0.5 * (primal_weight_ * dx_sq + dy_sq / primal_weight_);
 		if (movement == 0.0) {
 			done = true;
 		} else {
-			const double interaction = std::fabs(dual.dot);
+			const double interaction = std::fabs(sums.y_dot_z);
 			const double limit = (interaction > 0.0) ? (movement / interaction) : INF;
 			// Converge towards the largest step the measured curvature allows, but never grow
 			// faster than the cap, so one lucky iteration cannot blow the step size up.

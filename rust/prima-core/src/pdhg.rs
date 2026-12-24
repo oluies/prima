@@ -556,11 +556,10 @@ impl<'a> Solve<'a> {
             k.axpby(1.0, &self.y_next, -1.0, &self.y, &mut self.dy);
             // K dx = (K xBar - K x) / 2, from the extrapolation: no extra sparse product.
             k.axpby(0.5, &self.kx_bar, -0.5, &self.kx, &mut self.kdx);
-            let dx_sq = k.squared_norm(&self.dx);
-            // `||dy||^2` and `dy' K dx` in one pass over `dy`, each the number the separate
-            // kernel returns; see `Kernels::squared_norm_and_dot`. The interaction is computed
+            // `||dx||^2`, `||dy||^2` and `dy' K dx` in one pass, each the number the separate
+            // kernel returns; see `Kernels::squared_norms_and_dot`. The interaction is computed
             // even when the movement turns out to be zero, where it is not read.
-            let (dy_sq, dy_kdx) = k.squared_norm_and_dot(&self.dy, &self.kdx);
+            let (dx_sq, dy_sq, dy_kdx) = k.squared_norms_and_dot(&self.dx, &self.dy, &self.kdx);
             movement = 0.5 * (self.primal_weight * dx_sq + dy_sq / self.primal_weight);
             if movement == 0.0 {
                 break;

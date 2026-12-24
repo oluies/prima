@@ -432,3 +432,128 @@ class PresolveSuite extends munit.FunSuite:
     val restored = Presolve(problem).restore(Pdhg.solve(Presolve(problem).reduced, tight))
     assertEquals(solved.primal.toSeq, restored.primal.toSeq)
   }
+
+  test("presolve does not fold a shift or a bound that is not finite") {
+    // 10 z1 - 10 z2 + x >= 0 and x + y >= 1, z1 and z2 fixed at 1e308: each product overflows,
+    // with opposite signs, so the row's shift would be NaN.
+    val inf = Double.PositiveInfinity
+    val b   = LpProblem.builder(4)
+    b.objectiveCoefficient(2, 1.0).objectiveCoefficient(3, 1.0)
+    b.bounds(0, 1e308, 1e308).bounds(1, 1e308, 1e308).bounds(2, 0.0, inf).bounds(3, 0.0, inf)
+    b.greaterThan(Seq(0 -> 10.0, 1 -> -10.0, 2 -> 1.0), 0.0)
+    b.greaterThan(Seq(2 -> 1.0, 3 -> 1.0), 1.0)
+    val p   = b.build()._1
+    val pre = Presolve(p)
+    assertEquals(pre.provenStatus, None)
+    // Neither column can be folded into the row, so both stay and nothing else follows.
+    assertEquals(pre.stats.total, 0)
+    assertEquals(pre.reduced.rhs.toSeq, p.rhs.toSeq)
+    assertEquals(pre.reduced.variableLower.toSeq, p.variableLower.toSeq)
+    assertEquals(pre.reduced.variableUpper.toSeq, p.variableUpper.toSeq)
+    assertEquals(pre.reduced.constraintMatrix.values.toSeq, p.constraintMatrix.values.toSeq)
+
+    // 1e-300 x >= 1e10 with x >= 0: the bound it implies, 1e310, is not a double. The row stays.
+    val c = LpProblem.builder(2)
+    c.objectiveCoefficient(0, 1.0).objectiveCoefficient(1, 1.0)
+    c.bounds(0, 0.0, inf).bounds(1, 0.0, inf)
+    c.greaterThan(Seq(0 -> 1e-300), 1e10)
+    c.greaterThan(Seq(0 -> 1.0, 1 -> 1.0), 1.0)
+    val q    = c.build()._1
+    val kept = Presolve(q)
+    assertEquals(kept.provenStatus, None)
+    assertEquals(kept.stats.singletonRows, 0)
+    assertEquals(kept.reduced.rhs.toSeq, q.rhs.toSeq)
+    assertEquals(kept.reduced.variableLower.toSeq, q.variableLower.toSeq)
+    assertEquals(kept.reduced.variableUpper.toSeq, q.variableUpper.toSeq)
+  }
+
+  test("a restored DualInfeasible from a reduced DualInfeasible solve is a ray") {
+    // min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself ends
+    // DualInfeasible, and z's value has no place in the direction.
+    val inf = Double.PositiveInfinity
+    val b   = LpProblem.builder(3)
+    b.objectiveCoefficient(0, -1.0).objectiveCoefficient(1, -1.0)
+    b.bounds(0, 0.0, inf).bounds(1, 0.0, inf).bounds(2, 5.0, 5.0)
+    b.greaterThan(Seq(0 -> 1.0, 1 -> -1.0, 2 -> 1.0), 0.0)
+    val problem = b.build()._1
+    val pre     = Presolve(problem)
+    val reduced = Pdhg.solve(pre.reduced, PdhgParams.default)
+    assertEquals(reduced.status, SolveStatus.DualInfeasible)
+    val s = pre.restore(reduced)
+    assertEquals(s.status, SolveStatus.DualInfeasible)
+    assertEquals(s.primal(2), 0.0)
+    val shortfall = Certificates.dualInfeasibility(problem, Array.from(s.primal))
+    assert(shortfall.exists(_ <= PdhgParams.default.infeasibilityTolerance), s"shortfall $shortfall")
+  }
+
+  test("a restored PrimalInfeasible prices a singleton row as part of the ray") {
+    // x free, y >= 0, x >= 1 and -x - y >= 0. Presolve folds x >= 1 into x's lower bound, and
+    // the reduced proof leans on that bound; the original's has to put the weight on the row.
+    val b = LpProblem.builder(2)
+    b.objectiveCoefficient(0, 1.0).objectiveCoefficient(1, 1.0)
+    b.bounds(1, 0.0, Double.PositiveInfinity)
+    b.greaterThan(Seq(0 -> 1.0), 1.0)
+    b.greaterThan(Seq(0 -> -1.0, 1 -> -1.0), 0.0)
+    val problem = b.build()._1
+    val pre     = Presolve(problem)
+    assertEquals(pre.stats.singletonRows, 1)
+    val reduced = Pdhg.solve(pre.reduced, PdhgParams.default)
+    assertEquals(reduced.status, SolveStatus.PrimalInfeasible)
+    val s = pre.restore(reduced)
+    assertEquals(s.status, SolveStatus.PrimalInfeasible)
+    // The row takes exactly what its column's bound carried in the reduced proof.
+    assertEquals(s.dual.toSeq, Seq(reduced.dual(0), reduced.dual(0)))
+    val shortfall = Certificates.primalInfeasibility(problem, Array.from(s.dual))
+    assert(shortfall.exists(_ <= PdhgParams.default.infeasibilityTolerance), s"shortfall $shortfall")
+  }
+
+  test("a column removed as unbounded is restored inside its bounds") {
+    // min -x + u + v with x in [3, inf) in no row, and u + 2v >= 2 over u, v >= 0.
+    val inf = Double.PositiveInfinity
+    val b   = LpProblem.builder(3)
+    b.objectiveCoefficient(0, -1.0).objectiveCoefficient(1, 1.0).objectiveCoefficient(2, 1.0)
+    b.bounds(0, 3.0, inf).bounds(1, 0.0, inf).bounds(2, 0.0, inf)
+    b.greaterThan(Seq(1 -> 1.0, 2 -> 2.0), 2.0)
+    val pre = Presolve(b.build()._1)
+    assert(pre.unboundedIfFeasible)
+    val short = PdhgParams.default.copy(maxIterations = 3)
+    val s     = pre.restore(Pdhg.solve(pre.reduced, short))
+    assertEquals(s.status, SolveStatus.IterationLimit)
+    assertEquals(s.primal(0), 3.0)
+    // The same with the infinite side below: x in (-inf, -3] with cost 1.
+    val c = LpProblem.builder(2)
+    c.objectiveCoefficient(0, 1.0).objectiveCoefficient(1, 1.0)
+    c.bounds(0, Double.NegativeInfinity, -3.0).bounds(1, 0.0, inf)
+    c.greaterThan(Seq(1 -> 1.0), 1.0)
+    val below = Presolve(c.build()._1)
+    // Nothing is left to iterate on, so this one ends Optimal and becomes the direction.
+    val d = below.restore(Pdhg.solve(below.reduced, short))
+    assertEquals(d.status, SolveStatus.DualInfeasible)
+    assertEquals(d.primal.toSeq, Seq(-1.0, 0.0))
+  }
+
+  test("a restored solution carries no step size or primal weight") {
+    // x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
+    // belong to that problem's scaling, not the original's.
+    val inf = Double.PositiveInfinity
+    val b   = LpProblem.builder(3)
+    (0 until 3).foreach(j => b.objectiveCoefficient(j, 1.0))
+    b.bounds(0, 2.0, 2.0).bounds(1, 0.0, inf).bounds(2, 0.0, inf)
+    b.greaterThan(Seq(0 -> 1.0, 1 -> 1.0, 2 -> 2.0), 4.0)
+    val pre     = Presolve(b.build()._1)
+    val reduced = Pdhg.solve(pre.reduced, params)
+    assert(reduced.finalStepSize > 0.0 && reduced.finalPrimalWeight > 0.0)
+    val s = pre.restore(reduced)
+    assertEquals(s.status, SolveStatus.Optimal)
+    assert(s.finalStepSize.isNaN && s.finalPrimalWeight.isNaN)
+    val ws = Pdhg.WarmStart(s)
+    assertEquals((ws.stepSize, ws.primalWeight), (None, None))
+    // `solve` returns the restored solution, so the same holds there; when it falls back to
+    // the original and that solve is not conclusive either, the restored point is still what
+    // comes back.
+    val solved = pre.solve(params)
+    assert(solved.finalStepSize.isNaN && solved.finalPrimalWeight.isNaN)
+    val limited = pre.solve(PdhgParams.default.copy(maxIterations = 3))
+    assertEquals(limited.status, SolveStatus.IterationLimit)
+    assert(limited.finalStepSize.isNaN && limited.finalPrimalWeight.isNaN)
+  }

@@ -46,19 +46,46 @@ bool HasLiveEntry(const SparseMatrix &matrix, std::size_t r, const std::vector<L
 	return found;
 }
 
-//! c_j - K_j'y over the rows whose duals are restored so far; rows still to come in the undo
+//! cost - K_j'y over the rows whose duals are restored so far; rows still to come in the undo
 //! log hold zero and contribute nothing yet.
-double ReducedCostNow(const LpProblem &original, const SparseMatrix &transpose, std::size_t column,
-                      const std::vector<double> &dual) {
-	double rc = original.objective[column];
+double Priced(double cost, const SparseMatrix &transpose, std::size_t column, const std::vector<double> &dual) {
+	double rc = cost;
 	for (std::size_t p = transpose.row_ptr[column]; p < transpose.row_ptr[column + 1U]; p++) {
 		rc -= transpose.values[p] * dual[transpose.col_indices[p]];
 	}
 	return rc;
 }
 
-//! The dual of a singleton row, and what is left of its column's reduced cost.
-void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u, const std::vector<double> &primal,
+//! For each original column, the bounds it had in the problem the reduced solve saw: the
+//! reduced problem's for a column that survived, the value on both sides for a fixed one, its
+//! own otherwise.
+struct SeenBounds {
+	std::vector<double> below;
+	std::vector<double> above;
+};
+
+SeenBounds BoundsTheReducedSolveSaw(const LpProblem &original, const LpProblem &reduced,
+                                    const std::vector<std::size_t> &column_map,
+                                    const std::vector<PresolveResult::Undo> &undo) {
+	SeenBounds seen;
+	seen.below = original.lower;
+	seen.above = original.upper;
+	for (std::size_t j = 0U; j < column_map.size(); j++) {
+		seen.below[column_map[j]] = reduced.lower[j];
+		seen.above[column_map[j]] = reduced.upper[j];
+	}
+	for (const PresolveResult::Undo &u : undo) {
+		if (u.kind == PresolveResult::UndoKind::FIXED_COLUMN) {
+			seen.below[u.index] = u.value;
+			seen.above[u.index] = u.value;
+		}
+	}
+	return seen;
+}
+
+//! The dual of a singleton row, and what is left of its column's reduced cost. `x` is where
+//! the column sits and `rc` the reduced cost the row may claim.
+void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u, double x, double rc,
                        std::vector<double> &dual, std::vector<double> &reduced) {
 	const std::size_t index = u.index;
 	const std::size_t column = u.column;
@@ -66,8 +93,6 @@ void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u,
 	const double bound = u.bound;
 	// Priced only when it is the bound holding the variable, and only with a price in the
 	// cone: a >= row cannot pull.
-	const double x = primal[column];
-	const double rc = reduced[column];
 	const bool on_bound = std::fabs(x - bound) <= (1e-7 * Max(1.0, std::fabs(bound)));
 	const double price = (coefficient != 0.0) ? (rc / coefficient) : 0.0;
 	const bool in_cone = (index < original.num_equalities) || (price >= 0.0);
@@ -81,8 +106,9 @@ void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u,
 	if (on_bound && (!dominated) && (coefficient != 0.0) && (!std::isnan(rc)) && (rc != 0.0) && in_cone) {
 		dual[index] = price;
 		// The cost moves to the row rather than being counted twice; a second row on the
-		// same column finds nothing left to claim.
-		reduced[column] = rc - coefficient * price;
+		// same column finds nothing left to claim. (Read from the column, not `rc`: for a ray
+		// `rc` has no cost in it.)
+		reduced[column] = reduced[column] - coefficient * price;
 	} else {
 		dual[index] = 0.0;
 	}
@@ -105,23 +131,39 @@ struct Reduction {
 	bool changed = false;
 };
 
+//! Whether a column with these live entries can be folded into its rows at `value`. Folding
+//! moves a * value to each right-hand side; where that would leave one that is not finite (the
+//! product overflows, or two of them do with opposite signs) the column stays in the problem.
+bool Foldable(const LpProblem &problem, const std::vector<Entry> &entries, double value, const Reduction &s) {
+	bool foldable = true;
+	for (const Entry &e : entries) {
+		if (!std::isfinite(problem.rhs[e.index] - (s.fixed_shift[e.index] + e.value * value))) {
+			foldable = false;
+		}
+	}
+	return foldable;
+}
+
 //! Variables pinned by their own bounds carry no freedom.
-void FixPinnedColumns(const SparseMatrix &transpose, Reduction &s) {
+void FixPinnedColumns(const LpProblem &problem, const SparseMatrix &transpose, Reduction &s) {
 	for (std::size_t c = 0U; c < s.col_alive.size(); c++) {
 		if ((s.col_alive[c] == Liveness::LIVE) && (s.lower[c] == s.upper[c]) && std::isfinite(s.lower[c])) {
 			const double value = s.lower[c];
-			s.col_alive[c] = Liveness::REMOVED;
-			s.fixed_value[c] = value;
-			s.stats.fixed_columns += 1U;
-			PresolveResult::Undo u;
-			u.kind = PresolveResult::UndoKind::FIXED_COLUMN;
-			u.index = c;
-			u.value = value;
-			s.undo.push_back(u);
-			for (const Entry &e : LiveEntries(transpose, c, s.row_alive)) {
-				s.fixed_shift[e.index] += e.value * value;
+			const std::vector<Entry> entries = LiveEntries(transpose, c, s.row_alive);
+			if (Foldable(problem, entries, value, s)) {
+				s.col_alive[c] = Liveness::REMOVED;
+				s.fixed_value[c] = value;
+				s.stats.fixed_columns += 1U;
+				PresolveResult::Undo u;
+				u.kind = PresolveResult::UndoKind::FIXED_COLUMN;
+				u.index = c;
+				u.value = value;
+				s.undo.push_back(u);
+				for (const Entry &e : entries) {
+					s.fixed_shift[e.index] += e.value * value;
+				}
+				s.changed = true;
 			}
-			s.changed = true;
 		}
 	}
 }
@@ -197,10 +239,11 @@ void ReduceRows(const LpProblem &problem, Reduction &s) {
 			const bool is_equality = r < problem.num_equalities;
 			if (entries.empty()) {
 				ReduceEmptyRow(problem, r, adjusted, is_equality, s);
-			} else if (entries.size() == 1U) {
+			} else if ((entries.size() == 1U) && std::isfinite(adjusted / entries[0].value)) {
 				ReduceSingletonRow(r, entries[0], adjusted, is_equality, s);
 			} else {
-				// Two or more live entries: nothing exact to do here.
+				// Two or more live entries: nothing exact to do here. Nor with one whose bound
+				// is not a number a double holds (the division overflows): the row stays.
 			}
 		}
 		r += 1U;
@@ -236,7 +279,15 @@ void ReduceEmptyColumns(const LpProblem &problem, const SparseMatrix &transpose,
 				s.unbounded_if_feasible = true;
 				// Down when the cost is positive (the lower bound is the infinite one).
 				s.improving.emplace_back(c, (cost > 0.0) ? -1.0 : 1.0);
-				u.value = 0.0;
+				// Restored at zero, or at the bound nearest it: a solve that ends without a
+				// conclusion still returns a point, and that point is inside the box.
+				if (s.lower[c] > 0.0) {
+					u.value = s.lower[c];
+				} else if (s.upper[c] < 0.0) {
+					u.value = s.upper[c];
+				} else {
+					u.value = 0.0;
+				}
 			} else {
 				s.fixed_value[c] = at;
 				u.value = at;
@@ -346,6 +397,18 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 		dual[row_map_[r]] = solution.dual[r];
 	}
 
+	// A PRIMAL_INFEASIBLE dual is a ray, a proof that no point satisfies the rows and the
+	// bounds, and it has to stay one against the original. The reduced proof leans on the
+	// bounds of the reduced problem, some of which presolve made out of singleton rows; the
+	// original has those rows and not those bounds. So a singleton row is priced from the ray
+	// alone (-K_j'y, no cost in it) and against the bound the reduced proof used for its
+	// column, not from the reduced cost and the point, which mean nothing here.
+	const bool ray = (solution.status == SolveStatus::PRIMAL_INFEASIBLE);
+	SeenBounds seen;
+	if (ray) {
+		seen = BoundsTheReducedSolveSaw(original, *reduced_, column_map_, undo_);
+	}
+
 	const SparseMatrix transpose = original.constraint_matrix.Transpose();
 	for (std::size_t k = undo_.size(); k > 0U; k--) {
 		const Undo &u = undo_[k - 1U];
@@ -354,7 +417,7 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 			primal[u.index] = u.value;
 			// Now, not after the loop: the singleton rows that pinned this column come next and
 			// price themselves from it.
-			reduced[u.index] = ReducedCostNow(original, transpose, u.index, dual);
+			reduced[u.index] = Priced(original.objective[u.index], transpose, u.index, dual);
 			break;
 		case UndoKind::EMPTY_COLUMN:
 			primal[u.index] = u.value;
@@ -364,7 +427,15 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 			dual[u.index] = 0.0;
 			break;
 		case UndoKind::SINGLETON_ROW:
-			PriceSingletonRow(original, u, primal, dual, reduced);
+			if (ray) {
+				// A positive reduced cost is valued at the lower bound, a negative at the
+				// upper, as PrimalInfeasibility does.
+				const double rc = Priced(0.0, transpose, u.column, dual);
+				const double at = (rc > 0.0) ? seen.below[u.column] : seen.above[u.column];
+				PriceSingletonRow(original, u, at, rc, dual, reduced);
+			} else {
+				PriceSingletonRow(original, u, primal[u.column], reduced[u.column], dual, reduced);
+			}
 			break;
 		default:
 			break;
@@ -376,8 +447,23 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 	                               : solution.status;
 	// A DUAL_INFEASIBLE result carries its certificate in `primal`: the direction, not the
 	// restored feasible point.
-	if ((status == SolveStatus::DUAL_INFEASIBLE) && (solution.status == SolveStatus::OPTIMAL)) {
-		std::fill(primal.begin(), primal.end(), 0.0);
+	if (status == SolveStatus::DUAL_INFEASIBLE) {
+		if (solution.status == SolveStatus::OPTIMAL) {
+			// The reduced problem has an optimum, so the direction is all in the columns
+			// removed as unbounded.
+			std::fill(primal.begin(), primal.end(), 0.0);
+		} else {
+			// The reduced solve found a direction of its own, and the kept columns hold it. A
+			// removed column was fixed or sat at a finite bound: it does not move along any
+			// direction, and its value, which the loop above wrote, is not part of one.
+			for (const Undo &u : undo_) {
+				if ((u.kind == UndoKind::FIXED_COLUMN) || (u.kind == UndoKind::EMPTY_COLUMN)) {
+					primal[u.index] = 0.0;
+				}
+			}
+		}
+		// Either way the columns removed as unbounded improve the objective too, and are in no
+		// row the direction could break.
 		for (const auto &d : improving_directions_) {
 			primal[d.first] = d.second;
 		}
@@ -394,6 +480,11 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 	restored.primal = std::move(primal);
 	restored.dual = std::move(dual);
 	restored.reduced_costs = std::move(reduced);
+	// Unset (zero, as in a default LpSolution): the step size and primal weight the reduced
+	// solve ended on are in the reduced problem's scaling, and a warm start of the original
+	// must not take them.
+	restored.final_step_size = 0.0;
+	restored.final_primal_weight = 0.0;
 	return Expected<LpSolution>::Ok(std::move(restored));
 }
 
@@ -423,7 +514,7 @@ Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_
 	while (s.changed && (pass < max_passes) && (!s.infeasible)) {
 		s.changed = false;
 		pass += 1U;
-		FixPinnedColumns(transpose, s);
+		FixPinnedColumns(problem, transpose, s);
 		ReduceRows(problem, s);
 		if (!s.infeasible) {
 			ReduceEmptyColumns(problem, transpose, s);

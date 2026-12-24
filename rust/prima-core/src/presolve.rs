@@ -158,14 +158,29 @@ impl PresolveResult {
         }
 
         let transpose = original.constraint_matrix.transpose();
-        // `c_j - K_j'y` over the rows whose duals are restored so far; rows still to come in
+        // `cost - K_j'y` over the rows whose duals are restored so far; rows still to come in
         // the undo log hold zero and contribute nothing yet.
-        let reduced_cost_now = |column: usize, dual: &[f64]| -> f64 {
-            let mut rc = original.objective[column];
+        let priced = |cost: f64, column: usize, dual: &[f64]| -> f64 {
+            let mut rc = cost;
             for p in transpose.row_ptr[column]..transpose.row_ptr[column + 1] {
                 rc -= transpose.values[p] * dual[transpose.col_indices[p]];
             }
             rc
+        };
+        let reduced_cost_now =
+            |column: usize, dual: &[f64]| priced(original.objective[column], column, dual);
+
+        // A `PrimalInfeasible` dual is a ray, a proof that no point satisfies the rows and the
+        // bounds, and it has to stay one against the original. The reduced proof leans on the
+        // bounds of the reduced problem, some of which presolve made out of singleton rows; the
+        // original has those rows and not those bounds. So a singleton row is priced from the
+        // ray alone -- `-K_j'y`, no cost in it -- and against the bound the reduced proof used
+        // for its column, not from the reduced cost and the point, which mean nothing here.
+        let ray = solution.status == SolveStatus::PrimalInfeasible;
+        let (bound_below, bound_above) = if ray {
+            self.bounds_the_reduced_solve_saw()
+        } else {
+            (Vec::new(), Vec::new())
         };
 
         for u in self.undo.iter().rev() {
@@ -193,8 +208,19 @@ impl PresolveResult {
                 } => {
                     // Priced only when it is the bound holding the variable, and only with a
                     // price in the cone: a `>=` row cannot pull.
-                    let x = primal[column];
-                    let rc = reduced0[column];
+                    let (x, rc) = if ray {
+                        let rc = priced(0.0, column, &dual);
+                        // A positive reduced cost is valued at the lower bound, a negative at
+                        // the upper, as `certificates::primal_infeasibility` does.
+                        let at = if rc > 0.0 {
+                            bound_below[column]
+                        } else {
+                            bound_above[column]
+                        };
+                        (at, rc)
+                    } else {
+                        (primal[column], reduced0[column])
+                    };
                     let on_bound = (x - bound).abs() <= 1e-7 * max(1.0, bound.abs());
                     let price = if coefficient != 0.0 {
                         rc / coefficient
@@ -221,7 +247,8 @@ impl PresolveResult {
                         dual[index] = price;
                         // The cost moves to the row rather than being counted twice; a second
                         // row on the same column finds nothing left to claim.
-                        reduced0[column] = rc - coefficient * price;
+                        // (Read from the column, not `rc`: for a ray `rc` has no cost in it.)
+                        reduced0[column] -= coefficient * price;
                     } else {
                         dual[index] = 0.0;
                     }
@@ -236,8 +263,23 @@ impl PresolveResult {
         };
         // A `DualInfeasible` result carries its certificate in `primal`: the direction, not the
         // restored feasible point.
-        if status == SolveStatus::DualInfeasible && solution.status == SolveStatus::Optimal {
-            primal.iter_mut().for_each(|v| *v = 0.0);
+        if status == SolveStatus::DualInfeasible {
+            if solution.status == SolveStatus::Optimal {
+                // The reduced problem has an optimum, so the direction is all in the columns
+                // removed as unbounded.
+                primal.iter_mut().for_each(|v| *v = 0.0);
+            } else {
+                // The reduced solve found a direction of its own, and the kept columns hold it.
+                // A removed column was fixed or sat at a finite bound: it does not move along
+                // any direction, and its value, which the loop above wrote, is not part of one.
+                for u in &self.undo {
+                    if let Undo::FixedColumn { index, .. } | Undo::EmptyColumn { index, .. } = *u {
+                        primal[index] = 0.0;
+                    }
+                }
+            }
+            // Either way the columns removed as unbounded improve the objective too, and are in
+            // no row the direction could break.
             for &(column, sign) in &self.improving_directions {
                 primal[column] = sign;
             }
@@ -251,8 +293,35 @@ impl PresolveResult {
             primal,
             dual,
             reduced_costs: reduced0,
+            // Unset: the step size and primal weight the reduced solve ended on are in the
+            // reduced problem's scaling, and a warm start of the original must not take them.
+            final_step_size: f64::NAN,
+            final_primal_weight: f64::NAN,
             ..solution.clone()
         }
+    }
+}
+
+impl PresolveResult {
+    /// For each original column, the bounds it had in the problem the reduced solve saw: the
+    /// reduced problem's for a column that survived, the value on both sides for a fixed one,
+    /// its own otherwise.
+    fn bounds_the_reduced_solve_saw(&self) -> (Vec<f64>, Vec<f64>) {
+        let mut below = self.original.lower.clone();
+        let mut above = self.original.upper.clone();
+        if let Some(reduced) = &self.reduced {
+            for (j, &target) in self.column_map.iter().enumerate() {
+                below[target] = reduced.lower[j];
+                above[target] = reduced.upper[j];
+            }
+        }
+        for u in &self.undo {
+            if let Undo::FixedColumn { index, value } = *u {
+                below[index] = value;
+                above[index] = value;
+            }
+        }
+        (below, above)
     }
 }
 
@@ -308,14 +377,23 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
         while c < n && !infeasible {
             if col_alive[c] && lower[c] == upper[c] && lower[c].is_finite() {
                 let value = lower[c];
-                col_alive[c] = false;
-                fixed_value[c] = value;
-                stats.fixed_columns += 1;
-                undo.push(Undo::FixedColumn { index: c, value });
-                for (r, a) in col_entries(c, &row_alive) {
-                    fixed_shift[r] += a * value;
+                let entries = col_entries(c, &row_alive);
+                // Folding the column into its rows moves `a * value` to each right-hand side.
+                // Where that would leave one that is not finite -- the product overflows, or
+                // two of them do with opposite signs -- the column stays in the problem.
+                let foldable = entries
+                    .iter()
+                    .all(|&(r, a)| (rhs[r] - (fixed_shift[r] + a * value)).is_finite());
+                if foldable {
+                    col_alive[c] = false;
+                    fixed_value[c] = value;
+                    stats.fixed_columns += 1;
+                    undo.push(Undo::FixedColumn { index: c, value });
+                    for (r, a) in entries {
+                        fixed_shift[r] += a * value;
+                    }
+                    changed = true;
                 }
-                changed = true;
             }
             c += 1;
         }
@@ -348,8 +426,9 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
                         undo.push(Undo::EmptyRow { index: r });
                         changed = true;
                     }
-                } else if entries.len() == 1 {
-                    // One entry: a bound on that variable in disguise.
+                } else if entries.len() == 1 && (adjusted / entries[0].1).is_finite() {
+                    // One entry: a bound on that variable in disguise. Unless the bound is not
+                    // a number a double holds (the division overflows); then the row stays.
                     let (col, a) = entries[0];
                     let bound = adjusted / a;
                     let mut lo = lower[col];
@@ -413,9 +492,18 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
                     unbounded_if_feasible = true;
                     // Down when the cost is positive (the lower bound is the infinite one).
                     improving.push((c, if cost > 0.0 { -1.0 } else { 1.0 }));
+                    // Restored at zero, or at the bound nearest it: a solve that ends without
+                    // a conclusion still returns a point, and that point is inside the box.
+                    let value = if lower[c] > 0.0 {
+                        lower[c]
+                    } else if upper[c] < 0.0 {
+                        upper[c]
+                    } else {
+                        0.0
+                    };
                     undo.push(Undo::EmptyColumn {
                         index: c,
-                        value: 0.0,
+                        value,
                         reduced_cost: cost,
                     });
                 } else {

@@ -1,0 +1,14 @@
+name = "prima_proofs"
+defaultTargets = ["PrimaProofs", "fixturecheck"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.1"
+
+[[lean_lib]]
+name = "PrimaProofs"
+
+[[lean_exe]]
+name = "fixturecheck"
+root = "FixtureCheck"

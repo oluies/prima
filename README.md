@@ -170,6 +170,9 @@ tests actually ran.
 - **TIMES demo12**, an IEA-ETSAP energy-system model of 3,233 rows: the objective against the
   value HiGHS and GAMS/CPLEX agree on, and the dual against the original problem through presolve.
   The model data is CC BY 4.0; see `modules/prima-validation/src/test/resources/times/demo12/`.
+- **Lean 4 and Mathlib** (`lean/`): proofs that the certificate and KKT checks imply the status
+  Prima reports, and an exact rational re-check of the shared fixtures' answers.
+  `lean/README.md` says what is proved and what is not.
 
 Large TIMES models expose a known weakness of PDLP-family solvers: their objective is a single
 variable defined by a chain of equality rows, which leaves the method almost no cost signal.

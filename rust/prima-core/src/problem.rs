@@ -106,6 +106,15 @@ impl LpProblem {
                 triplets.push((r, c, v));
             }
         }
+        // The rows above cannot run past the entries, but they can stop short of them, and the
+        // entries after the last pointer would be dropped without a word.
+        if indptr[m] != values.len() {
+            return Err(format!(
+                "the row pointers end at {}, before the last of the {} entries",
+                indptr[m],
+                values.len()
+            ));
+        }
         Ok(LpProblem {
             objective,
             objective_offset,
@@ -354,7 +363,7 @@ mod tests {
     #[test]
     fn from_csr_reports_rather_than_panics() {
         let ok = vec![0.0, 0.0];
-        let cases: [(Result<LpProblem, String>, &str); 5] = [
+        let cases: [(Result<LpProblem, String>, &str); 6] = [
             (csr(&[0, 1], &[2], &[1.0], ok.clone()), "outside [0, 2)"),
             (csr(&[0, 1], &[0], &[f64::NAN], ok.clone()), "not finite"),
             (
@@ -362,6 +371,7 @@ mod tests {
                 "out of order or range",
             ),
             (csr(&[1, 1], &[0], &[1.0], ok.clone()), "not CSR"),
+            (csr(&[0, 0], &[0], &[1.0], ok.clone()), "before the last"),
             (
                 csr(&[0, 1], &[0], &[1.0], vec![0.0, f64::INFINITY]),
                 "empty or invalid box",

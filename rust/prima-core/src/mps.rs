@@ -273,7 +273,12 @@ where
                 } else {
                     &tokens[1..(tokens.len() - 1).max(2)]
                 };
-                let Some(&col_name) = candidates.iter().find(|t| col_index.contains_key(**t))
+                let Some(&col_name) = candidates
+                    .iter()
+                    // The last candidate naming a column: the column follows the set name, which
+                    // may equal a column's own (`UP X Y 5` with columns X and Y), as in Scala.
+                    .rev()
+                    .find(|t| col_index.contains_key(**t))
                 else {
                     return err(format!(
                         "BOUNDS names no column declared in COLUMNS (tried {}) in: '{line}'",

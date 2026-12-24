@@ -1,0 +1,173 @@
+//! Regressions from review, each the Rust half of a Scala test of the same name (CodeRabbit's
+//! review of the C++ port, which mirrors this code, found them; Scala and Rust shared them).
+
+use std::cell::Cell;
+use std::fs;
+use std::path::Path;
+
+use prima_lp::certificates::dual_infeasibility;
+use prima_lp::pdhg::{self, WarmStart};
+use prima_lp::{LpBuilder, LpProblem, PdhgParams, SolveStatus, SparseMatrix, presolve};
+use serde_json::Value;
+
+fn params() -> PdhgParams {
+    PdhgParams {
+        eps_abs: 1e-9,
+        eps_rel: 1e-9,
+        max_iterations: 100_000,
+        ..Default::default()
+    }
+}
+
+/// A fixture's problem, through `from_csr`'s own checks. `null` bounds are infinite.
+fn fixture(name: &str) -> LpProblem {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/lp/{name}.json"));
+    let d: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let floats = |k: &str, null: f64| -> Vec<f64> {
+        d[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(null))
+            .collect()
+    };
+    let ints = |k: &str| -> Vec<usize> {
+        d[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as usize)
+            .collect()
+    };
+    LpProblem::from_csr(
+        floats("objective", f64::NAN),
+        d["objective_offset"].as_f64().unwrap(),
+        &ints("row_ptr"),
+        &ints("col_indices"),
+        &floats("values", f64::NAN),
+        floats("rhs", f64::NAN),
+        d["num_equalities"].as_u64().unwrap() as usize,
+        floats("lower", f64::NEG_INFINITY),
+        floats("upper", f64::INFINITY),
+    )
+    .unwrap()
+}
+
+#[test]
+#[should_panic(expected = "sum to a value that is not finite")]
+fn duplicate_entries_whose_sum_overflows_are_rejected() {
+    SparseMatrix::from_triplets(1, 1, vec![(0, 0, 1e308), (0, 0, 1e308)]);
+}
+
+#[test]
+fn a_finite_sum_of_duplicates_is_still_merged() {
+    let m = SparseMatrix::from_triplets(1, 1, vec![(0, 0, 1e308), (0, 0, -1e307)]);
+    assert_eq!(m.values, vec![1e308 - 1e307]);
+}
+
+#[test]
+fn csr_whose_last_pointer_stops_short_of_the_entries_is_rejected() {
+    // One row whose pointers end at 0 while one entry is supplied: that entry would be dropped.
+    let r = LpProblem::from_csr(
+        vec![1.0],
+        0.0,
+        &[0, 0],
+        &[0],
+        &[2.0],
+        vec![1.0],
+        0,
+        vec![0.0],
+        vec![f64::INFINITY],
+    );
+    assert!(r.is_err(), "{r:?}");
+}
+
+#[test]
+fn warm_start_hints_must_be_finite_and_positive_when_given() {
+    let p = fixture("product-mix");
+    for bad in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+        for (step, weight) in [(Some(bad), None), (None, Some(bad))] {
+            let ws = WarmStart {
+                primal: vec![0.0; p.num_variables()],
+                dual: vec![0.0; p.num_constraints()],
+                step_size: step,
+                primal_weight: weight,
+            };
+            let r =
+                std::panic::catch_unwind(|| pdhg::solve_with(&p, &params(), Some(&ws), &|| false));
+            assert!(
+                r.is_err(),
+                "hint step={step:?} weight={weight:?} was accepted"
+            );
+        }
+    }
+    // Absent hints still mean the defaults.
+    let ws = WarmStart {
+        primal: vec![0.0; p.num_variables()],
+        dual: vec![0.0; p.num_constraints()],
+        step_size: None,
+        primal_weight: None,
+    };
+    assert_eq!(
+        pdhg::solve_with(&p, &params(), Some(&ws), &|| false).status,
+        SolveStatus::Optimal
+    );
+}
+
+#[test]
+fn a_restored_dual_infeasible_carries_a_recession_direction() {
+    // min -x over x, u, v >= 0 with u + v = 1: x is in no row and runs away upwards.
+    let mut b = LpBuilder::new(3);
+    b.objective_coefficient(0, -1.0);
+    for j in 0..3 {
+        b.bounds(j, 0.0, f64::INFINITY);
+    }
+    b.equality(vec![(1, 1.0), (2, 1.0)], 1.0);
+    let problem = b.build().0;
+    let pre = presolve(&problem);
+    assert!(pre.unbounded_if_feasible);
+    let s = pre.restore(&prima_lp::solve(pre.reduced(), &params()));
+    assert_eq!(s.status, SolveStatus::DualInfeasible);
+    assert_eq!(s.primal, vec![1.0, 0.0, 0.0]);
+    let shortfall = dual_infeasibility(&problem, &s.primal, None);
+    assert!(
+        shortfall.is_some_and(|v| v <= params().infeasibility_tolerance),
+        "{shortfall:?}"
+    );
+}
+
+#[test]
+fn a_fallback_that_is_cancelled_reports_interrupted_with_the_presolved_point() {
+    // At 640 iterations neither store-bank solve finishes. Cancellation is polled at every
+    // evaluation, 10 of them in the first solve; the 11th, the fallback's first, cancels.
+    let problem = fixture("presolve-slows-infeasibility");
+    let tight = PdhgParams {
+        max_iterations: 640,
+        ..Default::default()
+    };
+    let polls = Cell::new(0);
+    let pre = presolve(&problem);
+    let solved = pre.solve(&tight, &|| {
+        polls.set(polls.get() + 1);
+        polls.get() > 10
+    });
+    assert_eq!(solved.status, SolveStatus::Interrupted);
+    let restored = pre.restore(&prima_lp::solve(pre.reduced(), &tight));
+    assert_eq!(solved.primal, restored.primal);
+}
+
+#[test]
+fn a_bound_set_name_that_equals_a_columns_names_the_set_not_the_column() {
+    for set in ["X", "Y", "BND"] {
+        let text = format!(
+            "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\n\
+             BOUNDS\n UP {set}  Y  5.0\n FR {set}  X\nENDATA\n"
+        );
+        let p = prima_lp::mps::from_str(&text, "t").unwrap().problem;
+        assert_eq!(p.upper[1], 5.0, "set {set}: Y's upper bound");
+        assert_eq!(p.lower[0], f64::NEG_INFINITY, "set {set}: X freed");
+        assert_eq!(
+            p.upper[0],
+            f64::INFINITY,
+            "set {set}: X's upper bound untouched"
+        );
+    }
+}

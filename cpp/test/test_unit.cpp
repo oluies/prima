@@ -179,7 +179,9 @@ TEST_CASE("a warm start from the answer converges at once", "[pdhg]") {
 		const auto again = prima::SolveWith(p, prima_test::FixtureParams(), &ws.Value(), nullptr);
 		REQUIRE(again.HasValue());
 		CHECK(again.Value().status == prima::SolveStatus::OPTIMAL);
-		CHECK(again.Value().iterations <= first.Value().iterations);
+		// An optimal warm start is converged on arrival; a solve that ignored it would repeat
+		// the cold solve's iterations.
+		CHECK(again.Value().iterations < first.Value().iterations);
 	}
 }
 
@@ -282,4 +284,89 @@ TEST_CASE("the README's example solves as it says", "[readme]") {
 	REQUIRE(s.HasValue());
 	CHECK(s.Value().status == prima::SolveStatus::OPTIMAL);
 	CHECK(std::fabs(s.Value().objective_value + 36.0) < 1e-6);
+}
+
+// Regressions from review (CodeRabbit on the C++ port; the Scala and Rust originals shared them
+// and carry tests of the same names). The cancelled-fallback case is tested there only: C++ takes
+// cancellation as an atomic flag, which a test cannot raise between the two solves without a
+// timing-dependent thread, and the code is the same three lines.
+
+TEST_CASE("duplicate entries whose sum overflows are rejected like an infinite entry", "[sparse]") {
+	const double big = 1e308;
+	CHECK_FALSE(prima::SparseMatrix::FromTriplets(1U, 1U, {{0U, 0U, big}, {0U, 0U, big}}).HasValue());
+	const auto merged = prima::SparseMatrix::FromTriplets(1U, 1U, {{0U, 0U, big}, {0U, 0U, -1e307}});
+	REQUIRE(merged.HasValue());
+	CHECK(merged.Value().values == std::vector<double> {big - 1e307});
+}
+
+TEST_CASE("CSR whose last pointer stops short of the entries is rejected", "[problem]") {
+	const double inf = std::numeric_limits<double>::infinity();
+	const auto r = prima::LpProblem::FromCsr({1.0}, 0.0, {0U, 0U}, {0U}, {2.0}, {1.0}, 0U, {0.0}, {inf});
+	REQUIRE_FALSE(r.HasValue());
+	CHECK(r.Message().find("before the last") != std::string::npos);
+}
+
+TEST_CASE("a warm start's step size and primal weight must be finite and positive when given", "[pdhg]") {
+	for (const auto &f : prima_test::FixturesIn("fixtures/lp")) {
+		if (f.first != "product-mix") {
+			continue;
+		}
+		const prima::LpProblem p = prima_test::Problem(f.second);
+		prima::WarmStart ws;
+		ws.primal.assign(p.NumVariables(), 0.0);
+		ws.dual.assign(p.NumConstraints(), 0.0);
+		for (const double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(), std::nan("")}) {
+			prima::WarmStart step = ws;
+			step.step_size = bad;
+			CHECK_FALSE(prima::SolveWith(p, prima_test::FixtureParams(), &step, nullptr).HasValue());
+			prima::WarmStart weight = ws;
+			weight.primal_weight = bad;
+			CHECK_FALSE(prima::SolveWith(p, prima_test::FixtureParams(), &weight, nullptr).HasValue());
+		}
+		// Absent hints still mean the defaults.
+		const auto ok = prima::SolveWith(p, prima_test::FixtureParams(), &ws, nullptr);
+		REQUIRE(ok.HasValue());
+		CHECK(ok.Value().status == prima::SolveStatus::OPTIMAL);
+	}
+}
+
+TEST_CASE("a restored DualInfeasible carries a recession direction, not a feasible point", "[presolve]") {
+	// min -x over x, u, v >= 0 with u + v = 1: x is in no row and runs away upwards.
+	const double inf = std::numeric_limits<double>::infinity();
+	prima::LpBuilder b(3U);
+	REQUIRE(b.ObjectiveCoefficient(0U, -1.0).IsOk());
+	for (std::size_t j = 0U; j < 3U; j++) {
+		REQUIRE(b.Bounds(j, 0.0, inf).IsOk());
+	}
+	REQUIRE(b.Equality({{1U, 1.0}, {2U, 1.0}}, 1.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const prima::LpProblem &problem = built.Value().problem;
+	const auto pre = prima::Presolve(problem);
+	REQUIRE(pre.HasValue());
+	REQUIRE(pre.Value().UnboundedIfFeasible());
+	const auto reduced = prima::Solve(*pre.Value().Reduced(), prima_test::FixtureParams());
+	REQUIRE(reduced.HasValue());
+	const auto s = pre.Value().Restore(reduced.Value());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::DUAL_INFEASIBLE);
+	CHECK(s.Value().primal == std::vector<double> {1.0, 0.0, 0.0});
+	const auto shortfall = prima::DualInfeasibility(problem, s.Value().primal, nullptr);
+	REQUIRE(shortfall.has_value());
+	CHECK(*shortfall <= prima_test::FixtureParams().infeasibility_tolerance);
+}
+
+TEST_CASE("a bound-set name that equals a column's names the set, not the column", "[mps]") {
+	for (const std::string set : {"X", "Y", "BND"}) {
+		const std::string text = "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\n"
+		                         "BOUNDS\n UP " +
+		                         set + "  Y  5.0\n FR " + set + "  X\nENDATA\n";
+		const auto inst = prima::ReadMps(text, "t");
+		REQUIRE(inst.HasValue());
+		const prima::LpProblem &p = inst.Value().problem;
+		INFO("set " << set);
+		CHECK(p.upper[1] == 5.0);
+		CHECK(p.lower[0] == -std::numeric_limits<double>::infinity());
+		CHECK(p.upper[0] == std::numeric_limits<double>::infinity());
+	}
 }

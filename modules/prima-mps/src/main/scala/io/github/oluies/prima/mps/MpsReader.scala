@@ -188,11 +188,13 @@ object MpsReader:
               // value, so `MI BND X 0.0` and `MI X 0.0` put the column in
               // different places. RHS and RANGES settle the same ambiguity by
               // parity; here the column names are already known, so membership
-              // settles it exactly.
+              // settles it -- taking the *last* candidate that names a column. The
+              // column follows the set name, so a set name that happens to equal a
+              // column's (`UP X Y 5` with columns X and Y) must not take Y's bound.
               val candidates =
                 if valueless.contains(kind) then tokens.drop(1)
                 else tokens.slice(1, math.max(2, tokens.length - 1))
-              val colName = candidates.find(cols.contains).getOrElse {
+              val colName = candidates.findLast(cols.contains).getOrElse {
                 // Unknown columns used to be invented on demand, unlike unknown
                 // rows which are rejected. That asymmetry is what made a
                 // misresolved name silent rather than loud.

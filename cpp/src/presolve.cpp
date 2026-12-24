@@ -1,5 +1,6 @@
 #include "prima/presolve.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -100,6 +101,7 @@ struct Reduction {
 	PresolveStats stats;
 	bool infeasible = false;
 	bool unbounded_if_feasible = false;
+	std::vector<std::pair<std::size_t, double>> improving;
 	bool changed = false;
 };
 
@@ -232,6 +234,8 @@ void ReduceEmptyColumns(const LpProblem &problem, const SparseMatrix &transpose,
 				// The objective runs away along this column. Unbounded only if the rest is
 				// feasible, which the reduced solve settles.
 				s.unbounded_if_feasible = true;
+				// Down when the cost is positive (the lower bound is the infinite one).
+				s.improving.emplace_back(c, (cost > 0.0) ? -1.0 : 1.0);
 				u.value = 0.0;
 			} else {
 				s.fixed_value[c] = at;
@@ -251,10 +255,11 @@ std::size_t PresolveStats::Total() const {
 
 PresolveResult::PresolveResult(LpProblem original, std::optional<LpProblem> reduced, PresolveStats stats,
                                std::vector<Undo> undo, std::vector<std::size_t> column_map,
-                               std::vector<std::size_t> row_map, bool proven_infeasible, bool unbounded_if_feasible)
+                               std::vector<std::size_t> row_map, bool proven_infeasible, bool unbounded_if_feasible,
+                               std::vector<std::pair<std::size_t, double>> improving_directions)
     : original_(std::move(original)), reduced_(std::move(reduced)), stats_(stats), undo_(std::move(undo)),
       column_map_(std::move(column_map)), row_map_(std::move(row_map)), proven_infeasible_(proven_infeasible),
-      unbounded_if_feasible_(unbounded_if_feasible) {
+      unbounded_if_feasible_(unbounded_if_feasible), improving_directions_(std::move(improving_directions)) {
 }
 
 const LpProblem &PresolveResult::Original() const & {
@@ -305,7 +310,13 @@ Expected<LpSolution> PresolveResult::Solve(const PdhgParams &params, const std::
 	}
 	const std::size_t iterations = first.Value().iterations + second.Value().iterations;
 	const std::uint64_t millis = first.Value().solve_time_millis + second.Value().solve_time_millis;
-	LpSolution kept = IsConclusive(second.Value().status) ? std::move(second.Value()) : std::move(first.Value());
+	const SolveStatus fallback_status = second.Value().status;
+	LpSolution kept = IsConclusive(fallback_status) ? std::move(second.Value()) : std::move(first.Value());
+	// As in Scala and Rust: a fallback the caller cancelled or the clock stopped reports that,
+	// with the presolved point.
+	if ((fallback_status == SolveStatus::INTERRUPTED) || (fallback_status == SolveStatus::TIME_LIMIT)) {
+		kept.status = fallback_status;
+	}
 	kept.iterations = iterations;
 	kept.solve_time_millis = millis;
 	return Expected<LpSolution>::Ok(std::move(kept));
@@ -363,6 +374,14 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 	const SolveStatus status = (unbounded_if_feasible_ && (solution.status == SolveStatus::OPTIMAL))
 	                               ? SolveStatus::DUAL_INFEASIBLE
 	                               : solution.status;
+	// A DUAL_INFEASIBLE result carries its certificate in `primal`: the direction, not the
+	// restored feasible point.
+	if ((status == SolveStatus::DUAL_INFEASIBLE) && (solution.status == SolveStatus::OPTIMAL)) {
+		std::fill(primal.begin(), primal.end(), 0.0);
+		for (const auto &d : improving_directions_) {
+			primal[d.first] = d.second;
+		}
+	}
 	const Expected<KktError> restored_kkt = Evaluate(original, primal, dual);
 	if (!restored_kkt.HasValue()) {
 		return Expected<LpSolution>::Failure(restored_kkt.Message());
@@ -412,7 +431,8 @@ Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_
 	}
 
 	if (s.infeasible) {
-		return Expected<PresolveResult>::Ok(PresolveResult(problem, std::nullopt, s.stats, {}, {}, {}, true, false));
+		return Expected<PresolveResult>::Ok(
+		    PresolveResult(problem, std::nullopt, s.stats, {}, {}, {}, true, false, {}));
 	}
 
 	// Renumber what survives, keeping a map back to the original indices.
@@ -468,7 +488,7 @@ Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_
 	}
 	return Expected<PresolveResult>::Ok(PresolveResult(problem, std::move(built.Value().problem), s.stats,
 	                                                   std::move(s.undo), std::move(column_map), std::move(row_map),
-	                                                   false, s.unbounded_if_feasible));
+	                                                   false, s.unbounded_if_feasible, std::move(s.improving)));
 }
 
 } // namespace prima

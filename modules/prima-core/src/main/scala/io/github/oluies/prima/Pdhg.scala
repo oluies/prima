@@ -270,6 +270,18 @@ object Pdhg:
       // it from there; starting too large would put the opening iterations
       // outside the region where the method converges.
       val bound = sp.constraintMatrix.spectralNormBound
+      // A hint that is given has to be usable: a zero step never moves the iterates and a zero
+      // primal weight divides by zero in `step`, and both would surface far from their cause.
+      warmStart.foreach { ws =>
+        require(
+          ws.stepSize.forall(v => v.isFinite && v > 0.0),
+          s"warm start step size must be finite and positive, got ${ws.stepSize.get}",
+        )
+        require(
+          ws.primalWeight.forall(v => v.isFinite && v > 0.0),
+          s"warm start primal weight must be finite and positive, got ${ws.primalWeight.get}",
+        )
+      }
       stepSize = warmStart.flatMap(_.stepSize).getOrElse(if bound > 0.0 then 1.0 / bound else 1.0)
 
       // Balance the two blocks by the scale of the data each one sees.

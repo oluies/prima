@@ -37,6 +37,9 @@ public:
 	[[nodiscard]] std::string Message() && {
 		return std::move(message_);
 	}
+	//! A const temporary has nothing to move from, and a reference into it would dangle once
+	//! the full-expression ends: refused at compile time.
+	[[nodiscard]] std::string Message() const && = delete;
 
 private:
 	Status(bool ok, std::string message) : ok_(ok), message_(std::move(message)) {
@@ -81,12 +84,17 @@ public:
 		Require(value_.has_value(), "Expected::Value called on a failure");
 		return std::move(*value_); // NOLINT(bugprone-unchecked-optional-access)
 	}
+	//! As for Message: a const temporary's value is refused rather than left to dangle.
+	[[nodiscard]] T Value() const && = delete;
 	[[nodiscard]] const std::string &Message() const & {
 		return message_;
 	}
 	[[nodiscard]] std::string Message() && {
 		return std::move(message_);
 	}
+	//! A const temporary has nothing to move from, and a reference into it would dangle once
+	//! the full-expression ends: refused at compile time.
+	[[nodiscard]] std::string Message() const && = delete;
 
 private:
 	Expected() = default;

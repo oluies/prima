@@ -38,6 +38,12 @@ impl SparseMatrix {
                 v += entries[j].2;
                 j += 1;
             }
+            // Each entry was finite, but duplicates are summed and the sum can overflow; the check
+            // above exists for what an infinite coefficient does to scaling.
+            assert!(
+                v.is_finite(),
+                "entries at ({r}, {c}) sum to a value that is not finite: {v}"
+            );
             if v != 0.0 {
                 col_indices.push(c);
                 values.push(v);

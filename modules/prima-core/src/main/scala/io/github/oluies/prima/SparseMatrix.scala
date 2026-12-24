@@ -324,6 +324,9 @@ object SparseMatrix:
       while j < raw.length && raw(j)._1 == r && raw(j)._2 == c do
         v += raw(j)._3
         j += 1
+      // Each entry was finite, but duplicates are summed here and the sum can overflow; the
+      // check above exists for exactly what an infinite coefficient does to scaling.
+      require(v.isFinite, s"entries at ($r, $c) sum to a value that is not finite: $v")
       if v != 0.0 then
         mergedRow(m) = r
         mergedCol(m) = c

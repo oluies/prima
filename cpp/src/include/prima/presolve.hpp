@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "prima/expected.hpp"
@@ -58,7 +59,7 @@ public:
 
 	PresolveResult(LpProblem original, std::optional<LpProblem> reduced, PresolveStats stats, std::vector<Undo> undo,
 	               std::vector<std::size_t> column_map, std::vector<std::size_t> row_map, bool proven_infeasible,
-	               bool unbounded_if_feasible);
+	               bool unbounded_if_feasible, std::vector<std::pair<std::size_t, double>> improving_directions);
 
 	//! The accessors returning references are ref-qualified (rule 6.8.4): there is no reference
 	//! into a temporary result to be had.
@@ -97,6 +98,9 @@ private:
 	std::vector<std::size_t> row_map_;
 	bool proven_infeasible_;
 	bool unbounded_if_feasible_;
+	//! Each column removed because the objective runs away along it, with the sign it runs in;
+	//! their sum is the recession direction a restored DUAL_INFEASIBLE reports, as in Scala.
+	std::vector<std::pair<std::size_t, double>> improving_directions_;
 };
 
 //! Reduce `problem` as far as the exact rules allow, in at most 20 passes (the Scala default).

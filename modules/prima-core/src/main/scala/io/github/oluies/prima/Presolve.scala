@@ -72,6 +72,13 @@ object Presolve:
       private val rowMap: Array[Int],
       val provenInfeasible: Boolean,
       val unboundedIfFeasible: Boolean,
+      /** For each column removed because the objective runs away along it, the column and the
+        * sign it runs in. Their sum is a recession direction of the original problem -- the
+        * columns are in no surviving row, and each moves only towards an infinite bound -- along
+        * which the objective falls, so it is what a restored `DualInfeasible` reports as its
+        * certificate.
+        */
+      private val improvingDirections: List[(Int, Double)] = Nil,
   ):
 
     /** A status presolve established on its own.
@@ -108,7 +115,8 @@ object Presolve:
       * 41,920 iterations as written and needs 97,856 presolved. A solve the reduced problem did
       * not finish is therefore tried once more on the original, with the same parameters and
       * whatever is left of the time limit; the original's answer is kept only if it is
-      * conclusive, and the restored one otherwise.
+      * conclusive, and the restored one otherwise. If the original's solve was cancelled or ran
+      * out of time, the restored point is returned with that status rather than its own.
       *
       * Only the iteration limit triggers this. A time limit has no budget left to spend, a
       * cancellation was asked for, and a conclusive status needs no second opinion. The price
@@ -123,7 +131,14 @@ object Presolve:
         else
           val remaining = params.timeLimitMillis.map(t => math.max(0L, t - first.solveTimeMillis))
           val second    = Pdhg.solveWith(original, params.copy(timeLimitMillis = remaining), kernels, cancelled)
-          val kept      = if second.status.isConclusive then second else first
+          // The presolved point is kept when the original did not settle the problem, but a
+          // fallback that was cancelled or ran out of time reports that, not the first run's
+          // iteration limit: the caller asked it to stop, or its budget ran out.
+          val kept =
+            if second.status.isConclusive then second
+            else if second.status == SolveStatus.Interrupted || second.status == SolveStatus.TimeLimit then
+              first.copy(status = second.status)
+            else first
           kept.copy(
             iterations = first.iterations + second.iterations,
             solveTimeMillis = first.solveTimeMillis + second.solveTimeMillis,
@@ -237,6 +252,12 @@ object Presolve:
           SolveStatus.DualInfeasible
         else solution.status
 
+      // A `DualInfeasible` result carries its certificate in `primal`, as `Pdhg`'s does: the
+      // direction, not a feasible point, which is what the restored point would otherwise be.
+      if status == SolveStatus.DualInfeasible && solution.status == SolveStatus.Optimal then
+        java.util.Arrays.fill(primal, 0.0)
+        improvingDirections.foreach((column, sign) => primal(column) = sign)
+
       val restoredPrimal = Unsafe.wrap(primal)
       val restoredKkt    = Kkt.evaluate(original, primal, dual)
       solution.copy(
@@ -279,6 +300,7 @@ object Presolve:
     var singletonRows = 0
     var infeasible    = false
     var unboundedIfFeasible = false
+    val improving           = mutable.ArrayBuffer.empty[(Int, Double)]
 
     val matrix    = problem.constraintMatrix
     val transpose = matrix.transpose
@@ -384,6 +406,8 @@ object Presolve:
             // infeasible problem the correct answer is still infeasible. The
             // reduction proceeds and the reduced solve resolves the flag.
             unboundedIfFeasible = true
+            // Down when the cost is positive (the lower bound is the infinite one), up otherwise.
+            improving += ((c, if cost > 0.0 then -1.0 else 1.0))
             colAlive(c) = false
             emptyColumns += 1
             undo.prepend(Undo.EmptyColumn(c, 0.0, cost))
@@ -465,6 +489,7 @@ object Presolve:
         java.util.Arrays.copyOf(rowMap, nextRow),
         provenInfeasible = false,
         unboundedIfFeasible = unboundedIfFeasible,
+        improvingDirections = improving.toList,
       )
 
 end Presolve

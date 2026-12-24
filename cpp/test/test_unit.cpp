@@ -1,0 +1,285 @@
+// Unit tests: the behaviour the fixtures do not pin down, chiefly the reporting of bad input
+// (which the Rust port does by panicking and this one by returning a Status or Expected).
+
+#include <atomic>
+#include <cmath>
+#include <limits>
+
+#include "catch.hpp"
+#include "fixtures.hpp"
+
+using prima_test::Bits;
+
+namespace {
+const double INF = std::numeric_limits<double>::infinity();
+const double NAN_VALUE = std::numeric_limits<double>::quiet_NaN();
+} // namespace
+
+TEST_CASE("Java's min and max, not std::fmin and std::fmax", "[reproducible]") {
+	using prima::reproducible::Max;
+	using prima::reproducible::Min;
+	CHECK(std::isnan(Min(NAN_VALUE, 1.0)));
+	CHECK(std::isnan(Min(1.0, NAN_VALUE)));
+	CHECK(std::isnan(Max(NAN_VALUE, 1.0)));
+	CHECK(std::isnan(Max(1.0, NAN_VALUE)));
+	CHECK(std::signbit(Min(0.0, -0.0)));
+	CHECK(std::signbit(Min(-0.0, 0.0)));
+	CHECK_FALSE(std::signbit(Max(0.0, -0.0)));
+	CHECK_FALSE(std::signbit(Max(-0.0, 0.0)));
+	CHECK(Min(2.0, 3.0) == 2.0);
+	CHECK(Max(2.0, 3.0) == 3.0);
+}
+
+TEST_CASE("Java's round breaks ties towards positive infinity", "[reproducible]") {
+	using prima::reproducible::JavaRound;
+	CHECK(JavaRound(-2.5) == -2.0);
+	CHECK(JavaRound(2.5) == 3.0);
+	CHECK(JavaRound(-0.4) == 0.0);
+	CHECK(JavaRound(NAN_VALUE) == 0.0);
+	CHECK(JavaRound(1e300) == 9223372036854775807.0);
+	CHECK(JavaRound(-1e300) == -9223372036854775808.0);
+}
+
+TEST_CASE("pow's special cases are fdlibm's", "[reproducible]") {
+	using prima::reproducible::Pow;
+	CHECK(Pow(NAN_VALUE, 0.0) == 1.0);
+	CHECK(Pow(1.0, NAN_VALUE) == 1.0);
+	CHECK(std::isnan(Pow(2.0, NAN_VALUE)));
+	CHECK(Pow(-1.0, INF) == 1.0);
+	CHECK(Pow(2.0, INF) == INF);
+	CHECK(Pow(0.5, INF) == 0.0);
+	CHECK(Pow(2.0, -INF) == 0.0);
+	CHECK(Pow(0.0, -1.0) == INF);
+	CHECK(Pow(-0.0, -3.0) == -INF);
+	CHECK(std::signbit(Pow(-0.0, 3.0)));
+	CHECK(std::isnan(Pow(-2.0, 0.5)));
+	CHECK(Pow(-2.0, 3.0) == -8.0);
+	CHECK(Pow(2.0, 20.0) == 1048576.0);
+	CHECK(Pow(9.0, 0.5) == 3.0);
+	CHECK(Pow(3.0, 2.0) == 9.0);
+	CHECK(Pow(10.0, -1.0) == 0.1);
+	CHECK(Pow(2.0, -1074.0) == std::numeric_limits<double>::denorm_min());
+	CHECK(Pow(2.0, 1024.0) == INF);
+	// Exact powers of two through the general path.
+	for (int k = -60; k <= 60; k++) {
+		INFO(k);
+		CHECK(Pow(2.0, static_cast<double>(k)) == std::ldexp(1.0, k));
+	}
+}
+
+TEST_CASE("hypot scales by the larger argument", "[reproducible]") {
+	using prima::reproducible::Hypot;
+	CHECK(Hypot(3.0, 4.0) == 5.0);
+	CHECK(Hypot(-3.0, 4.0) == 5.0);
+	CHECK(Hypot(0.0, 0.0) == 0.0);
+	CHECK(Hypot(INF, 1.0) == INF);
+	CHECK(std::isnan(Hypot(NAN_VALUE, 1.0)));
+	CHECK(Hypot(1e300, 1e300) == 1e300 * std::sqrt(2.0));
+}
+
+TEST_CASE("FromTriplets sums duplicates in order, drops zeros and refuses bad input", "[sparse]") {
+	const auto m = prima::SparseMatrix::FromTriplets(2, 3, {{1, 2, 1.0}, {0, 1, 2.0}, {1, 2, -1.0}, {0, 0, 3.0}});
+	REQUIRE(m.HasValue());
+	CHECK(m.Value().row_ptr == std::vector<std::size_t> {0, 2, 2});
+	CHECK(m.Value().col_indices == std::vector<std::size_t> {0, 1});
+	CHECK(m.Value().values == std::vector<double> {3.0, 2.0});
+	CHECK_FALSE(prima::SparseMatrix::FromTriplets(2, 3, {{2, 0, 1.0}}).HasValue());
+	CHECK_FALSE(prima::SparseMatrix::FromTriplets(2, 3, {{0, 3, 1.0}}).HasValue());
+	CHECK_FALSE(prima::SparseMatrix::FromTriplets(2, 3, {{0, 0, INF}}).HasValue());
+	const prima::SparseMatrix t = m.Value().Transpose();
+	CHECK(t.rows == 3);
+	CHECK(t.cols == 2);
+	CHECK(t.Multiply({1.0, 1.0}) == std::vector<double> {3.0, 2.0, 0.0});
+	CHECK(m.Value().ColumnNorms() == std::vector<double> {3.0, 2.0, 0.0});
+	CHECK(m.Value().RowNorms() == std::vector<double> {3.0 * std::sqrt(1.0 + (2.0 / 3.0) * (2.0 / 3.0)), 0.0});
+}
+
+namespace {
+prima::Expected<prima::LpProblem> Csr(const std::vector<std::size_t> &indptr, const std::vector<std::size_t> &indices,
+                                      const std::vector<double> &values, const std::vector<double> &lower) {
+	return prima::LpProblem::FromCsr({1.0, 1.0}, 0.0, indptr, indices, values, {1.0}, 0, lower, {INF, INF});
+}
+
+bool Mentions(const std::string &message, const std::string &what) {
+	return message.find(what) != std::string::npos;
+}
+} // namespace
+
+TEST_CASE("FromCsr builds what it is given and reports rather than aborts", "[problem]") {
+	const auto p = Csr({0, 2}, {1, 0}, {2.0, 3.0}, {0.0, 0.0});
+	REQUIRE(p.HasValue());
+	// Unsorted columns are sorted, as FromTriplets does.
+	CHECK(p.Value().constraint_matrix.col_indices == std::vector<std::size_t> {0, 1});
+	CHECK(p.Value().constraint_matrix.values == std::vector<double> {3.0, 2.0});
+
+	const std::vector<double> ok = {0.0, 0.0};
+	CHECK(Mentions(Csr({0, 1}, {2}, {1.0}, ok).Message(), "outside [0, 2)"));
+	CHECK(Mentions(Csr({0, 1}, {0}, {NAN_VALUE}, ok).Message(), "not finite"));
+	CHECK(Mentions(Csr({0, 3}, {0}, {1.0}, ok).Message(), "out of order or range"));
+	CHECK(Mentions(Csr({1, 1}, {0}, {1.0}, ok).Message(), "not CSR"));
+	CHECK(Mentions(Csr({0, 1}, {0}, {1.0}, {0.0, INF}).Message(), "empty or invalid box"));
+}
+
+TEST_CASE("the builder puts equalities first and expands ranges", "[problem]") {
+	prima::LpBuilder b(2);
+	REQUIRE(b.LessThan({{0, 1.0}, {1, 1.0}}, 4.0).IsOk());
+	REQUIRE(b.Equality({{0, 1.0}}, 1.0).IsOk());
+	REQUIRE(b.Constraint({{1, 2.0}}, -1.0, 3.0).IsOk());
+	CHECK_FALSE(b.Constraint({{0, 1.0}}, 2.0, 1.0).IsOk());
+	CHECK_FALSE(b.Constraint({{0, 1.0}}, -INF, INF).IsOk());
+	CHECK_FALSE(b.GreaterThan({{5, 1.0}}, 0.0).IsOk());
+	CHECK_FALSE(b.Bounds(0, 1.0, 0.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const prima::LpProblem &p = built.Value().problem;
+	CHECK(p.num_equalities == 1);
+	CHECK(p.rhs == std::vector<double> {1.0, -4.0, -1.0, -3.0});
+	const auto &e = built.Value().expansions;
+	REQUIRE(e.size() == 3);
+	CHECK(e[0].kind == prima::RowExpansionKind::NEGATED);
+	CHECK(e[1].kind == prima::RowExpansionKind::DIRECT);
+	CHECK(e[2].kind == prima::RowExpansionKind::RANGE);
+	CHECK(prima::OriginalDuals(e, {5.0, 2.0, 3.0, 1.0}) == std::vector<double> {-2.0, 5.0, 2.0});
+}
+
+TEST_CASE("the solver reports bad parameters, shapes and warm starts", "[pdhg]") {
+	const auto fixtures = prima_test::LpFixtures();
+	const prima::LpProblem p = prima_test::Problem(fixtures.front().second);
+	prima::PdhgParams params;
+	CHECK(params.Check().IsOk());
+	params.max_iterations = 0;
+	CHECK(params.Check().Message() == "max_iterations must be positive");
+	CHECK_FALSE(prima::Solve(p, params).HasValue());
+	params = prima::PdhgParams();
+	params.primal_weight_smoothing = NAN_VALUE;
+	CHECK_FALSE(params.Check().IsOk());
+
+	prima::LpProblem broken = p;
+	broken.rhs.push_back(1.0);
+	CHECK_FALSE(prima::Solve(broken, prima::PdhgParams()).HasValue());
+
+	prima::WarmStart ws;
+	ws.primal.assign(p.NumVariables() + 1, 0.0);
+	ws.dual.assign(p.NumConstraints(), 0.0);
+	CHECK_FALSE(prima::SolveWith(p, prima::PdhgParams(), &ws, nullptr).HasValue());
+}
+
+TEST_CASE("a warm start from the answer converges at once", "[pdhg]") {
+	const auto fixtures = prima_test::FixturesIn("fixtures/lp");
+	for (const auto &f : fixtures) {
+		if (f.first != "product-mix") {
+			continue;
+		}
+		const prima::LpProblem p = prima_test::Problem(f.second);
+		const auto first = prima::Solve(p, prima_test::FixtureParams());
+		REQUIRE(first.HasValue());
+		REQUIRE(first.Value().status == prima::SolveStatus::OPTIMAL);
+		const auto ws = prima::WarmStart::FromSolution(first.Value());
+		REQUIRE(ws.HasValue());
+		const auto again = prima::SolveWith(p, prima_test::FixtureParams(), &ws.Value(), nullptr);
+		REQUIRE(again.HasValue());
+		CHECK(again.Value().status == prima::SolveStatus::OPTIMAL);
+		CHECK(again.Value().iterations <= first.Value().iterations);
+	}
+}
+
+TEST_CASE("cancellation and the time limit stop a solve at a checkpoint", "[pdhg]") {
+	const auto fixtures = prima_test::LpFixtures();
+	for (const auto &f : fixtures) {
+		if (f.first != "presolve-slows-infeasibility") {
+			continue;
+		}
+		const prima::LpProblem p = prima_test::Problem(f.second);
+		const std::atomic<bool> cancelled(true);
+		const auto s = prima::SolveWith(p, prima_test::FixtureParams(), nullptr, &cancelled);
+		REQUIRE(s.HasValue());
+		CHECK(s.Value().status == prima::SolveStatus::INTERRUPTED);
+		CHECK(s.Value().iterations == prima_test::FixtureParams().evaluation_frequency);
+
+		prima::PdhgParams timed = prima_test::FixtureParams();
+		timed.time_limit_millis = 0U;
+		const auto t = prima::Solve(p, timed);
+		REQUIRE(t.HasValue());
+		CHECK(t.Value().status == prima::SolveStatus::TIME_LIMIT);
+		CHECK(t.Value().iterations == timed.evaluation_frequency);
+	}
+}
+
+TEST_CASE("a proven status leaves nothing to solve or restore", "[presolve]") {
+	for (const auto &f : prima_test::LpFixtures()) {
+		if (f.first != "infeasible") {
+			continue;
+		}
+		const auto r = prima::Presolve(prima_test::Problem(f.second));
+		REQUIRE(r.HasValue());
+		REQUIRE(r.Value().ProvenInfeasible());
+		CHECK(r.Value().ProvenStatus() == prima::SolveStatus::PRIMAL_INFEASIBLE);
+		CHECK_FALSE(r.Value().Solve(prima::PdhgParams(), nullptr).HasValue());
+		CHECK_FALSE(r.Value().Restore(prima::LpSolution()).HasValue());
+	}
+}
+
+TEST_CASE("the MPS reader's conventions and errors", "[mps]") {
+	const std::string text = "NAME demo\n"
+	                         "ROWS\n"
+	                         " N obj\n"
+	                         " N spare\n"
+	                         " L cap\n"
+	                         " G floor\n"
+	                         " E bal\n"
+	                         "COLUMNS\n"
+	                         "    MARKER 'MARKER' 'INTORG'\n"
+	                         " x obj 1 cap 1\n"
+	                         "    MARKER 'MARKER' 'INTEND'\n"
+	                         " x spare 9 floor 1\n"
+	                         " y obj -2 cap 1\n"
+	                         " y bal 1\n"
+	                         "RHS\n"
+	                         " RHS obj 5 cap 4\n"
+	                         " floor 1\n"
+	                         "RANGES\n"
+	                         " R bal -2\n"
+	                         "BOUNDS\n"
+	                         " UP BND y -1\n"
+	                         " MI x\n"
+	                         "ENDATA\n";
+	const auto inst = prima::ReadMps(text, "fallback");
+	INFO(inst.Message());
+	REQUIRE(inst.HasValue());
+	const prima::MpsInstance &m = inst.Value();
+	CHECK(m.name == "demo");
+	CHECK(m.integer_columns == std::vector<std::size_t> {0});
+	CHECK(m.row_names == std::vector<std::string> {"cap", "floor", "bal"});
+	const prima::LpProblem &p = m.problem;
+	CHECK(p.objective_offset == -5.0);
+	CHECK(p.objective == std::vector<double> {1.0, -2.0});
+	CHECK(p.lower == std::vector<double> {-INF, -INF});
+	CHECK(p.upper == std::vector<double> {INF, -1.0});
+	// Rows: bal is an equality ranged downwards to [-2, 0], so a range pair; cap is negated.
+	CHECK(p.num_equalities == 0);
+	CHECK(p.rhs == std::vector<double> {-4.0, 1.0, -2.0, -0.0});
+
+	CHECK_FALSE(prima::ReadMps("ROWS\n L c\nENDATA\n", "x").HasValue());
+	CHECK(Mentions(prima::ReadMps("OBJSENSE MAX\n", "x").Message(), "OBJSENSE MAX"));
+	CHECK(Mentions(prima::ReadMps("ROWS\n N obj\nCOLUMNS\n x nope 1\n", "x").Message(), "unknown row"));
+	CHECK(Mentions(prima::ReadMps("ROWS\n N obj\nCOLUMNS\n x obj 1x\n", "x").Message(), "not a number"));
+	CHECK(Mentions(prima::ReadMps("ROWS\n N obj\nCOLUMNS\n x obj 1\nBOUNDS\n XX B x 1\n", "x").Message(),
+	               "unknown bound type"));
+	CHECK(Mentions(prima::ReadMps("ROWS\n N obj\nCOLUMNS\n x obj 1\nBOUNDS\n UP B z 1\n", "x").Message(),
+	               "names no column"));
+}
+
+TEST_CASE("the README's example solves as it says", "[readme]") {
+	prima::LpBuilder b(2);
+	REQUIRE(b.Bounds(0, 0.0, 4.0).IsOk());
+	REQUIRE(b.Bounds(1, 0.0, 6.0).IsOk());
+	REQUIRE(b.LessThan({{0, 3.0}, {1, 2.0}}, 18.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(0, -3.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(1, -5.0).IsOk());
+	prima::Expected<prima::BuiltProblem> built = b.Build();
+	REQUIRE(built.HasValue());
+	prima::Expected<prima::LpSolution> s = prima::Solve(built.Value().problem, prima::PdhgParams());
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().status == prima::SolveStatus::OPTIMAL);
+	CHECK(std::fabs(s.Value().objective_value + 36.0) < 1e-6);
+}

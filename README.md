@@ -15,6 +15,9 @@ Prima started inside [noaidi](https://github.com/oluies/noaidi), a port of PyPSA
 moved here with its git history. Its packages, `org.noaidi.prima` and `org.noaidi.model` there,
 are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching the Maven group.
 
+Try it in the browser: the [Prima playground](https://oluies.github.io/prima/playground.html) solves LPs and
+MILPs in the page, from the same Scala sources compiled to JavaScript.
+
 ## Modules
 
 | Module | What it is | Published |
@@ -27,6 +30,7 @@ are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching t
 | `prima-ortools` | OR-Tools (GLOP and PDLP) behind the same interface, as a further oracle. | not published: its natives are per platform |
 | `prima-validation` | Prima against ojAlgo over a ladder of instances, and the TIMES demo12 model. | no |
 | `prima-netlib` | The Netlib LP corpus, downloaded on first run. Not in the root build. | no |
+| `prima-playground` | The [browser playground](https://oluies.github.io/prima/playground.html): edit an MPS model, solve it in the page, see the solution, the duals, the convergence and, in two variables, the feasible region. Scala.js and Laminar over `prima-core` and `prima-mps`. | no: deployed to GitHub Pages |
 | `prima-cyfra` | GPU spike: the `Kernels` operations on Vulkan through Cyfra. Correct, and far too slow. Not in the root build. | no |
 | `prima-examples` | Runnable examples, each with a test that asserts its answer. | no |
 

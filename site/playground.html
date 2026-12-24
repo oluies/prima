@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prima playground</title>
+<meta name="description" content="Solve linear and mixed-integer programs in the browser with Prima's restarted PDHG, compiled from Scala to JavaScript.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Prima playground">
+<meta property="og:description" content="Solve linear and mixed-integer programs in the browser with Prima's restarted PDHG, compiled from Scala to JavaScript.">
+<meta property="og:url" content="https://oluies.github.io/prima/playground.html">
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1b1c1f; --muted: #5c5f66; --border: #d6d9de; --grid: #e6e8eb;
+    --panel: #f2f3f5; --focus: #1d5fbf;
+    /* Chart series: the first three slots of the validated categorical order (blue, orange,
+       aqua), which pass the adjacent-pair checks in both modes. */
+    --s1: #257de0; --s2: #f47230; --s3: #00b894;
+    --region: rgba(37, 125, 224, 0.16); --good: #1e7d32; --warn: #a15c00;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1d21; --fg: #eceef1; --muted: #a7abb3; --border: #3a3e45; --grid: #2c3036;
+      --panel: #25282d; --focus: #8cb8ff;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888;
+      --region: rgba(51, 140, 237, 0.22); --good: #6cc47a; --warn: #e0a44a;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 8px; }
+  h3 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  p { max-width: 80ch; }
+  a { color: inherit; }
+  code { font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .status, .readout { color: var(--muted); }
+  .readout { font-size: 13px; }
+  .settings { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+  @media (max-width: 760px) { .settings { grid-template-columns: 1fr; } }
+  fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px 12px; display: grid;
+             gap: 8px; margin: 0; align-content: start; }
+  legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+  label { display: grid; gap: 2px; }
+  label span { color: var(--muted); font-size: 13px; }
+  label.check { display: flex; gap: 8px; align-items: baseline; }
+  input[type="number"], select, textarea { font: inherit; color: var(--fg); background: var(--bg);
+                                           border: 1px solid var(--muted); border-radius: 6px; padding: 4px 6px; width: 100%; }
+  textarea { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+  button { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--muted);
+           border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+  button.primary { font-weight: 600; }
+  button:disabled { cursor: default; color: var(--muted); }
+  .actions { display: flex; gap: 16px; align-items: center; margin: 16px 0; }
+  .result { background: var(--panel); border-radius: 6px; padding: 10px 12px; font-variant-numeric: tabular-nums; margin-bottom: 16px; }
+  .result h3 { font-size: 16px; }
+  .good { color: var(--good); }
+  .warn { color: var(--warn); }
+  dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 2px 16px; margin: 6px 0 0; }
+  dl.facts dt { color: var(--muted); font-size: 12px; }
+  dl.facts dd { margin: 0 0 4px; }
+  .plots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .plots { grid-template-columns: 1fr; } }
+  svg.chart { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; display: block; }
+  svg .grid { stroke: var(--grid); stroke-width: 1; }
+  svg .tick { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  svg .axis-name { fill: var(--muted); font-size: 11px; }
+  svg .region { fill: var(--region); stroke: var(--s1); stroke-width: 1.5; stroke-linejoin: round; }
+  svg .region-edge { fill: none; stroke: var(--s1); stroke-width: 4; stroke-linecap: round; }
+  svg .boundary { stroke: var(--muted); stroke-width: 1; opacity: 0.7; }
+  svg .boundary.eq { stroke-width: 1.5; opacity: 1; }
+  svg .boundary-name { fill: var(--muted); font-size: 10px; }
+  svg .lattice { fill: var(--muted); opacity: 0.45; }
+  svg .lattice.ok { fill: var(--s1); opacity: 1; }
+  svg .iso { stroke: var(--s2); stroke-width: 1; stroke-dasharray: 4 3; }
+  svg .descent { stroke: var(--s2); stroke-width: 2; }
+  svg .head { fill: var(--s2); }
+  svg .optimum { fill: var(--s2); stroke: var(--bg); stroke-width: 2; }
+  svg .relaxation { fill: none; stroke: var(--s2); stroke-width: 2; }
+  svg .mark-name { fill: var(--fg); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg .series { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  svg .series.s1, .swatch.s1 { stroke: var(--s1); background: var(--s1); }
+  svg .series.s2, .swatch.s2 { stroke: var(--s2); background: var(--s2); }
+  svg .series.s3, .swatch.s3 { stroke: var(--s3); background: var(--s3); }
+  svg .dot { stroke: var(--bg); stroke-width: 2; }
+  svg .dot.s1 { fill: var(--s1); } svg .dot.s2 { fill: var(--s2); } svg .dot.s3 { fill: var(--s3); }
+  svg .hit { fill: transparent; }
+  svg .series-name { fill: var(--fg); font-size: 11px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin: 6px 0; flex-wrap: wrap; }
+  .legend > span { display: inline-flex; gap: 6px; align-items: center; }
+  .swatch { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+  details { font-size: 13px; margin: 4px 0; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+  th, td { text-align: right; padding: 3px 12px 3px 0; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  pre { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+        overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  pre.error { border-color: var(--warn); }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The Prima playground</h1>
+  <p>Linear and mixed-integer programs solved in this browser by <a href="https://github.com/oluies/prima">Prima</a>:
+    restarted PDHG, the first-order primal-dual method behind
+    <a href="https://arxiv.org/abs/2106.04756">PDLP</a>, with presolve and branch-and-bound. Pick an example or paste
+    a model in MPS, solve it, and read the solution, the duals and how the KKT error fell. A model in two variables
+    is drawn: its feasible region, each constraint's line, and the point the solver found.</p>
+  <div id="app"><p class="status">Loading the solver…</p></div>
+  <footer>Everything runs locally; no data leaves the page. Built with Scala.js and Laminar from the same
+    <code>prima-core</code> and <code>prima-mps</code> sources as the JVM library. Source:
+    <a href="https://github.com/oluies/prima">github.com/oluies/prima</a>.</footer>
+</main>
+<script defer src="playground.js"></script>
+</body>
+</html>

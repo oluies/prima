@@ -85,6 +85,7 @@ val ojalgoVersion =
   if sys.props("java.specification.version").toInt >= 22 then ojalgoJdk22Version
   else ojalgoJdk21Version
 val scalajsDomVersion = "2.8.1"
+val laminarVersion = "17.2.1"
 val scalaJavaTimeVersion = "2.6.0"
 
 // Note for CI and for anyone reading test output: under sbt 2 the `test` task is
@@ -203,6 +204,28 @@ lazy val primaMpsJs = project
     Test / unmanagedSourceDirectories := Seq((primaMps / Test / scalaSource).value),
   )
 
+// The browser playground: an MPS editor that solves in the page, built on the two modules
+// above. An application, not a library -- `scalaJSUseMainModuleInitializer` gives the linker
+// an entry point -- so it is never published. `site/playground.html` loads its output, and
+// `.github/workflows/pages.yml` puts the two together.
+//
+// Its logic (`Run`, `Geometry`, `Examples`) is plain Scala with a suite run on Node; only
+// `App` touches the DOM, through Laminar.
+lazy val primaPlayground = project
+  .in(file("modules/prima-playground"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(primaCoreJs, primaMpsJs)
+  .settings(scalaJsSettings)
+  .settings(
+    name := "prima-playground",
+    publish / skip := true,
+    scalaJSUseMainModuleInitializer := true,
+    libraryDependencies ++= Seq(
+      "com.raquo"    % "laminar_sjs1_3"     % laminarVersion,
+      "org.scala-js" % "scalajs-dom_sjs1_3" % scalajsDomVersion,
+    ),
+  )
+
 
 // Not cross-compiled, and none of them for a language reason:
 //
@@ -219,7 +242,7 @@ lazy val primaMpsJs = project
 // only: it has no JS-runnable suite, and a library has nothing for the linker to start from.
 addCommandAlias(
   "crossJs",
-  "primaCoreJs/testFull; primaMpsJs/testFull; primaModelJs/compile",
+  "primaCoreJs/testFull; primaMpsJs/testFull; primaModelJs/compile; primaPlayground/testFull",
 )
 
 // Effect boundary. Solver runs, cancellation and device interaction are ZIO

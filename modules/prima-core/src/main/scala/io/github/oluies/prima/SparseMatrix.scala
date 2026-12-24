@@ -352,6 +352,129 @@ object SparseMatrix:
       java.util.Arrays.copyOf(mergedVal, m),
     )
 
+  /** Build from entries already grouped by row but in any column order within
+    * a row, held in primitive arrays: row `r`'s entries are
+    * `colIndices(rowPtr(r) until rowPtr(r + 1))` and the matching `values`.
+    *
+    * The result is the matrix [[fromTriplets]] builds from the same entries read
+    * row by row, array for array: within a row the entries are ordered by
+    * column, stably; duplicates are summed in the order they were given; a sum
+    * that is exactly zero is dropped; an entry or a sum that is not finite is
+    * refused with the same message. Sorting triplets that arrive in row order
+    * stably by (row, column) is sorting each row stably by column, which is all
+    * this does.
+    *
+    * It exists for [[LpBuilder]], which emits its rows in order and would
+    * otherwise make a tuple and two boxes per entry only for `fromTriplets` to
+    * unpack them. Measured on a build of 2,000,000 nonzeros, the builder
+    * allocated 133 bytes per nonzero through `fromTriplets` and 47 through this,
+    * and took a third of the time; `LpBuilder` has the details.
+    *
+    * '''The three arrays are consumed.''' They are sorted and compacted in
+    * place and, when nothing was merged or dropped, become the matrix's own
+    * arrays without a copy. The caller must not read or write them afterwards.
+    */
+  private[prima] def fromRowGrouped(
+      rows: Int,
+      cols: Int,
+      rowPtr: Array[Int],
+      colIndices: Array[Int],
+      values: Array[Double],
+  ): SparseMatrix =
+    require(rows >= 0 && cols >= 0, s"matrix dimensions must be non-negative, got $rows x $cols")
+    require(rowPtr.length == rows + 1, s"expected ${rows + 1} row pointers, got ${rowPtr.length}")
+    val count = rowPtr(rows)
+    require(
+      rowPtr(0) == 0 && count >= 0 && count <= colIndices.length && count <= values.length,
+      s"row pointers do not describe the $count entries given",
+    )
+
+    // Every entry is checked before anything is moved, in the order given, as
+    // `fromTriplets` checks its triplets before it sorts them. `longest` is the
+    // scratch a row's sort may need, found on the same pass.
+    var longest = 0
+    var r       = 0
+    while r < rows do
+      val end = rowPtr(r + 1)
+      require(end >= rowPtr(r) && end <= count, s"row pointer ${r + 1} is out of order")
+      if end - rowPtr(r) > longest then longest = end - rowPtr(r)
+      var p = rowPtr(r)
+      while p < end do
+        val c = colIndices(p)
+        val v = values(p)
+        require(c >= 0 && c < cols, s"column index $c out of range [0, $cols)")
+        require(v.isFinite, s"entry at ($r, $c) is not finite: $v")
+        p += 1
+      r += 1
+
+    // Allocated only if some row is out of column order, which a model that
+    // writes its coefficients left to right never is.
+    var keys: Array[Long]      = null
+    var scratch: Array[Double] = null
+
+    var out   = 0 // entries kept so far; never ahead of the entry being read
+    var start = 0 // where the row being read began, before `rowPtr` is overwritten
+    r = 0
+    while r < rows do
+      val end = rowPtr(r + 1)
+
+      var ordered = true
+      var p       = start + 1
+      while ordered && p < end do
+        if colIndices(p - 1) > colIndices(p) then ordered = false
+        p += 1
+      if !ordered then
+        // A stable sort by column without boxing: the key is the column with
+        // the entry's position in the row beneath it, so equal columns keep
+        // their given order and no two keys are equal -- which makes the
+        // primitive sort, itself not stable, give one answer.
+        if keys == null then
+          keys = new Array[Long](longest)
+          scratch = new Array[Double](longest)
+        val len = end - start
+        var i   = 0
+        while i < len do
+          keys(i) = (colIndices(start + i).toLong << 32) | i.toLong
+          scratch(i) = values(start + i)
+          i += 1
+        java.util.Arrays.sort(keys, 0, len)
+        i = 0
+        while i < len do
+          colIndices(start + i) = (keys(i) >>> 32).toInt
+          values(start + i) = scratch((keys(i) & 0xffffffffL).toInt)
+          i += 1
+
+      // Merge duplicates, dropping entries that cancel to exactly zero.
+      var i = start
+      while i < end do
+        val c = colIndices(i)
+        var v = values(i)
+        var j = i + 1
+        while j < end && colIndices(j) == c do
+          v += values(j)
+          j += 1
+        // As in `fromTriplets`: each entry was finite, but their sum can overflow.
+        require(v.isFinite, s"entries at ($r, $c) sum to a value that is not finite: $v")
+        if v != 0.0 then
+          colIndices(out) = c
+          values(out) = v
+          out += 1
+        i = j
+
+      start = end
+      rowPtr(r + 1) = out
+      r += 1
+
+    if out == colIndices.length && out == values.length then new SparseMatrix(rows, cols, rowPtr, colIndices, values)
+    else
+      new SparseMatrix(
+        rows,
+        cols,
+        rowPtr,
+        java.util.Arrays.copyOf(colIndices, out),
+        java.util.Arrays.copyOf(values, out),
+      )
+
   /** Build from dense rows. Convenient for tests and small hand-written models. */
   def fromDense(data: Seq[Seq[Double]], cols: Int): SparseMatrix =
     val entries = mutable.ArrayBuffer.empty[(Int, Int, Double)]

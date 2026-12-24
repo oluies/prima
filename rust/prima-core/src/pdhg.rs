@@ -42,6 +42,15 @@ impl SolveStatus {
             SolveStatus::Interrupted => "Interrupted",
         }
     }
+
+    /// Whether the status settles the problem, as Scala's `isConclusive`: an optimum or a
+    /// certificate, as against a limit, a numerical failure or a cancellation.
+    pub fn is_conclusive(&self) -> bool {
+        matches!(
+            self,
+            SolveStatus::Optimal | SolveStatus::PrimalInfeasible | SolveStatus::DualInfeasible
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -100,16 +100,22 @@ object Run:
     if settings.integer && instance.isMixedInteger then solveMilp(instance, settings, started)
     else solveLp(instance, settings, started)
 
-  /** One LP solve, through presolve when asked. */
-  def lp(problem: LpProblem, params: PdhgParams, presolve: Boolean): LpSolution =
+  /** One LP solve, through presolve when asked.
+    *
+    * With `fallback`, the library's own path: a presolved solve that hits its iteration limit is
+    * tried again on the original (`PresolveResult.solve`, #27). The trace's capped solves stop
+    * at their cap by design, so they go without it, or each would run twice.
+    */
+  def lp(problem: LpProblem, params: PdhgParams, presolve: Boolean, fallback: Boolean = false): LpSolution =
     if !presolve then Pdhg.solve(problem, params)
     else
       val p = Presolve(problem)
       p.provenStatus match
         // Presolve settled it outright: solve the original, which reaches the same verdict
         // and, unlike a bare status, comes with vectors to show.
-        case Some(_) => Pdhg.solve(problem, params)
-        case None    => p.restore(Pdhg.solve(p.reduced, params))
+        case Some(_)          => Pdhg.solve(problem, params)
+        case None if fallback => p.solve(params)
+        case None             => p.restore(Pdhg.solve(p.reduced, params))
 
   /** The KKT error at doubling iteration caps, up to the cap that finished the solve.
     *
@@ -135,9 +141,15 @@ object Run:
 
   private def solveLp(instance: MpsInstance, settings: Settings, started: Long): Outcome =
     val problem = instance.problem
-    val s       = lp(problem, settings.lp, settings.presolve)
+    val s       = lp(problem, settings.lp, settings.presolve, fallback = true)
     val millis  = System.currentTimeMillis() - started
-    val history = (trace(problem, settings, s.iterations) :+ point(s)).distinctBy(_.iterations)
+    // One solve cannot pass its own limit, so a count above it means the presolved solve ran
+    // out and the original was solved after it. The trace then follows the original's path.
+    val fellBack = settings.presolve && s.iterations > settings.lp.maxIterations
+    val traced   = if fellBack then settings.copy(presolve = false) else settings
+    val history =
+      if fellBack then trace(problem, traced, s.iterations - settings.lp.maxIterations)
+      else (trace(problem, traced, s.iterations) :+ point(s)).distinctBy(_.iterations)
     val duals   = instance.translation.originalDuals(s.dual)
     val optimal = s.status == SolveStatus.Optimal
     Outcome(
@@ -155,7 +167,9 @@ object Run:
         "dual residual"     -> sci(s.kkt.dualResidualNorm),
         "duality gap"       -> sci(s.kkt.absoluteGap),
         "dual objective"    -> num(s.dualObjectiveValue),
-      ) ++ presolveFact(problem, settings),
+      ) ++ presolveFact(problem, settings) ++ Option.when(fellBack)(
+        "fallback" -> "the presolved solve hit its limit; the original was solved after it"
+      ),
       variables = variables(instance, s.primal, Some(s.reducedCosts)),
       constraints = constraints(instance, s.primal, Some(duals)),
       trace = history,

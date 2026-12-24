@@ -359,3 +359,48 @@ class PresolveSuite extends munit.FunSuite:
     assertEquals(result.reduced.numVariables, problem.numVariables)
     assertEquals(result.reduced.numConstraints, problem.numConstraints)
   }
+
+  // ---- PresolveResult.solve: the fallback to the original (#27) ----
+
+  test("a presolved solve that runs out of iterations is retried on the original") {
+    // store-bank presolved needs 97,856 iterations to certify, the original 41,920; at 50,000
+    // only the original finishes.
+    val problem = LpFixtures.presolveSlowsInfeasibility.problem
+    val ceiling = PdhgParams.default.copy(maxIterations = 50_000)
+    val pre     = Presolve(problem)
+    assertEquals(
+      pre.restore(Pdhg.solve(pre.reduced, ceiling)).status,
+      SolveStatus.IterationLimit,
+      "the reduced solve must run out at this ceiling, or the fallback is not exercised",
+    )
+    val solved = pre.solve(ceiling)
+    assertEquals(solved.status, SolveStatus.PrimalInfeasible, s"$solved")
+    // Both solves' work is reported: the reduced one's full ceiling plus the original's.
+    assertEquals(solved.iterations, 50_000 + Pdhg.solve(problem, ceiling).iterations)
+    val shortfall = Certificates.primalInfeasibility(problem, Array.from(solved.dual))
+    assert(shortfall.exists(_ <= ceiling.infeasibilityTolerance), s"shortfall $shortfall")
+  }
+
+  test("when the original runs out too, the presolved answer is kept and both are counted") {
+    val problem = LpFixtures.presolveSlowsInfeasibility.problem
+    val tight   = PdhgParams.default.copy(maxIterations = 640)
+    val pre     = Presolve(problem)
+    val solved  = pre.solve(tight)
+    assertEquals(solved.status, SolveStatus.IterationLimit)
+    assertEquals(solved.iterations, 2 * 640)
+    val restored = pre.restore(Pdhg.solve(pre.reduced, tight))
+    assertEquals(solved.primal.toSeq, restored.primal.toSeq, "the presolved answer is the one kept")
+  }
+
+  test("a presolved solve that finishes is returned as restore would return it") {
+    (LpFixtures.optimal.map(_.problem) :+ LpFixtures.presolveHidesInfeasibility.problem).foreach { problem =>
+      val pre = Presolve(problem)
+      if pre.provenStatus.isEmpty then
+        val solved   = pre.solve(params)
+        val restored = pre.restore(Pdhg.solve(pre.reduced, params))
+        assertEquals(solved.status, restored.status)
+        assertEquals(solved.iterations, restored.iterations)
+        assertEquals(solved.primal.toSeq, restored.primal.toSeq)
+        assertEquals(solved.dual.toSeq, restored.dual.toSeq)
+    }
+  }

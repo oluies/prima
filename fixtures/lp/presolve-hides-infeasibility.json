@@ -30,7 +30,9 @@
       "col_indices": [3,4,6,11,5,11,7,8,10,12,9,12,0,4,1,5,2,6,0,8,1,9,2,10,0,1],
       "values": [1.0,1.0,1.0,-1.0,1.0,1.0,1.0,1.0,1.0,-1.0,1.0,1.0,1.0,-1.0,0.5,-1.0,0.8,-1.0,0.5,-1.0,1.0,-1.0,0.2,-1.0,-1.0,-1.0]
     },
-    "restored": {"status": "PrimalInfeasible", "iterations": 192, "restarts": 2}
+    "restored": {"status": "PrimalInfeasible", "iterations": 192, "restarts": 2},
+    "fallback_max_iterations": 50000,
+    "solved": {"status": "PrimalInfeasible", "iterations": 192, "restarts": 2}
   },
   "float32": {"status": "PrimalInfeasible", "iterations": 17792, "restarts": 12},
   "mixed": {"reduced_iterations": 2624, "reduced_restarts": 7, "refinement_iterations": 15808, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 15808, "restarts": 11}}

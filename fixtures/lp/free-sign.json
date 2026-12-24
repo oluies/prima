@@ -30,7 +30,9 @@
       "col_indices": [0,1],
       "values": [1.0,1.0]
     },
-    "restored": {"status": "Optimal", "iterations": 2, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "reduced_costs": [1.0,-1.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}}
+    "restored": {"status": "Optimal", "iterations": 2, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "reduced_costs": [1.0,-1.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}},
+    "fallback_max_iterations": 50000,
+    "solved": {"status": "Optimal", "iterations": 2, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "reduced_costs": [1.0,-1.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}}
   },
   "float32": {"status": "Optimal", "iterations": 2, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "reduced_costs": [1.0,-1.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}},
   "mixed": {"reduced_iterations": 2, "reduced_restarts": 0, "refinement_iterations": 0, "refined": true, "solution": {"status": "Optimal", "iterations": 0, "restarts": 0, "objective": -2.0, "primal": [-1.0,1.0], "dual": [0.0], "reduced_costs": [1.0,-1.0], "kkt": {"primal_residual_norm": 0.0, "dual_residual_norm": 0.0, "primal_objective": -2.0, "dual_objective": -2.0}}}

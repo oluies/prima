@@ -1,5 +1,7 @@
 package io.github.oluies.prima
 
+import io.github.oluies.prima.kernels.ScalaKernels
+
 import scala.collection.mutable
 
 /** Problem reductions applied before the iteration, and undone after it.
@@ -96,6 +98,37 @@ object Presolve:
         )
       }
       reducedOrNull
+
+    /** Solve the reduced problem and map the answer back, falling back to the original when the
+      * reduced solve ends at its iteration limit.
+      *
+      * Presolve's reductions are exact, but they change the geometry PDHG iterates in, and on
+      * some infeasible problems the reduced form converges on its certificate far more slowly
+      * than the original: noaidi's `store-bank` network at a hundredfold load (#27) certifies in
+      * 41,920 iterations as written and needs 97,856 presolved. A solve the reduced problem did
+      * not finish is therefore tried once more on the original, with the same parameters and
+      * whatever is left of the time limit; the original's answer is kept only if it is
+      * conclusive, and the restored one otherwise.
+      *
+      * Only the iteration limit triggers this. A time limit has no budget left to spend, a
+      * cancellation was asked for, and a conclusive status needs no second opinion. The price
+      * is on a hard feasible problem that hits the limit, which then spends it twice; the
+      * iterations and time reported are the sum of both solves, so that cost is not hidden.
+      */
+    def solve(params: PdhgParams = PdhgParams.default, cancelled: () => Boolean = () => false): LpSolution =
+      val kernels = ScalaKernels()
+      try
+        val first = restore(Pdhg.solveWith(reduced, params, kernels, cancelled))
+        if first.status != SolveStatus.IterationLimit then first
+        else
+          val remaining = params.timeLimitMillis.map(t => math.max(0L, t - first.solveTimeMillis))
+          val second    = Pdhg.solveWith(original, params.copy(timeLimitMillis = remaining), kernels, cancelled)
+          val kept      = if second.status.isConclusive then second else first
+          kept.copy(
+            iterations = first.iterations + second.iterations,
+            solveTimeMillis = first.solveTimeMillis + second.solveTimeMillis,
+          )
+      finally kernels.close()
 
     /** Map a solution of the reduced problem back onto the original.
       *

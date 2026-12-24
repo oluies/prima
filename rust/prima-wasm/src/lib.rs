@@ -135,7 +135,8 @@ pub fn solve_lp(
     Ok(match r.proven_status() {
         // Settled by presolve alone: a status and nothing else.
         Some(status) => object(&[("status", status.name().into())]),
-        None => lp_result(&r.restore(&prima_lp::solve(r.reduced(), &params))),
+        // Falls back to the original problem when the reduced solve hits its iteration limit (#27).
+        None => lp_result(&r.solve(&params, &|| false)),
     })
 }
 

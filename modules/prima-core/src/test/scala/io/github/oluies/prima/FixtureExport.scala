@@ -57,7 +57,7 @@ object FixtureExport:
   /** A solution as a JSON object: the outcome, the path, and for an optimum the vectors and the
     * KKT error recomputed from them against `p`.
     */
-  private def solutionJson(p: LpProblem, s: LpSolution): String =
+  private def solutionJson(p: LpProblem, s: LpSolution, certificate: Boolean = false): String =
     val sb = StringBuilder()
     sb ++= "{"
     sb ++= s"\"status\": ${str(s.status.toString)}"
@@ -75,6 +75,17 @@ object FixtureExport:
       sb ++= s", \"kkt\": {\"primal_residual_norm\": ${num(k.primalResidualNorm)}, " +
         s"\"dual_residual_norm\": ${num(k.dualResidualNorm)}, " +
         s"\"primal_objective\": ${num(k.primalObjective)}, \"dual_objective\": ${num(k.dualObjective)}}"
+    // The vector a certificate status was declared on: the dual for primal infeasibility, the
+    // primal for unboundedness. Written so the claim can be re-checked outside the solver, as
+    // `lean/FixtureCheck.lean` does in exact arithmetic. Only for a solve of `p` itself: a
+    // restored status was settled on the reduced problem, or by presolve's
+    // `unboundedIfFeasible`, so the restored vectors are not a certificate for `p` and are not
+    // offered as one.
+    if certificate then
+      s.status match
+        case SolveStatus.PrimalInfeasible => sb ++= s", \"certificate\": ${nums(s.dual)}"
+        case SolveStatus.DualInfeasible   => sb ++= s", \"certificate\": ${nums(s.primal)}"
+        case _                            => ()
     sb ++= "}"
     sb.result()
 
@@ -114,17 +125,18 @@ object FixtureExport:
       e.expectedPrimal.foreach(x => sb ++= s", \"primal\": ${nums(x)}")
       sb ++= "},\n"
     }
-    sb ++= s"  \"scala\": ${solutionJson(p, Pdhg.solve(p, params))},\n"
+    sb ++= s"  \"scala\": ${solutionJson(p, Pdhg.solve(p, params), certificate = true)},\n"
     sb ++= s"  \"presolve\": ${presolveJson(p)},\n"
     // The same problem on a float32 backend, and through mixed precision: both paths, so
     // another implementation's single-precision kernels and its two-pass driver are each
     // checked, the second warm-started from the first.
-    sb ++= s"  \"float32\": ${solutionJson(p, Pdhg.solveWith(p, float32Params, Float32Kernels()))},\n"
+    val float32 = Pdhg.solveWith(p, float32Params, Float32Kernels())
+    sb ++= s"  \"float32\": ${solutionJson(p, float32, certificate = true)},\n"
     val mixed = MixedPrecision.solve(p, params, Float32Kernels())
     sb ++= s"  \"mixed\": {\"reduced_iterations\": ${mixed.reducedIterations}, " +
       s"\"reduced_restarts\": ${mixed.reducedRestarts}, " +
       s"\"refinement_iterations\": ${mixed.refinementIterations}, \"refined\": ${mixed.refined}, " +
-      s"\"solution\": ${solutionJson(p, mixed.solution)}}\n"
+      s"\"solution\": ${solutionJson(p, mixed.solution, certificate = true)}}\n"
     sb ++= "}\n"
     sb.result()
 

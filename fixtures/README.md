@@ -19,6 +19,12 @@ Beside the problem:
 - `float32`: PDHG on the single-precision kernels, at 1e-5 and 20,000 iterations;
 - `mixed`: the mixed-precision solve, with each pass's iterations and the final answer.
 
+A solve of the problem itself (`scala`, `float32`, `mixed`) that ends `PrimalInfeasible` or
+`DualInfeasible` also carries `certificate`: the vector the status was declared on, the dual
+for primal infeasibility and the primal for unboundedness. `lean/` re-checks each in exact
+rational arithmetic. Presolve's `restored` and `solved` carry none: their status was settled on
+the reduced problem, or by presolve itself, so their vectors are not a certificate for this one.
+
 Regenerate from the repository root:
 
 ```bash

@@ -12,12 +12,12 @@
   "col_indices": [0,0],
   "values": [1.0,-1.0],
   "expected": {"status": "PrimalInfeasible"},
-  "scala": {"status": "PrimalInfeasible", "iterations": 1088, "restarts": 5},
+  "scala": {"status": "PrimalInfeasible", "iterations": 1088, "restarts": 5, "certificate": [5.63175987462004E10,5.6317598872910904E10]},
   "presolve": {
     "stats": {"fixed_columns": 0, "empty_columns": 0, "empty_rows": 0, "singleton_rows": 1},
     "proven_infeasible": true,
     "unbounded_if_feasible": false
   },
-  "float32": {"status": "PrimalInfeasible", "iterations": 768, "restarts": 5},
-  "mixed": {"reduced_iterations": 384, "reduced_restarts": 3, "refinement_iterations": 576, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 576, "restarts": 4}}
+  "float32": {"status": "PrimalInfeasible", "iterations": 768, "restarts": 5, "certificate": [3.94077184E10,3.94077184E10]},
+  "mixed": {"reduced_iterations": 384, "reduced_restarts": 3, "refinement_iterations": 576, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 576, "restarts": 4, "certificate": [2.7794329534740854E12,2.779432969153059E12]}}
 }

@@ -21,3 +21,6 @@ __pycache__/
 *.so
 rust/prima-wasm/js/node-test.log
 rust/prima-wasm/js/node_modules/
+
+# Lean
+lean/.lake/

@@ -394,6 +394,80 @@ jobs:
           fi
           echo "$passed Rust tests passed (floor $MINIMUM_RUST_TESTS)" >> "$GITHUB_STEP_SUMMARY"
 
+  # Lean 4 proofs that the certificate and KKT checks are sound, and the exact re-check of the
+  # shared fixtures' answers. `lean/README.md` says what is proved and what is not. elan comes
+  # from its own install script, as the Rust job uses the runner's toolchain, so that no setup
+  # action needs a pin; the Lean version itself is pinned by `lean/lean-toolchain`.
+  lean:
+    name: Lean proofs and exact fixture check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Mathlib's prebuilt `.olean` files, as `lake exe cache get` downloads them; without them
+      # Mathlib is compiled from source, which takes hours. Only the compressed archives are
+      # kept. Unpacked under `lean/.lake` Mathlib is several gigabytes, which would push the sbt
+      # caches out of the repository's 10 GB. The manifest pins Mathlib's commit, so it is the key.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/mathlib
+          key: mathlib-${{ runner.os }}-${{ hashFiles('lean/lake-manifest.json', 'lean/lean-toolchain') }}
+
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the proofs, check their axioms, re-check the fixtures
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          lake exe cache get
+          lake build 2>&1 | tee build.log
+          # Lean accepts a `sorry` with a warning, so a build that succeeds proves nothing on its
+          # own. The source is searched as well, and `#print axioms` catches what both miss: a
+          # theorem resting on a declared `axiom`, or on a `sorry` in something it uses.
+          if grep -n "declaration uses 'sorry'" build.log; then
+            echo "::error::A Lean declaration uses sorry"
+            exit 1
+          fi
+          if grep -rnwE "sorry|admit|native_decide" PrimaProofs PrimaProofs.lean; then
+            echo "::error::sorry, admit or native_decide in the proofs"
+            exit 1
+          fi
+          lake env lean CheckAxioms.lean | tee axioms.log
+          std='(propext|Classical\.choice|Quot\.sound)'
+          if grep -vE "^'[^']+' depends on axioms: \[$std(, $std)*\]$|^'[^']+' does not depend on any axioms$" axioms.log; then
+            echo "::error::A theorem depends on an axiom beyond Lean's standard three"
+            exit 1
+          fi
+          checked=$(grep -c "axioms" axioms.log || true)
+          MINIMUM_THEOREMS=21
+          if [ "$checked" -lt "$MINIMUM_THEOREMS" ]; then
+            echo "::error::Only $checked theorems had their axioms checked, below $MINIMUM_THEOREMS"
+            exit 1
+          fi
+          lake exe fixturecheck ../fixtures/lp | tee fixturecheck.log
+          # A run over no fixtures, or over fewer than there are, must not pass.
+          count=$(grep -oE '^all [0-9]+ fixtures pass' fixturecheck.log | grep -oE '[0-9]+' || echo 0)
+          MINIMUM_FIXTURES=28
+          if [ "$count" -lt "$MINIMUM_FIXTURES" ]; then
+            echo "::error::Only $count fixtures checked, below the floor of $MINIMUM_FIXTURES"
+            exit 1
+          fi
+          echo "$checked theorems on the standard axioms only; $count fixtures re-checked exactly" >> "$GITHUB_STEP_SUMMARY"
+          # `--strict` holds every solve to the exact hypotheses of the theorems: a primal
+          # exactly in its box, a float32 certificate at the 1e-8 it was declared at. It does
+          # not pass today, for the reasons lean/README.md gives, so it is reported and not gated.
+          if lake exe fixturecheck --strict ../fixtures/lp > strict.log; then
+            echo "strict re-check: $(tail -1 strict.log)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "strict re-check (reported, not gated): $(tail -1 strict.log)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   python:
     name: Python bindings (Python ${{ matrix.python }})
     runs-on: ubuntu-latest

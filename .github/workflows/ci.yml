@@ -35,10 +35,11 @@ jobs:
   # the id is not what carries a check's identity: GitHub derives the status
   # context from `name:`, so an earlier rename *did* retire the old
   # "Dependabot ignore list matches the workflows" context and start the one
-  # below. That is safe here only because `main` has no branch protection and so
-  # no required check to strand -- verified rather than assumed. Adding
-  # protection later means naming the context below, not this id. The move from
-  # Dependabot to Renovate did not rename it again, for the same reason.
+  # below. That was safe then only because `main` had no branch protection and so
+  # no required check to strand. It has protection now, and this job's name is one
+  # of the required contexts: renaming it, or any other required job, strands the
+  # pull requests that are waiting on the old name until the protection rule is
+  # changed to match. The move from Dependabot to Renovate did not rename it.
   action-pins:
     name: Source checks the compiler does not make
     runs-on: ubuntu-latest
@@ -571,7 +572,22 @@ jobs:
         working-directory: ada
         run: |
           set -euo pipefail
+          # This step has taken 16 minutes on some runs and passed 90 on others of the same
+          # commit, with nothing in the log to tell them apart. So it records, every five
+          # minutes, free memory and the processes using the most of it: if the slow runs are
+          # the provers pushing the runner into swap, the next one will show it.
+          (
+            while sleep 300; do
+              echo "::group::proof still running at $(date -u +%H:%M:%S)"
+              free -m
+              ps -eo rss,pcpu,etimes,comm --sort=-rss | head -n 8
+              echo "::endgroup::"
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0
+          kill "$sampler" 2>/dev/null || true
           {
             echo '```'
             sed -n '/^-----/,/^Total/p' obj/gnatprove/gnatprove.out

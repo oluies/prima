@@ -370,3 +370,51 @@ TEST_CASE("a bound-set name that equals a column's names the set, not the column
 		CHECK(p.upper[0] == std::numeric_limits<double>::infinity());
 	}
 }
+
+TEST_CASE("a valueless bound's ignored value names no column, even when a column has that name", "[mps]") {
+	// Columns "0" and "7": ` MI BND 7 0` frees 7; its ignored value happens to be "0".
+	const double inf = std::numeric_limits<double>::infinity();
+	const auto text = [](const std::string &bound) {
+		return "ROWS\n N  C\n G  R1\nCOLUMNS\n    0    R1   1.0\n    7    R1   1.0\nBOUNDS\n" + bound + "\nENDATA\n";
+	};
+	const auto mi = prima::ReadMps(text(" MI BND  7  0"), "t");
+	REQUIRE(mi.HasValue());
+	CHECK(mi.Value().problem.lower[1] == -inf);
+	CHECK(mi.Value().problem.lower[0] == 0.0);
+	const auto no_set = prima::ReadMps(text(" MI 7  0"), "t");
+	REQUIRE(no_set.HasValue());
+	CHECK(no_set.Value().problem.lower[1] == -inf);
+	// Columns "1" and "17": ` BV BND 17 1` makes 17 binary, not 1.
+	const auto bv = prima::ReadMps(
+	    "ROWS\n N  C\n G  R1\nCOLUMNS\n    1    R1   1.0\n    17   R1   1.0\nBOUNDS\n BV BND  17  1\nENDATA\n", "t");
+	REQUIRE(bv.HasValue());
+	CHECK(bv.Value().problem.upper[1] == 1.0);
+	CHECK(bv.Value().problem.upper[0] == inf);
+}
+
+TEST_CASE("a bound that takes a value names its column in the field before the value", "[mps]") {
+	// ` UP X Z 5.0` with columns X and Y: Z is the column field and names nothing.
+	const auto r = prima::ReadMps(
+	    "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    Y    R1   1.0\nBOUNDS\n UP X  Z  5.0\nENDATA\n", "t");
+	CHECK_FALSE(r.HasValue());
+}
+
+TEST_CASE("what counts as an ignored value is plain decimal, the same in every reader", "[mps]") {
+	// As the Scala test of the same name: `FR X INF` with columns X and INF frees INF.
+	const double inf = std::numeric_limits<double>::infinity();
+	for (const std::string name : {"INF", "1D", "nan", "0x1p3"}) {
+		const std::string text = "ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    " + name +
+		                         "    R1   1.0\nBOUNDS\n FR X  " + name + "\nENDATA\n";
+		const auto inst = prima::ReadMps(text, "t");
+		REQUIRE(inst.HasValue());
+		INFO("column " << name);
+		CHECK(inst.Value().problem.lower[1] == -inf);
+		CHECK(inst.Value().problem.lower[0] == 0.0);
+	}
+	const auto q = prima::ReadMps("ROWS\n N  C\n G  R1\nCOLUMNS\n    X    R1   1.0\n    7    R1   1.0\n"
+	                              "BOUNDS\n FR X  -1.5e3\n FR BND  7\nENDATA\n",
+	                              "t");
+	REQUIRE(q.HasValue());
+	CHECK(q.Value().problem.lower[0] == -inf);
+	CHECK(q.Value().problem.lower[1] == -inf);
+}

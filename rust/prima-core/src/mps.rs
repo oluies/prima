@@ -75,6 +75,46 @@ fn err<T>(message: String) -> Result<T, MpsError> {
     Err(MpsError(message))
 }
 
+/// Whether `token` is written as a plain decimal number: an optional sign, digits with an
+/// optional point, and an optional exponent. The same grammar as Scala's `isPlainDecimal` and
+/// C++'s `IsPlainDecimal`, and deliberately not `str::parse::<f64>`, which also reads `inf` and
+/// `NAN`: a BOUNDS line uses this to tell an ignored value from a column name, and the three
+/// readers have to agree on it.
+fn is_plain_decimal(token: &str) -> bool {
+    let b = token.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while *i < n && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - start
+    };
+    if i < n && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let mut mantissa = digits(&mut i);
+    if i < n && b[i] == b'.' {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return false;
+    }
+    if i == n {
+        return true;
+    }
+    if b[i] != b'e' && b[i] != b'E' {
+        return false;
+    }
+    i += 1;
+    if i < n && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    digits(&mut i) > 0 && i == n
+}
+
 fn parse_number(token: &str, line: &str) -> Result<f64, MpsError> {
     token
         .parse::<f64>()
@@ -265,20 +305,28 @@ where
                     return err(format!("malformed BOUNDS entry: '{line}'"));
                 }
                 let kind = tokens[0].to_uppercase();
-                // The valueless kinds may still carry an ignored value, and the bound-set name
-                // is optional, so position alone cannot find the column: membership does.
+                // The column's field depends on the kind and the field count, as in Scala's
+                // reader (see the note there): a kind that takes a value has the column just
+                // before it; a valueless kind has it third of four or second of two, and of
+                // three it is the last field when that names a column and is not a number.
+                // Membership alone misplaced `MI BND 7 0` with a column called "0".
                 let valueless = matches!(kind.as_str(), "FR" | "MI" | "PL" | "BV");
-                let candidates: &[&str] = if valueless {
-                    &tokens[1..]
+                let candidates: Vec<&str> = if !valueless {
+                    if tokens.len() < 3 {
+                        return err(format!("BOUNDS entry has no value: '{line}'"));
+                    }
+                    vec![tokens[tokens.len() - 2]]
                 } else {
-                    &tokens[1..(tokens.len() - 1).max(2)]
+                    match tokens.len() {
+                        2 => vec![tokens[1]],
+                        3 if col_index.contains_key(tokens[2]) && !is_plain_decimal(tokens[2]) => {
+                            vec![tokens[2]]
+                        }
+                        3 => vec![tokens[1], tokens[2]],
+                        _ => vec![tokens[2]],
+                    }
                 };
-                let Some(&col_name) = candidates
-                    .iter()
-                    // The last candidate naming a column: the column follows the set name, which
-                    // may equal a column's own (`UP X Y 5` with columns X and Y), as in Scala.
-                    .rev()
-                    .find(|t| col_index.contains_key(**t))
+                let Some(&col_name) = candidates.iter().find(|t| col_index.contains_key(**t))
                 else {
                     return err(format!(
                         "BOUNDS names no column declared in COLUMNS (tried {}) in: '{line}'",

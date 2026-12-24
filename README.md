@@ -216,6 +216,14 @@ written to MISRA C++:2023, checked with clang-tidy, cppcheck and the sanitizers;
 cd cpp && make && build/release/test/run
 ```
 
+## SPARK
+
+`ada/` ports the core to SPARK Ada: the sparse matrix, the LP, scaling, KKT evaluation, the
+certificates, restarted PDHG and presolve. gnatprove proves it free of run-time errors (SPARK
+Silver), and it is held to the same fixtures as the Rust port, bit for bit. `ada/README.md`
+says what is proved, what is assumed, and where it departs from Scala to make the proofs go
+through.
+
 ## Python
 
 `rust/prima-py` is a Python package, `prima-lp`, over the Rust port: `linprog` in the shape of

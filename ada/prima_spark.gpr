@@ -1,0 +1,30 @@
+--  The SPARK port of Prima's core: a library, proved with gnatprove (see README.md).
+project Prima_Spark is
+
+   for Library_Name use "prima_spark";
+   for Library_Kind use "static";
+   for Source_Dirs use ("src");
+   for Object_Dir use "obj";
+   for Library_Dir use "lib";
+   for Create_Missing_Dirs use "True";
+
+   package Compiler is
+      --  -ffp-contract=off: never fuse a*b+c into one FMA, which rounds once where the Scala
+      --  and Rust ports round twice. -fno-fast-math and the absence of -O3 vectorisation keep
+      --  every floating-point operation in source order. -gnatwae: warnings are errors.
+      for Default_Switches ("Ada") use
+        ("-O2", "-gnat2022", "-gnatwa", "-gnatwe", "-gnatyM100", "-gnata",
+         "-ffp-contract=off", "-fno-fast-math", "-gnateF");
+   end Compiler;
+
+   --  SPARK Silver: absence of run-time errors. Level 2 chooses the provers (cvc5, z3,
+   --  alt-ergo); their budget is a step count, not level 2's timeout, so that a proof that
+   --  goes through on one machine goes through on any. The most any proof needs is about 138,000
+   --  steps. An unproved check, or a warning from flow analysis, fails the run.
+   package Prove is
+      for Proof_Switches ("Ada") use
+        ("--level=2", "--timeout=0", "--steps=200000", "--checks-as-errors=on",
+         "--warnings=error", "--report=fail");
+   end Prove;
+
+end Prima_Spark;

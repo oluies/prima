@@ -1,0 +1,9 @@
+name = "prima_spark"
+description = "The core of Prima, a restarted PDHG LP solver, in SPARK"
+version = "0.1.0-dev"
+licenses = "Apache-2.0"
+maintainers-logins = ["oluies"]
+project-files = ["prima_spark.gpr"]
+
+[[depends-on]]
+gnatprove = "^15.1.0"

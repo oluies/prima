@@ -119,7 +119,7 @@ class VectorKernelsSuite extends KernelContractSuite("scala-vector"):
 
   test("an infinite bound passes an infinite candidate through") {
     assume(VectorKernels.isAvailable, "jdk.incubator.vector not resolved")
-    // The property `ScalaKernels` writes its clamp as two comparisons to
+    // The property `KernelLoops` writes its clamp as two comparisons to
     // preserve, restated against the blended version. `min`/`max` would give the
     // same answer here; what would not is getting the blend order wrong, so a
     // degenerate box with `lower` above `upper` is included -- the scalar

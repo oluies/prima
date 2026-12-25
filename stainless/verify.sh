@@ -25,6 +25,12 @@ if grep -nE '^[[:space:]]*//@' "$work/KernelLoops.scala"; then
   echo "a //@ line was not switched on (it needs one space after //@)" >&2
   exit 1
 fi
+# Nor may a contract follow code on its line, where the sed above does not reach it. A `//@` in
+# the prose of a comment is followed by a backquote.
+if grep -nE '//@([^`]|$)' "$work/KernelLoops.scala"; then
+  echo "a //@ after code on the same line is not switched on: give it a line of its own" >&2
+  exit 1
+fi
 if cmp -s "$source" "$work/KernelLoops.scala"; then
   echo "KernelLoops.scala has no contracts" >&2
   exit 1

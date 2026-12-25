@@ -269,6 +269,25 @@ jobs:
           fi
           echo "$total tests passed (floor $MINIMUM_TESTS)" >> "$GITHUB_STEP_SUMMARY"
 
+      # `fixtures/` is what Scala computed, and every port is held to it bit for bit. Nothing
+      # else notices when Scala itself changes: its own tests compare within tolerances and do
+      # not read the fixtures, so a kernel that adds in another order passes them while the
+      # committed answers go stale. One leg is enough, since the exporters use no arithmetic
+      # that differs between JDKs. To fix a failure, run the commands `fixtures/README.md` gives
+      # and commit the result, if the change was meant.
+      - name: The committed fixtures are what Scala computes
+        if: matrix.java == '25'
+        run: |
+          set -euo pipefail
+          sbt --server --batch 'primaCore/Test/runMain io.github.oluies.prima.FixtureExport fixtures/lp; primaCore/Test/runMain io.github.oluies.prima.MilpFixtureExport fixtures/milp; primaModel/Test/runMain io.github.oluies.prima.model.ModelFixtureExport fixtures/model; primaValidation/Test/runMain io.github.oluies.prima.validation.MpsFixtureExport fixtures/mps fixtures/mps/tiny.mps modules/prima-validation/src/test/resources/times/demo12/demo12.mps.gz'
+          changed=$(git status --porcelain -- fixtures)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff --stat -- fixtures
+            echo "::error::Scala no longer computes the committed fixtures"
+            exit 1
+          fi
+
       # The Scala.js build is not aggregated into root, so it would not move the
       # test count the floor above is anchored to. Its projects compile the JVM
       # modules' own sources, so a change that reaches for `java.nio.file` or a

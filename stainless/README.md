@@ -14,7 +14,7 @@ Every loop of the reference kernels is proved. They are in
 | `primalStep` | Every entry written is inside its box or is NaN, wherever each box is one (neither bound NaN, lower <= upper). The numbers may be anything, the infinities and NaN included. |
 | `dualStep` | The multiplier written for every inequality row is non-negative and is not NaN. |
 | `dot`, `squaredNorm` | The result is the sum of products taken from the left, starting at zero, to the bit. |
-| `squaredNormsAndDot`, the three sums in one pass | Its results are those of `squaredNorm(x)`, `squaredNorm(y)` and `dot(y, z)`, to the bit, for vectors of any lengths. |
+| `squaredNormsAndDot`, the three sums in one pass | Its results are those of `squaredNorm(x)`, `squaredNorm(y)` and `dot(y, z)`, to the bit, for `x` of any length and `y` and `z` of any one length. |
 | `axpby`, `scale` | Bounds and termination only. |
 
 For all of them, also: no index out of bounds, and termination. That is 319 verification
@@ -56,7 +56,8 @@ would fail its bounds proof. The cache is off, so each run proves every conditio
 
 - **Not that every kernel computes the right numbers.** The reductions are proved to be the sums
   they should be. For the others the contracts are about bounds, boxes and signs; that the
-  product is the product is what the fixtures and the tests show.
+  product is the product is what the tests show, and the fixtures, which CI has Scala compute
+  again to see that nothing moved.
 - **Only the kernels.** Nothing outside them is proved. Stainless rejects most of the rest of
   the core as written: it wants its own `Option` and `List` in place of Scala's, and no `var`
   fields in classes.
@@ -65,8 +66,8 @@ would fail its bounds proof. The cache is off, so each run proves every conditio
   array arguments were the same array. The solver does pass `axpby` its output as an input.
   What is claimed of `axpby` is bounds and termination, which depend on the lengths alone, so
   the claim stands; a contract about the values it writes would not cover those calls.
-- **The preconditions are trusted at the call.** The lengths, the boxes and the well-formed
-  matrix are assumed, not checked, where the solver calls these loops. That
+- **The preconditions are trusted at the call.** The lengths, the number of equality rows, the
+  boxes and the well-formed matrix are assumed, not checked, where the solver calls these loops. That
   `SparseMatrix` only ever holds a well-formed matrix is up to its constructors, which are not
   proved here.
 - **Stainless and cvc5 are trusted**, as any prover is.

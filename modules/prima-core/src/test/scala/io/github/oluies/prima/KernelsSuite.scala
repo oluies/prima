@@ -156,10 +156,13 @@ abstract class KernelContractSuite(backendName: String) extends munit.FunSuite:
         val vx = k.upload(mixed(nx, 0))
         val vy = k.upload(mixed(ny, 11))
         val vz = k.upload(mixed(ny, 23))
+        // The separate kernels first: after the fused one, both sides would see whatever it
+        // might have written to its inputs, and agree.
+        val (xx, yy, yz) = (k.squaredNorm(vx), k.squaredNorm(vy), k.dot(vy, vz))
         k.squaredNormsAndDot(vx, vy, vz, out)
-        assertEquals(bits(out(0)), bits(k.squaredNorm(vx)), s"squared norm of x at lengths $nx and $ny")
-        assertEquals(bits(out(1)), bits(k.squaredNorm(vy)), s"squared norm of y at lengths $nx and $ny")
-        assertEquals(bits(out(2)), bits(k.dot(vy, vz)), s"dot at lengths $nx and $ny")
+        assertEquals(bits(out(0)), bits(xx), s"squared norm of x at lengths $nx and $ny")
+        assertEquals(bits(out(1)), bits(yy), s"squared norm of y at lengths $nx and $ny")
+        assertEquals(bits(out(2)), bits(yz), s"dot at lengths $nx and $ny")
         if nx == 200 && ny == 37 then
           assertNotEquals(out(0), out(1), "the sums must not be the same number here")
           assertNotEquals(out(1), out(2), "the sums must not be the same number here")

@@ -172,7 +172,8 @@ private[prima] object KernelLoops:
   /** `x . y`, summed in index order.
     *
     * Proved: the result is `sumOfProducts(x, y, n)`, the sum written as a
-    * recursion, to the bit.
+    * recursion, of the vectors as they were passed in; to the bit, taking all
+    * NaNs as one value.
     */
   def dot(x: Array[Double], y: Array[Double]): Double =
     //@ {
@@ -187,11 +188,11 @@ private[prima] object KernelLoops:
       i += 1
     //@ ).invariant(0 <= i && i <= n && s.equiv(sumOfProducts(x, y, i)))
     s
-    //@ }.ensuring(res => res.equiv(sumOfProducts(x, y, x.length)))
+    //@ }.ensuring(res => res.equiv(sumOfProducts(old(x), old(y), old(x).length)))
 
   /** `x . x`, summed in index order.
     *
-    * Proved: the result is `sumOfProducts(x, x, n)`, to the bit.
+    * Proved: the result is `sumOfProducts(x, x, n)`, as for `dot`.
     */
   def squaredNorm(x: Array[Double]): Double =
     //@ {
@@ -205,13 +206,16 @@ private[prima] object KernelLoops:
       i += 1
     //@ ).invariant(0 <= i && i <= n && s.equiv(sumOfProducts(x, x, i)))
     s
-    //@ }.ensuring(res => res.equiv(sumOfProducts(x, x, x.length)))
+    //@ }.ensuring(res => res.equiv(sumOfProducts(old(x), old(x), old(x).length)))
 
   /** `out := (x . x, y . y, y . z)` in one pass.
     *
     * Proved: the three results are the ones `squaredNorm(x)`, `squaredNorm(y)`
-    * and `dot(y, z)` are proved to return, to the bit, for vectors of any
-    * lengths and any numbers. The solver's step-size rule relies on that.
+    * and `dot(y, z)` are proved to return, to the bit, taking all NaNs as one
+    * value. That is for `x` of any length, `y` and `z` of any one length, and
+    * any numbers. `Pdhg.step` takes these in place of the separate sums, so
+    * its path, the fixtures and the SPARK port, which takes the sums
+    * separately, agree only while this holds.
     */
   def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
     //@ {
@@ -255,4 +259,4 @@ private[prima] object KernelLoops:
     out(0) = xx
     out(1) = yy
     out(2) = yz
-    //@ }.ensuring(_ => out(0).equiv(sumOfProducts(x, x, x.length)) && out(1).equiv(sumOfProducts(y, y, y.length)) && out(2).equiv(sumOfProducts(y, z, y.length)))
+    //@ }.ensuring(_ => out(0).equiv(sumOfProducts(old(x), old(x), old(x).length)) && out(1).equiv(sumOfProducts(old(y), old(y), old(y).length)) && out(2).equiv(sumOfProducts(old(y), old(z), old(y).length)))

@@ -1,6 +1,6 @@
 [package]
 name = "prima-py"
-version = "0.3.0"
+version = "0.3.1"
 description = "Python bindings for Prima's Rust core: restarted PDHG linear programming and branch-and-bound"
 edition.workspace = true
 license.workspace = true

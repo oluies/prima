@@ -508,6 +508,77 @@ impl<const LANES: usize> Kernels for SimdKernels<LANES> {
     }
 }
 
+/// Proofs for [Kani](https://model-checking.github.io/kani/), run with `cargo kani`. They are
+/// about the float64 kernels, which every other backend is tested against.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const LENGTH: usize = 2;
+
+    /// Any number of magnitude at most 1e100. A product of two is then at most 1e200 and a
+    /// sum of a few such products is finite, so Kani's own checks, that no operation overflows
+    /// or produces a NaN, hold as well as the assertions.
+    fn bounded() -> f64 {
+        kani::any_where(|v: &f64| v.abs() <= 1e100)
+    }
+
+    fn bounded_vector() -> [f64; LENGTH] {
+        [bounded(), bounded()]
+    }
+
+    /// A primal step lands inside the variable's box, for any box (lower <= upper, either
+    /// bound infinite or not) and any step size.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_primal_step_lands_in_the_box() {
+        let (x, kty, cost) = (bounded_vector(), bounded_vector(), bounded_vector());
+        let lower: [f64; LENGTH] = kani::any();
+        let upper: [f64; LENGTH] = kani::any();
+        let tau = bounded();
+        let n: usize = kani::any_where(|n| *n <= LENGTH);
+        for i in 0..n {
+            kani::assume(lower[i] <= upper[i]);
+        }
+        let mut out = [0.0; LENGTH];
+        F64Kernels.primal_step(
+            &x[..n],
+            &kty[..n],
+            &cost[..n],
+            &lower[..n],
+            &upper[..n],
+            tau,
+            &mut out[..n],
+        );
+        for i in 0..n {
+            assert!(lower[i] <= out[i] && out[i] <= upper[i]);
+        }
+    }
+
+    /// A dual step leaves the multiplier of every inequality row non-negative: such a row's
+    /// multiplier is the step if that is positive and zero otherwise.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_dual_step_keeps_inequality_multipliers_non_negative() {
+        let (y, kx, rhs) = (bounded_vector(), bounded_vector(), bounded_vector());
+        let sigma = bounded();
+        let n: usize = kani::any_where(|n| *n <= LENGTH);
+        let equalities: usize = kani::any_where(|e| *e <= n);
+        let mut out = [0.0; LENGTH];
+        F64Kernels.dual_step(
+            &y[..n],
+            &kx[..n],
+            &rhs[..n],
+            sigma,
+            equalities,
+            &mut out[..n],
+        );
+        for i in equalities..n {
+            assert!(out[i] >= 0.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

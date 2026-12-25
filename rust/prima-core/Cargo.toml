@@ -32,3 +32,7 @@ web-time = "1"
 # without it serde_json may parse one an ulp off, which is enough to change the solver's path.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 flate2 = "1"
+
+# `cfg(kani)` is set by `cargo kani` and by nothing else; this tells rustc the name is meant.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

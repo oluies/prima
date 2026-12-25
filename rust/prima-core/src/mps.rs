@@ -523,3 +523,52 @@ fn build(
             .collect(),
     })
 }
+
+/// Proofs for [Kani](https://model-checking.github.io/kani/), run with `cargo kani`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const LENGTH: usize = 6;
+
+    /// For every ASCII token of up to `LENGTH` bytes, `is_plain_decimal` reads nothing out of
+    /// bounds, and a token it accepts is made of digits, signs, a point and an exponent letter
+    /// only, with at least one digit. So `inf`, `nan` and a column name such as `e1` are never
+    /// taken for numbers, whatever their case.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn a_plain_decimal_is_made_of_number_characters() {
+        let bytes: [u8; LENGTH] = kani::any();
+        let len: usize = kani::any_where(|n| *n <= LENGTH);
+        kani::assume(bytes[..len].iter().all(|b| b.is_ascii()));
+        let token = std::str::from_utf8(&bytes[..len]).unwrap();
+        if is_plain_decimal(token) {
+            let mut digits = 0;
+            for b in &bytes[..len] {
+                assert!(b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'));
+                if b.is_ascii_digit() {
+                    digits += 1;
+                }
+            }
+            assert!(digits > 0);
+            assert!(bytes[0].is_ascii_digit() || matches!(bytes[0], b'+' | b'-' | b'.'));
+        }
+    }
+
+    /// Digits, with or without a sign before them, are always accepted. A sign alone is not a
+    /// number, so at least one digit has to follow it.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn digits_are_a_plain_decimal() {
+        let bytes: [u8; LENGTH] = kani::any();
+        let len: usize = kani::any_where(|n| *n >= 1 && *n <= LENGTH);
+        let signed = matches!(bytes[0], b'+' | b'-');
+        let first_digit = usize::from(signed);
+        kani::assume(first_digit < len);
+        kani::assume(bytes[first_digit..len].iter().all(|b| b.is_ascii_digit()));
+        kani::cover!(signed);
+        assert!(is_plain_decimal(
+            std::str::from_utf8(&bytes[..len]).unwrap()
+        ));
+    }
+}

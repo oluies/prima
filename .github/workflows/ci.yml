@@ -35,10 +35,11 @@ jobs:
   # the id is not what carries a check's identity: GitHub derives the status
   # context from `name:`, so an earlier rename *did* retire the old
   # "Dependabot ignore list matches the workflows" context and start the one
-  # below. That is safe here only because `main` has no branch protection and so
-  # no required check to strand -- verified rather than assumed. Adding
-  # protection later means naming the context below, not this id. The move from
-  # Dependabot to Renovate did not rename it again, for the same reason.
+  # below. That was safe then only because `main` had no branch protection and so
+  # no required check to strand. It has protection now, and this job's name is one
+  # of the required contexts: renaming it, or any other required job, strands the
+  # pull requests that are waiting on the old name until the protection rule is
+  # changed to match. The move from Dependabot to Renovate did not rename it.
   action-pins:
     name: Source checks the compiler does not make
     runs-on: ubuntu-latest
@@ -560,7 +561,7 @@ jobs:
   spark:
     name: SPARK core, proved and against the shared fixtures
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
 
@@ -582,7 +583,55 @@ jobs:
         working-directory: ada
         run: |
           set -euo pipefail
-          alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0
+          # This step takes 16 to 40 minutes when it works. On about one run in three it never
+          # ends, and the process tree of such a run shows why: a single alt-ergo, on one
+          # verification condition of Prima.Pdhg, running from the second minute until the job
+          # is cancelled, with everything else finished and waiting on it. Its budget is
+          # `--steps-bound 200000`, which it evidently can spend unbounded time without
+          # reaching; the project sets no time limit, so that a slow runner cannot turn a
+          # proof into a failure. On the runs that work, the same condition is settled in
+          # seconds.
+          #
+          # So each attempt gets 45 minutes and the step starts again if one runs out. A
+          # second attempt keeps the results of what the first one finished: the one measured
+          # took 26 seconds. What is proved does not change. The budget for a proof is still
+          # the step count in the project file, and an unproved check still fails the step at
+          # once, without a retry.
+          #
+          # Every five minutes it prints the tools' process tree, which is what named the
+          # prover above and will name the next one.
+          (
+            while sleep 300; do
+              echo "::group::proof still running at $(date -u +%H:%M:%S)"
+              free -m
+              ps -eo pid,ppid,stat,etimes,time,rss,args --forest \
+                | grep -E 'gnatprove|gnatwhy3|gnat2why|why3|cvc5|z3|alt-ergo|colibri|COMMAND' \
+                | grep -v grep | cut -c1-200 || true
+              echo "::endgroup::"
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          proved=no
+          for attempt in 1 2 3; do
+            status=0
+            timeout --signal=TERM --kill-after=30 45m \
+              alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0 || status=$?
+            if [ "$status" -eq 0 ]; then
+              proved=yes
+              break
+            fi
+            if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then
+              exit "$status"
+            fi
+            echo "::warning::gnatprove attempt $attempt was stopped after 45 minutes with a prover still running"
+            pkill -KILL -f 'gnatwhy3|why3server|gnat2why' || true
+          done
+          kill "$sampler" 2>/dev/null || true
+          if [ "$proved" != yes ]; then
+            echo "::error::gnatprove did not finish in three attempts"
+            exit 1
+          fi
           {
             echo '```'
             sed -n '/^-----/,/^Total/p' obj/gnatprove/gnatprove.out

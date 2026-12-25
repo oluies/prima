@@ -21,12 +21,15 @@ lake env lean CheckAxioms.lean
 lake exe fixturecheck         # ../fixtures/lp by default; exits 1 on any failure
 lake exe fixturecheck --strict
 lake exe fixturecheck --decimal
+lake exe fixturecheck ../fixtures/lp/infeasible.json   # one fixture, or a directory of them
+tests/check-bad.sh            # the malformed fixtures in tests/bad must each be rejected
 ```
 
 The toolchain is pinned in `lean-toolchain` (Lean 4.37.1) and Mathlib in `lakefile.toml` and
-`lake-manifest.json` (tag `v4.37.1`). CI runs all of the above except `--decimal`, and requires
-`CheckAxioms.lean` to report only `propext`, `Classical.choice` and `Quot.sound` for every
-theorem. There is no `sorry`, no `axiom` and no `native_decide` in `PrimaProofs/`.
+`lake-manifest.json` (tag `v4.37.1`). CI runs the build, the axiom check and `fixturecheck`
+with and without `--strict`, and requires `CheckAxioms.lean` to report only `propext`,
+`Classical.choice` and `Quot.sound` for every theorem. There is no `sorry`, no `axiom` and no
+`native_decide` in `PrimaProofs/`.
 
 ## The model
 
@@ -151,7 +154,7 @@ nothing, which is the point `Presolve.scala` makes about `unboundedIfFeasible`, 
 
 `FixtureCheck.lean` imports only Lean's core (`Lean.Data.Json`), so the executable does not
 link Mathlib. For each fixture it reads the problem and the `scala`, `float32` and
-`mixed.solution` solves:
+`mixed.solution` solves, all three of which must be there:
 
 - `Optimal`: recomputes the primal and dual residuals, both objectives and the gap exactly from
   the exported primal and dual, and compares them with `Kkt.convergence`'s tolerances at the
@@ -166,9 +169,78 @@ link Mathlib. For each fixture it reads the problem and the `scala`, `float32` a
   `dualShortfall d` within the tolerance, and tests the origin clamped into the box as the
   feasible point `unbounded` needs.
 
+- `IterationLimit`: skipped, and counted as skipped. The solve ran out of iterations and
+  claims nothing, so there is nothing to check.
+- Any other status fails the fixture. `TimeLimit`, `Interrupted` and `NumericalError` are
+  statuses Prima has, but the exporter sets no time limit and cancels nothing, and a numerical
+  error in a reference solve is a defect, so none belongs in a fixture. A status that is not
+  one of Prima's, a misspelling for instance, fails as unrecognised.
+
+The `scala` status must also be the fixture's `expected.status`, where the fixture has an
+`expected`. `Optimal` and `IterationLimit` solves must not carry a `certificate`.
+
 Numbers are read as the doubles Prima held: each decimal is parsed exactly and rounded to the
 nearest binary64, ties to even. `--decimal` uses the decimal values as written. Every fixture
 passes in both readings.
+
+### Malformed fixtures
+
+The checker does not assume a fixture is well formed. Before any arithmetic it requires:
+
+- `objective`, `lower` and `upper` to have `cols` entries and `rhs` to have `rows`;
+- `row_ptr` to have `rows + 1` entries, start at 0, never decrease, and end at the number of
+  entries; `col_indices` and `values` to be equally long; every column index below `cols`;
+- `num_equalities` at most `rows`;
+- of each solve, `primal` and `reduced_costs` to have `cols` entries and `dual` `rows`; a
+  `PrimalInfeasible` `certificate` to have `rows` entries and a `DualInfeasible` one `cols`.
+
+A fixture that breaks one of these fails with the reason, as does one with a solve missing.
+Nothing in the checker indexes an array a fixture supplied: lengths are checked where an array
+is read, and the arithmetic walks arrays in step. Earlier versions indexed with `arr[i]!`, which
+on an out-of-range index prints `index out of bounds` and a backtrace to stderr, carries on
+with a default value and leaves the exit status alone, and took dot products over `zip`, which
+cuts the longer vector to the shorter. A dual padded with one extra entry of 1e12 was reported
+as a valid certificate, and a fixture with a solve missing or a misspelled status passed.
+
+`tests/bad/` holds one small fixture for each kind of defect, cut down from `product-mix`,
+`infeasible` and `unbounded`, each with a `.expect` file holding the reason the checker must
+give:
+
+| Fixture | Defect |
+| --- | --- |
+| `wrong-length-dual` | an `Optimal` solve's `dual` is one entry short |
+| `padded-certificate` | a Farkas certificate with one entry too many, of 1e12 |
+| `empty-ray` | a `DualInfeasible` certificate with no entries |
+| `missing-certificate` | a `PrimalInfeasible` solve with no `certificate` |
+| `out-of-range-column` | a column index equal to `cols` |
+| `short-row-ptr` | `row_ptr` one entry short |
+| `misspelled-status` | the status `Optimial` |
+| `missing-section` | no `float32` solve |
+| `status-contradicts-expected` | `expected.status` differs from the `scala` status |
+
+`tests/check-bad.sh` runs `lake exe fixturecheck` on each and fails unless every one exits
+with status 1, prints its expected reason and does not panic. A fixture that is rejected for
+some other reason than the one it was written for does not count. `lake exe fixturecheck
+tests/bad` runs them all at once and exits 1, which shows less: one rejection is enough for
+that.
+
+### The summary
+
+After the fixtures' reports the checker prints two lines a caller can put floors on, the
+second only when every fixture passes:
+
+```
+solves checked: 83 (72 optimal, 8 Farkas, 3 ray); skipped: 1
+  skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
+all 28 fixtures pass (binary64 data)
+```
+
+A solve counts as checked when its checks were made, whether or not they passed; a solve that
+was skipped, or could not be read, does not. The number of fixtures alone does not show how
+much was checked: a fixture whose solves were all skipped would still be a fixture. On the
+current fixtures the 84 solves (28 fixtures, three each) are 72 `Optimal`, 8 `PrimalInfeasible`,
+3 `DualInfeasible` and one `IterationLimit`, `float32` on `presolve-slows-infeasibility`, which
+at single precision does not reach a certificate in its 20,000 iterations.
 
 The `certificate` field is new: `FixtureExport.scala` writes it for a solve of the problem itself
 that ends `PrimalInfeasible` or `DualInfeasible`. Presolve's `restored` and `solved` have none,
@@ -209,3 +281,5 @@ within tolerance and not exact, and what it proves is its exclusion radius: from
 - `PrimaProofs/Duality.lean`: weak duality and optimality.
 - `CheckAxioms.lean`: `#print axioms` for every theorem above.
 - `FixtureCheck.lean`: the fixture checker.
+- `tests/bad/`, `tests/check-bad.sh`: malformed fixtures the checker must reject, and the
+  script that requires it to.

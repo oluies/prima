@@ -1,0 +1,18 @@
+{
+  "name": "status-contradicts-expected",
+  "rows": 1,
+  "cols": 1,
+  "num_equalities": 0,
+  "objective": [-1.0],
+  "objective_offset": 0.0,
+  "rhs": [0.0],
+  "lower": [0.0],
+  "upper": [null],
+  "row_ptr": [0, 1],
+  "col_indices": [0],
+  "values": [1.0],
+  "expected": {"status": "PrimalInfeasible"},
+  "scala": {"status": "DualInfeasible", "iterations": 64, "restarts": 0, "certificate": [116426.50266908767]},
+  "float32": {"status": "DualInfeasible", "iterations": 64, "restarts": 0, "certificate": [116426.5]},
+  "mixed": {"reduced_iterations": 64, "reduced_restarts": 0, "refinement_iterations": 0, "refined": false, "solution": {"status": "DualInfeasible", "iterations": 64, "restarts": 0, "certificate": [116426.5]}}
+}

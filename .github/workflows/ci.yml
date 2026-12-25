@@ -466,7 +466,18 @@ jobs:
             echo "::error::Only $count fixtures checked, below the floor of $MINIMUM_FIXTURES"
             exit 1
           fi
-          echo "$checked theorems on the standard axioms only; $count fixtures re-checked exactly" >> "$GITHUB_STEP_SUMMARY"
+          # A fixture can pass with its solves skipped, so the solves have a floor of their own.
+          solves=$(grep -oE '^solves checked: [0-9]+' fixturecheck.log | grep -oE '[0-9]+' || echo 0)
+          MINIMUM_SOLVES=83
+          if [ "$solves" -lt "$MINIMUM_SOLVES" ]; then
+            echo "::error::Only $solves solves checked, below the floor of $MINIMUM_SOLVES"
+            exit 1
+          fi
+          # And the checker must refuse what it should: fixtures with a vector of the wrong
+          # length, a missing section, a status it does not know. Each must be rejected with
+          # the stated reason and without a panic.
+          tests/check-bad.sh
+          echo "$checked theorems on the standard axioms only; $count fixtures ($solves solves) re-checked exactly" >> "$GITHUB_STEP_SUMMARY"
           # `--strict` holds every solve to the exact hypotheses of the theorems: a primal
           # exactly in its box, a float32 certificate at the 1e-8 it was declared at. It does
           # not pass today, for the reasons lean/README.md gives, so it is reported and not gated.
@@ -587,7 +598,7 @@ jobs:
           set -euo pipefail
           alr --non-interactive build
           ./bin/conformance ../../fixtures/lp | tee conformance.log
-          tail -n 12 conformance.log >> "$GITHUB_STEP_SUMMARY"
+          tail -n 13 conformance.log >> "$GITHUB_STEP_SUMMARY"
 
       # The same fixtures with the contracts and invariants executing. The library is built
       # without them by default, since gnatprove proves them -- all but two facts it takes on

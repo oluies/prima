@@ -348,9 +348,9 @@ for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install
 
 `main` is protected: changes arrive as pull requests, and the required CI checks -- the source
 checks, the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job
-on 3.10 and 3.15, the JavaScript job on Node 20 and 26, and the C++, SPARK and Lean jobs -- have
-to pass before one merges. The JDK 28 early-access leg and the Kani and Stainless proofs report
-without gating.
+on 3.10 and 3.15, the JavaScript job on Node 20 and 26, and the C++, SPARK, Lean, Kani and
+Stainless jobs -- have to pass before one merges. The JDK 28 early-access leg reports without
+gating.
 
 ## Releasing
 

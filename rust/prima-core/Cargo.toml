@@ -2,7 +2,7 @@
 # `prima-lp` on crates.io, where `prima-core` and `prima` are taken; the same name the Python
 # and npm packages have. The directory keeps its old name.
 name = "prima-lp"
-version = "0.3.0"
+version = "0.3.1"
 description = "Restarted PDHG (PDLP) linear programming: presolve, duals, branch-and-bound, mixed precision and a modelling layer"
 edition.workspace = true
 license.workspace = true

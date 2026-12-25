@@ -1,6 +1,6 @@
 {
   "name": "prima-lp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Restarted PDHG linear programming and branch-and-bound, in Rust compiled to WebAssembly",
   "license": "Apache-2.0",
   "repository": {

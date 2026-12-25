@@ -4,7 +4,7 @@
 with an SMT solver, that a function meets its contract for every input, where a test shows it
 for the inputs it tries.
 
-Three loops of the reference kernels are proved. They are in
+Every loop of the reference kernels is proved. They are in
 `modules/prima-core/src/main/scala/io/github/oluies/prima/kernels/KernelLoops.scala`, which
 `ScalaKernels` and `SparseMatrix` call:
 
@@ -13,9 +13,15 @@ Three loops of the reference kernels are proved. They are in
 | `multiplyInto`, the matrix-vector product | Every read and write is in bounds and the loops end, for any well-formed CSR matrix. |
 | `primalStep` | Every entry written is inside its box or is NaN, wherever each box is one (neither bound NaN, lower <= upper). The numbers may be anything, the infinities and NaN included. |
 | `dualStep` | The multiplier written for every inequality row is non-negative and is not NaN. |
+| `dot`, `squaredNorm` | The result is the sum of products taken from the left, starting at zero, to the bit. |
+| `squaredNormsAndDot`, the three sums in one pass | Its results are those of `squaredNorm(x)`, `squaredNorm(y)` and `dot(y, z)`, to the bit, for vectors of any lengths. |
+| `axpby`, `scale` | Bounds and termination only. |
 
-For all three, also: no index out of bounds, and termination. That is 190 verification
-conditions, all proved, in about half a minute.
+For all of them, also: no index out of bounds, and termination. That is 319 verification
+conditions, all proved, in about two minutes.
+
+"To the bit" is Stainless's `equiv`, `Double.compare(a, b) == 0`: it tells +0 from -0 and takes
+one NaN for another.
 
 ## How the contracts are written
 
@@ -48,14 +54,20 @@ would fail its bounds proof. The cache is off, so each run proves every conditio
 
 ## What this does not show
 
-- **Not that the kernels compute the right numbers.** The contracts are about bounds, boxes and
-  signs. That the product is the product is what the fixtures and the tests show.
-- **Only these three loops.** `axpby`, `scale`, the reductions and everything outside the
-  kernels are not proved. Stainless rejects most of the rest of the core as written: it wants
-  its own `Option` and `List` in place of Scala's, and no `var` fields in classes.
+- **Not that every kernel computes the right numbers.** The reductions are proved to be the sums
+  they should be. For the others the contracts are about bounds, boxes and signs; that the
+  product is the product is what the fixtures and the tests show.
+- **Only the kernels.** Nothing outside them is proved. Stainless rejects most of the rest of
+  the core as written: it wants its own `Option` and `List` in place of Scala's, and no `var`
+  fields in classes.
 - **Only `ScalaKernels`.** `Float32Kernels` and `VectorKernels` have their own loops.
-- **The precondition is trusted at the call.** `multiplyInto` is proved for a well-formed
-  matrix. That `SparseMatrix` only ever holds one is true by its constructors, which are not
+- **Arrays are taken to be distinct.** Stainless reasons about a function as if no two of its
+  array arguments were the same array. The solver does pass `axpby` its output as an input.
+  What is claimed of `axpby` is bounds and termination, which depend on the lengths alone, so
+  the claim stands; a contract about the values it writes would not cover those calls.
+- **The preconditions are trusted at the call.** The lengths, the boxes and the well-formed
+  matrix are assumed, not checked, where the solver calls these loops. That
+  `SparseMatrix` only ever holds a well-formed matrix is up to its constructors, which are not
   proved here.
 - **Stainless and cvc5 are trusted**, as any prover is.
 

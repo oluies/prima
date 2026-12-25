@@ -113,3 +113,18 @@ object KernelSpecs:
     decreases(to - from)
     if to > from then nonNegativeFrame(out, from, to - 1, k, v)
   }.ensuring(_ => nonNegative(out.updated(k, v), from, to))
+
+  // ---- the reductions ----
+
+  /** `x(0) y(0) + x(1) y(1) + ...` over the first `to` entries, added from the
+    * left starting at zero: what the reductions compute, as a definition. The
+    * contracts compare with it by `equiv`, which is equality of the bits apart
+    * from telling one NaN from another; `==` would not do, since a sum that is
+    * NaN does not equal itself.
+    */
+  def sumOfProducts(x: Array[Double], y: Array[Double], to: Int): Double = {
+    require(0 <= to && to <= x.length && to <= y.length)
+    decreases(to)
+    if to == 0 then 0.0
+    else sumOfProducts(x, y, to - 1) + x(to - 1) * y(to - 1)
+  }

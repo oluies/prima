@@ -138,3 +138,125 @@ private[prima] object KernelLoops:
       i += 1
     //@ ).invariant(numEqualities <= i && i <= n && out.length == n && nonNegative(out, numEqualities, i))
     //@ }.ensuring(_ => nonNegative(out, numEqualities, out.length))
+
+  /** `out := alpha x + beta y`. `out` may be `x` or `y`.
+    *
+    * Proved: every read and write is in bounds and the loop ends.
+    */
+  def axpby(alpha: Double, x: Array[Double], beta: Double, y: Array[Double], out: Array[Double]): Unit =
+    //@ require(x.length == out.length && y.length == out.length)
+    var i = 0
+    val n = out.length
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      out(i) = alpha * x(i) + beta * y(i)
+      i += 1
+    //@ ).invariant(0 <= i && i <= n && out.length == n)
+
+  /** `out := alpha x`. `out` may be `x`.
+    *
+    * Proved: every read and write is in bounds and the loop ends.
+    */
+  def scale(alpha: Double, x: Array[Double], out: Array[Double]): Unit =
+    //@ require(x.length == out.length)
+    var i = 0
+    val n = out.length
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      out(i) = alpha * x(i)
+      i += 1
+    //@ ).invariant(0 <= i && i <= n && out.length == n)
+
+  /** `x . y`, summed in index order.
+    *
+    * Proved: the result is `sumOfProducts(x, y, n)`, the sum written as a
+    * recursion, of the vectors as they were passed in; to the bit, taking all
+    * NaNs as one value.
+    */
+  def dot(x: Array[Double], y: Array[Double]): Double =
+    //@ {
+    //@ require(x.length == y.length)
+    var s = 0.0
+    var i = 0
+    val n = x.length
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      s += x(i) * y(i)
+      i += 1
+    //@ ).invariant(0 <= i && i <= n && s.equiv(sumOfProducts(x, y, i)))
+    s
+    //@ }.ensuring(res => res.equiv(sumOfProducts(old(x), old(y), old(x).length)))
+
+  /** `x . x`, summed in index order.
+    *
+    * Proved: the result is `sumOfProducts(x, x, n)`, as for `dot`.
+    */
+  def squaredNorm(x: Array[Double]): Double =
+    //@ {
+    var s = 0.0
+    var i = 0
+    val n = x.length
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      s += x(i) * x(i)
+      i += 1
+    //@ ).invariant(0 <= i && i <= n && s.equiv(sumOfProducts(x, x, i)))
+    s
+    //@ }.ensuring(res => res.equiv(sumOfProducts(old(x), old(x), old(x).length)))
+
+  /** `out := (x . x, y . y, y . z)` in one pass.
+    *
+    * Proved: the three results are the ones `squaredNorm(x)`, `squaredNorm(y)`
+    * and `dot(y, z)` are proved to return, to the bit, taking all NaNs as one
+    * value. That is for `x` of any length, `y` and `z` of any one length, and
+    * any numbers. `Pdhg.step` takes these in place of the separate sums, so
+    * its path, the fixtures and the SPARK port, which takes the sums
+    * separately, agree only while this holds.
+    */
+  def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
+    //@ {
+    //@ require(y.length == z.length && out.length >= 3)
+    // Three accumulators, each fed in index order. They are separate
+    // dependency chains, so the processor overlaps them.
+    val nx     = x.length
+    val ny     = y.length
+    val common = if nx <= ny then nx else ny
+    var xx     = 0.0
+    var yy     = 0.0
+    var yz     = 0.0
+    var i      = 0
+    //@ (
+    while i < common do
+      //@ decreases(common - i)
+      val a = x(i)
+      val b = y(i)
+      xx += a * a
+      yy += b * b
+      yz += b * z(i)
+      i += 1
+    //@ ).invariant(0 <= i && i <= common && xx.equiv(sumOfProducts(x, x, i)) && yy.equiv(sumOfProducts(y, y, i)) && yz.equiv(sumOfProducts(y, z, i)))
+    // One of these two loops has nothing left to do.
+    var j = common
+    //@ (
+    while j < nx do
+      //@ decreases(nx - j)
+      xx += x(j) * x(j)
+      j += 1
+    //@ ).invariant(common <= j && j <= nx && xx.equiv(sumOfProducts(x, x, j)))
+    j = common
+    //@ (
+    while j < ny do
+      //@ decreases(ny - j)
+      val b = y(j)
+      yy += b * b
+      yz += b * z(j)
+      j += 1
+    //@ ).invariant(common <= j && j <= ny && yy.equiv(sumOfProducts(y, y, j)) && yz.equiv(sumOfProducts(y, z, j)))
+    out(0) = xx
+    out(1) = yy
+    out(2) = yz
+    //@ }.ensuring(_ => out(0).equiv(sumOfProducts(old(x), old(x), old(x).length)) && out(1).equiv(sumOfProducts(old(y), old(y), old(y).length)) && out(2).equiv(sumOfProducts(old(y), old(z), old(y).length)))

@@ -40,76 +40,24 @@ final class ScalaKernels extends Kernels:
   def spmv(a: SparseMatrix, x: Array[Double], out: Array[Double]): Unit =
     a.multiplyInto(x, out)
 
+  // The loops from here on are in `KernelLoops`, where they are proved; each one's comment
+  // there says what is proved of it.
   def axpby(alpha: Double, x: Array[Double], beta: Double, y: Array[Double], out: Array[Double]): Unit =
-    var i = 0
-    val n = out.length
-    while i < n do
-      out(i) = alpha * x(i) + beta * y(i)
-      i += 1
+    KernelLoops.axpby(alpha, x, beta, y, out)
 
   def scale(alpha: Double, x: Array[Double], out: Array[Double]): Unit =
-    var i = 0
-    val n = out.length
-    while i < n do
-      out(i) = alpha * x(i)
-      i += 1
+    KernelLoops.scale(alpha, x, out)
 
   def copy(src: Array[Double], dst: Array[Double]): Unit =
     System.arraycopy(src, 0, dst, 0, src.length)
 
-  def dot(x: Array[Double], y: Array[Double]): Double =
-    var s = 0.0
-    var i = 0
-    val n = x.length
-    while i < n do
-      s += x(i) * y(i)
-      i += 1
-    s
+  def dot(x: Array[Double], y: Array[Double]): Double = KernelLoops.dot(x, y)
 
-  def squaredNorm(x: Array[Double]): Double =
-    var s = 0.0
-    var i = 0
-    val n = x.length
-    while i < n do
-      s += x(i) * x(i)
-      i += 1
-    s
+  def squaredNorm(x: Array[Double]): Double = KernelLoops.squaredNorm(x)
 
   def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
-    // Three accumulators, each fed in index order: `xx` is `squaredNorm(x)`,
-    // `yy` is `squaredNorm(y)` and `yz` is `dot(y, z)`, to the bit. They are
-    // separate dependency chains, so the processor overlaps them.
-    val nx     = x.length
-    val ny     = y.length
-    val common = math.min(nx, ny)
-    var xx     = 0.0
-    var yy     = 0.0
-    var yz     = 0.0
-    var i      = 0
-    while i < common do
-      val a = x(i)
-      val b = y(i)
-      xx += a * a
-      yy += b * b
-      yz += b * z(i)
-      i += 1
-    // One of these two loops has nothing left to do.
-    var j = common
-    while j < nx do
-      xx += x(j) * x(j)
-      j += 1
-    j = common
-    while j < ny do
-      val b = y(j)
-      yy += b * b
-      yz += b * z(j)
-      j += 1
-    out(0) = xx
-    out(1) = yy
-    out(2) = yz
+    KernelLoops.squaredNormsAndDot(x, y, z, out)
 
-  // The two steps are in `KernelLoops`, where they are proved: a primal step lands in its box
-  // and a dual step keeps an inequality's multiplier non-negative.
   def primalStep(
       x: Array[Double],
       ktY: Array[Double],

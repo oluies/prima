@@ -297,7 +297,7 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       // Two blends in this order, mirroring the scalar `if/else if`: the lower
       // bound is applied last and so wins if a degenerate box has `lower` above
       // `upper`. Written this way rather than as `min`/`max` for the reason
-      // `ScalaKernels` gives -- an infinite bound must pass an infinite
+      // `KernelLoops` gives -- an infinite bound must pass an infinite
       // candidate through untouched -- and a comparison against an infinity is
       // false in exactly the same way lane-wise as it is scalar.
       val above = step.compare(VectorOperators.GT, vhi)

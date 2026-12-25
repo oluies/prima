@@ -181,12 +181,13 @@ tests actually ran.
   an explicit radius, not that none exists. The proofs are about the mathematics of the checks,
   not about any implementation's code or its floating point. `lean/README.md` says what is
   proved and what is not.
-- **Stainless** (`stainless/`): three loops of the Scala reference kernels are proved, for
-  inputs of any size. The matrix-vector product reads and writes nothing out of bounds on any
-  well-formed matrix; a primal step leaves every entry inside its box or NaN; a dual step leaves
-  every inequality's multiplier non-negative. The contracts are comment lines in the source
-  file Prima compiles, so the proofs are about the code that runs. `stainless/README.md` says
-  what they do not show.
+- **Stainless** (`stainless/`): given arrays of matching lengths and a well-formed matrix, every
+  loop of the Scala reference kernels is proved to stay in bounds and to end, for any size. Also proved: a primal step leaves every entry
+  inside its box or NaN, a dual step leaves every inequality's multiplier non-negative, and the
+  kernel that takes three sums in one pass returns the bits the separate sums return, taking
+  all NaNs as one value. The
+  contracts are comment lines in the source file Prima compiles, so the proofs are about the
+  code that runs. `stainless/README.md` says what they do not show.
 - **Each other**: the Rust, C++ and SPARK ports, and the Python and JavaScript bindings, against
   the fixtures Scala exports; see [Implementations](#implementations).
 
@@ -280,7 +281,7 @@ cd cpp && make && build/release/test/run
 
 `ada/` ports the core to SPARK Ada: the sparse matrix, the LP, scaling, KKT evaluation, the
 certificates, restarted PDHG and presolve. gnatprove proves it free of run-time errors (SPARK
-Silver: 1,765 checks, none unproved), and it is held to the same fixtures as the Rust port, bit
+Silver: 1,832 checks, none unproved), and it is held to the same fixtures as the Rust port, bit
 for bit. That is a proof that the code cannot overflow, index out of range or divide by zero,
 not that it computes the right answer; the fixtures are the evidence for that. `ada/README.md`
 says what is proved, the one assumption and the one body outside SPARK, and where it departs
@@ -348,7 +349,8 @@ for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install
 `main` is protected: changes arrive as pull requests, and the required CI checks -- the source
 checks, the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job
 on 3.10 and 3.15, the JavaScript job on Node 20 and 26, and the C++, SPARK and Lean jobs -- have
-to pass before one merges. The JDK 28 early-access leg reports without gating.
+to pass before one merges. The JDK 28 early-access leg and the Kani and Stainless proofs report
+without gating.
 
 ## Releasing
 

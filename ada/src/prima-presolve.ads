@@ -72,11 +72,21 @@ package Prima.Presolve with SPARK_Mode => On is
      with Pre => Valid (P),
           Post => Presolve'Result.N = P.N and then Presolve'Result.M = P.M;
 
-   --  Map a solution of the reduced problem back onto the original P, duals included. When
-   --  the reduced solve is Optimal and presolve removed an improving direction, the status is
-   --  Dual_Infeasible and S.Primal is that direction (the sign on each such column, zero
+   --  Map a solution of the reduced problem back onto the original P, duals included.
+   --
+   --  When the reduced solve is Optimal and presolve removed an improving direction, the status
+   --  is Dual_Infeasible and S.Primal is that direction (the sign on each such column, zero
    --  elsewhere), as a Dual_Infeasible from Pdhg.Solve carries its certificate in Primal; the
-   --  objective and KKT error are then those of the direction.
+   --  objective and KKT error are then those of the direction. When the reduced solve is itself
+   --  Dual_Infeasible, S.Primal is its direction on the columns that survived, the sign on
+   --  each column removed as unbounded, and zero on every other removed column.
+   --
+   --  When the reduced solve is Primal_Infeasible, S.Dual is a ray against the original: a
+   --  singleton row is priced from -K_j'y alone, against the bound the reduced problem had for
+   --  its column.
+   --
+   --  S.Final_Step_Size and S.Final_Primal_Weight are zero, for unset: the reduced solve's are
+   --  in the reduced problem's scaling.
    procedure Restore
      (P : LP; R : Presolve_Result; Reduced : Solution; S : out Solution)
      with Pre => Valid (P) and then R.N = P.N and then R.M = P.M and then Valid (R)

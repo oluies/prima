@@ -15,8 +15,10 @@
 --
 --  Then the regressions of rust/prima-core/tests/regressions.rs that apply to this port, which
 --  need no fixture: a restored Dual_Infeasible carries a recession direction, duplicate entries
---  whose sum leaves the range of Real are rejected, and row pointers that stop short of the
---  entries are not a valid problem.
+--  whose sum leaves the range of Real are rejected, row pointers that stop short of the
+--  entries are not a valid problem, presolve folds nothing whose result is not a Real, a
+--  restored ray (of either kind) is a ray against the original, a column removed as unbounded
+--  is restored inside its bounds, and a restored solution carries no step size.
 --
 --  The float32 and mixed sections of the fixtures are skipped: single-precision kernels and
 --  mixed-precision solves are not ported.
@@ -566,6 +568,279 @@ procedure Conformance is
       end;
    end Recession_Regression;
 
+   Tight : constant Pdhg_Params :=
+     (Eps_Abs => 1.0e-9, Eps_Rel => 1.0e-9, Max_Iterations => 100_000, others => <>);
+
+   --  A problem from its entries, as Rust's LpBuilder gives one: every row is a >= row.
+   function Problem
+     (Objective : Real_Array; Rows, Cols : Pos_Array; Vals, Rhs : Real_Array;
+      Lower, Upper : Ext_Array) return LP
+   is
+      A : constant Matrix := From_Triplets (Rhs'Length, Objective'Length, Rows, Cols, Vals);
+   begin
+      return (N => Objective'Length, M => Rhs'Length, Nnz => A.Nnz, Objective => Objective,
+              Offset => 0.0, A => A, Rhs => Rhs, Num_Eq => 0, Lower => Lower, Upper => Upper);
+   end Problem;
+
+   function Total (S : Prima.Presolve.Stats) return Natural is
+     (S.Fixed_Columns + S.Empty_Columns + S.Empty_Rows + S.Singleton_Rows);
+
+   --  Presolve folds nothing into a row that would leave the row a right-hand side, or a
+   --  column a bound, beyond what this port holds. Rust's test uses 1e308, whose products
+   --  are infinite; here a value is at most Big, and a result beyond Big is the equivalent.
+   procedure Folding_Regressions is
+      Top : constant Real := Big;
+   begin
+      --  10 z1 - 10 z2 + x >= 0 and x + y >= 1, z1 and z2 fixed at Big: each product is
+      --  beyond Big. Neither column can be folded, so both stay and nothing else follows.
+      declare
+         Name : constant String := "regression fixed column beyond Big";
+         P : constant LP := Problem
+           (Objective => [0.0, 0.0, 1.0, 1.0],
+            Rows => [1, 1, 1, 2, 2], Cols => [1, 2, 3, 3, 4],
+            Vals => [10.0, -10.0, 1.0, 1.0, 1.0], Rhs => [0.0, 1.0],
+            Lower => [Fin (Top), Fin (Top), Fin (0.0), Fin (0.0)],
+            Upper => [Fin (Top), Fin (Top), Plus_Infinity, Plus_Infinity]);
+         R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+      begin
+         Regression (Valid (P) and then R.Ok and then not R.Proven_Infeasible, Name,
+                     "presolve reported a numerical error or a verdict");
+         Regression (R.Ok and then Total (R.Statistics) = 0 and then R.Reduced = P, Name,
+                     "the reduced problem is not the original");
+      end;
+      --  A column that does fold beside one that does not: z1 at Big with coefficient 10
+      --  stays, z2 at 2 goes, and the row's right-hand side takes its shift.
+      declare
+         Name : constant String := "regression fixed column beside one beyond Big";
+         P : constant LP := Problem
+           (Objective => [0.0, 0.0, 1.0],
+            Rows => [1, 1, 1], Cols => [1, 2, 3], Vals => [10.0, 1.0, 1.0], Rhs => [0.0],
+            Lower => [Fin (Top), Fin (2.0), Fin (0.0)],
+            Upper => [Fin (Top), Fin (2.0), Plus_Infinity]);
+         R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+      begin
+         Regression (R.Ok and then not R.Proven_Infeasible
+                     and then R.Statistics.Fixed_Columns = 1 and then Total (R.Statistics) = 1
+                     and then R.RN = 2 and then R.RM = 1 and then R.Reduced.Rhs (1) = -2.0,
+                     Name, "the foldable column was not folded alone");
+      end;
+      --  1e-300 x >= 1e10 with x >= 0: the bound it implies, 1e310, is not a double. And
+      --  1e-100 x >= 1e100: 1e200 is a double but beyond Big. Either way the row stays.
+      for Case_Number in 1 .. 2 loop
+         declare
+            Name : constant String :=
+              (if Case_Number = 1 then "regression singleton bound not finite"
+               else "regression singleton bound beyond Big");
+            P : constant LP := Problem
+              (Objective => [1.0, 1.0],
+               Rows => [1, 2, 2], Cols => [1, 1, 2],
+               Vals => [(if Case_Number = 1 then 1.0e-300 else 1.0e-100), 1.0, 1.0],
+               Rhs => [(if Case_Number = 1 then 1.0e10 else 1.0e100), 1.0],
+               Lower => [Fin (0.0), Fin (0.0)], Upper => [Plus_Infinity, Plus_Infinity]);
+            R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+         begin
+            Regression (Valid (P) and then R.Ok and then not R.Proven_Infeasible, Name,
+                        "presolve reported a numerical error or a verdict");
+            Regression (R.Ok and then R.Statistics.Singleton_Rows = 0 and then R.Reduced = P,
+                        Name, "the reduced problem is not the original");
+         end;
+      end loop;
+   end Folding_Regressions;
+
+   --  min -x - y with x - y + z >= 0, x, y >= 0 and z fixed at 5: the reduced solve itself
+   --  ends Dual_Infeasible, and z's value has no place in the direction.
+   procedure Reduced_Ray_Regression is
+      Name : constant String := "regression ray from a reduced ray";
+      Params : constant Pdhg_Params := (others => <>);
+      P : constant LP := Problem
+        (Objective => [-1.0, -1.0, 0.0],
+         Rows => [1, 1, 1], Cols => [1, 2, 3], Vals => [1.0, -1.0, 1.0], Rhs => [0.0],
+         Lower => [Fin (0.0), Fin (0.0), Fin (5.0)],
+         Upper => [Plus_Infinity, Plus_Infinity, Fin (5.0)]);
+      R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+   begin
+      Regression (R.Ok and then not R.Proven_Infeasible and then R.RN = 2, Name,
+                  "presolve did not leave the two free columns");
+      if not (R.Ok and then not R.Proven_Infeasible) then
+         return;
+      end if;
+      declare
+         Red : Solution (R.RN, R.RM);
+         S   : Solution (P.N, P.M);
+         Kd  : Real_Array (1 .. P.M);
+         Kd_Ok : Boolean;
+      begin
+         Solve (R.Reduced, Params, Red);
+         Regression (Red.Status = Dual_Infeasible, Name,
+                     "reduced status is " & Status_Name (Red.Status));
+         Prima.Presolve.Restore (P, R, Red, S);
+         Regression (S.Status = Dual_Infeasible, Name,
+                     "restored status is " & Status_Name (S.Status));
+         Regression (S.Primal (3) = 0.0, Name,
+                     "the fixed column has" & Img (S.Primal (3)) & " in the direction, not 0");
+         Multiply (P.A, S.Primal, Kd, Kd_Ok);
+         declare
+            V : constant Prima.Certificates.Violation :=
+              Prima.Certificates.Dual_Infeasibility (P, S.Primal, Kd);
+         begin
+            Regression (Kd_Ok and then V.Exists
+                        and then V.Value <= Params.Infeasibility_Tolerance,
+                        Name, "restored primal is not an unboundedness certificate");
+         end;
+      end;
+   end Reduced_Ray_Regression;
+
+   --  x free, y >= 0, x >= 1 and -x - y >= 0. Presolve folds x >= 1 into x's lower bound, and
+   --  the reduced proof leans on that bound; the original's has to put the weight on the row.
+   procedure Farkas_Regression is
+      Name : constant String := "regression singleton row in a Farkas ray";
+      Params : constant Pdhg_Params := (others => <>);
+      P : constant LP := Problem
+        (Objective => [1.0, 1.0],
+         Rows => [1, 2, 2], Cols => [1, 1, 2], Vals => [1.0, -1.0, -1.0], Rhs => [1.0, 0.0],
+         Lower => [Minus_Infinity, Fin (0.0)], Upper => [Plus_Infinity, Plus_Infinity]);
+      R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+   begin
+      Regression (R.Ok and then not R.Proven_Infeasible
+                  and then R.Statistics.Singleton_Rows = 1 and then R.RM = 1, Name,
+                  "presolve did not fold the one singleton row");
+      if not (R.Ok and then not R.Proven_Infeasible and then R.RM = 1) then
+         return;
+      end if;
+      declare
+         Red : Solution (R.RN, R.RM);
+         S   : Solution (P.N, P.M);
+         T   : constant Matrix := Transpose (P.A);
+         Aty : Real_Array (1 .. P.N);
+         Aty_Ok : Boolean;
+      begin
+         Solve (R.Reduced, Params, Red);
+         Regression (Red.Status = Primal_Infeasible, Name,
+                     "reduced status is " & Status_Name (Red.Status));
+         Prima.Presolve.Restore (P, R, Red, S);
+         Regression (S.Status = Primal_Infeasible, Name,
+                     "restored status is " & Status_Name (S.Status));
+         --  The row takes exactly what its column's bound carried in the reduced proof.
+         Regression (Same_Bits (S.Dual (1), Red.Dual (1))
+                     and then Same_Bits (S.Dual (2), Red.Dual (1)), Name,
+                     "restored dual is (" & Img (S.Dual (1)) & "," & Img (S.Dual (2))
+                     & "), not" & Img (Red.Dual (1)) & " twice");
+         Multiply (T, S.Dual, Aty, Aty_Ok);
+         declare
+            V : constant Prima.Certificates.Violation :=
+              Prima.Certificates.Primal_Infeasibility (P, S.Dual, Aty);
+         begin
+            Regression (Valid (T) and then Aty_Ok and then V.Exists
+                        and then V.Value <= Params.Infeasibility_Tolerance,
+                        Name, "restored dual is not an infeasibility certificate");
+         end;
+      end;
+   end Farkas_Regression;
+
+   --  A column removed as unbounded is restored inside its bounds.
+   procedure Clamp_Regressions is
+      Short : constant Pdhg_Params := (Max_Iterations => 3, others => <>);
+   begin
+      --  min -x + u + v with x in [3, inf) in no row, and u + 2v >= 2 over u, v >= 0. Three
+      --  iterations do not finish, and the point returned has x at 3, not at 0.
+      declare
+         Name : constant String := "regression unbounded column above a lower bound";
+         P : constant LP := Problem
+           (Objective => [-1.0, 1.0, 1.0],
+            Rows => [1, 1], Cols => [2, 3], Vals => [1.0, 2.0], Rhs => [2.0],
+            Lower => [Fin (3.0), Fin (0.0), Fin (0.0)],
+            Upper => [Plus_Infinity, Plus_Infinity, Plus_Infinity]);
+         R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+      begin
+         Regression (R.Ok and then not R.Proven_Infeasible and then R.Unbounded_If_Feasible,
+                     Name, "presolve did not flag the problem unbounded if feasible");
+         if R.Ok and then not R.Proven_Infeasible then
+            declare
+               Red : Solution (R.RN, R.RM);
+               S   : Solution (P.N, P.M);
+            begin
+               Solve (R.Reduced, Short, Red);
+               Prima.Presolve.Restore (P, R, Red, S);
+               Regression (S.Status = Iteration_Limit, Name,
+                           "restored status is " & Status_Name (S.Status));
+               Regression (S.Primal (1) = 3.0, Name,
+                           "the column is restored at" & Img (S.Primal (1)) & ", not 3");
+            end;
+         end if;
+      end;
+      --  The same with the infinite side below: x in (-inf, -3] with cost 1, beside y >= 1.
+      --  Nothing is left to iterate on, so this one ends Optimal and becomes the direction.
+      declare
+         Name : constant String := "regression unbounded column below an upper bound";
+         P : constant LP := Problem
+           (Objective => [1.0, 1.0],
+            Rows => [1], Cols => [2], Vals => [1.0], Rhs => [1.0],
+            Lower => [Minus_Infinity, Fin (0.0)], Upper => [Fin (-3.0), Plus_Infinity]);
+         R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+      begin
+         if R.Ok and then not R.Proven_Infeasible then
+            declare
+               Red : Solution (R.RN, R.RM);
+               S   : Solution (P.N, P.M);
+            begin
+               Solve (R.Reduced, Short, Red);
+               Prima.Presolve.Restore (P, R, Red, S);
+               Regression (S.Status = Dual_Infeasible and then S.Primal = [-1.0, 0.0], Name,
+                           "restored " & Status_Name (S.Status) & " (" & Img (S.Primal (1))
+                           & "," & Img (S.Primal (2)) & "), not Dual_Infeasible (-1, 0)");
+            end;
+         else
+            Regression (False, Name, "presolve reported a numerical error or a verdict");
+         end if;
+      end;
+   end Clamp_Regressions;
+
+   --  x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
+   --  belong to that problem's scaling, not the original's, so a restored solution has them
+   --  unset (zero, as in C++; Scala and Rust use NaN, which a Real cannot hold).
+   procedure Step_Size_Regression is
+      Name : constant String := "regression restored step size and primal weight";
+      P : constant LP := Problem
+        (Objective => [1.0, 1.0, 1.0],
+         Rows => [1, 1, 1], Cols => [1, 2, 3], Vals => [1.0, 1.0, 2.0], Rhs => [4.0],
+         Lower => [Fin (2.0), Fin (0.0), Fin (0.0)],
+         Upper => [Fin (2.0), Plus_Infinity, Plus_Infinity]);
+      R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+      Short : constant Pdhg_Params := (Max_Iterations => 3, others => <>);
+   begin
+      if not (R.Ok and then not R.Proven_Infeasible) then
+         Regression (False, Name, "presolve reported a numerical error or a verdict");
+         return;
+      end if;
+      declare
+         Red : Solution (R.RN, R.RM);
+         S, Solved, Capped : Solution (P.N, P.M);
+      begin
+         Solve (R.Reduced, Tight, Red);
+         Regression (Red.Final_Step_Size > 0.0 and then Red.Final_Primal_Weight > 0.0, Name,
+                     "the reduced solve ended without a step size or a primal weight");
+         Prima.Presolve.Restore (P, R, Red, S);
+         Regression (S.Status = Optimal and then S.Final_Step_Size = 0.0
+                     and then S.Final_Primal_Weight = 0.0, Name,
+                     "restored " & Status_Name (S.Status) & " with step size"
+                     & Img (S.Final_Step_Size) & " and primal weight"
+                     & Img (S.Final_Primal_Weight));
+         --  Solve returns the restored solution, so the same holds there; and when it falls
+         --  back to the original and that solve is not conclusive either, the restored point
+         --  is still what comes back.
+         Prima.Presolve.Solve (P, R, Tight, Solved);
+         Regression (Solved.Status = Optimal and then Solved.Final_Step_Size = 0.0
+                     and then Solved.Final_Primal_Weight = 0.0, Name,
+                     "Solve gave " & Status_Name (Solved.Status) & " with step size"
+                     & Img (Solved.Final_Step_Size));
+         Prima.Presolve.Solve (P, R, Short, Capped);
+         Regression (Capped.Status = Iteration_Limit and then Capped.Final_Step_Size = 0.0
+                     and then Capped.Final_Primal_Weight = 0.0, Name,
+                     "a limited Solve gave " & Status_Name (Capped.Status) & " with step size"
+                     & Img (Capped.Final_Step_Size));
+      end;
+   end Step_Size_Regression;
+
    procedure Regressions is
       Top : constant Real := Big;
    begin
@@ -618,6 +893,13 @@ procedure Conformance is
          Regression (Valid (Full), "regression short row pointers",
                      "the same problem with complete row pointers was rejected");
       end;
+
+      --  The presolve and restore faults of the next round (#45).
+      Folding_Regressions;
+      Reduced_Ray_Regression;
+      Farkas_Regression;
+      Clamp_Regressions;
+      Step_Size_Regression;
    end Regressions;
 
    procedure Run_Parsed (Name : String; D : JV);

@@ -403,6 +403,52 @@ jobs:
           fi
           echo "$passed Rust tests passed (floor $MINIMUM_RUST_TESTS)" >> "$GITHUB_STEP_SUMMARY"
 
+  # Proofs about the Scala reference kernels with Stainless, EPFL's verifier for Scala. The
+  # contracts are comment lines in `KernelLoops.scala`, the file Prima compiles; the script
+  # switches them on and proves them, so what is proved is the code that runs.
+  # `stainless/README.md` says what is proved. The release is pinned and fetched from GitHub,
+  # with its own cvc5: a newer one can prove more or fewer conditions within the time limit.
+  stainless:
+    name: Stainless proofs about the Scala kernels
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Fetch Stainless
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAINLESS_VERSION: "0.11.6"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stainless"
+          gh release download "v$STAINLESS_VERSION" --repo epfl-lara/stainless \
+            --pattern "stainless-dotty-standalone-$STAINLESS_VERSION-linux.zip" \
+            --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/stainless-dotty-standalone-$STAINLESS_VERSION-linux.zip" -d "$RUNNER_TEMP/stainless"
+
+      - name: Prove
+        run: |
+          set -euo pipefail
+          stainless/verify.sh "$RUNNER_TEMP/stainless/stainless" 2>&1 | tee stainless.log
+          # A run that proved nothing, or less than it did, must not pass: the summary line
+          # has to show every condition valid and at least as many as there were.
+          summary=$(grep -E 'total: +[0-9]+ +valid: +[0-9]+' stainless.log | tail -n 1)
+          # Anchored on `total:`, since the line also says `invalid: 0`.
+          total=$(echo "$summary" | sed -E 's/.*total: +([0-9]+) +valid: +([0-9]+).*/\1/')
+          valid=$(echo "$summary" | sed -E 's/.*total: +([0-9]+) +valid: +([0-9]+).*/\2/')
+          MINIMUM_STAINLESS_CONDITIONS=190
+          if [ "${valid:-0}" -ne "${total:-1}" ] || [ "${total:-0}" -lt "$MINIMUM_STAINLESS_CONDITIONS" ]; then
+            echo "::error::Stainless proved ${valid:-0} of ${total:-0} conditions; the floor is $MINIMUM_STAINLESS_CONDITIONS, all valid"
+            exit 1
+          fi
+          echo "Stainless: $valid of $total conditions proved (floor $MINIMUM_STAINLESS_CONDITIONS)" >> "$GITHUB_STEP_SUMMARY"
+
   # Lean 4 proofs that the certificate and KKT checks are sound, and the exact re-check of the
   # shared fixtures' answers. `lean/README.md` says what is proved and what is not. elan comes
   # from its own install script, as the Rust job uses the runner's toolchain, so that no setup

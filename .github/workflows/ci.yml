@@ -449,6 +449,45 @@ jobs:
           fi
           echo "Stainless: $valid of $total conditions proved (floor $MINIMUM_STAINLESS_CONDITIONS)" >> "$GITHUB_STEP_SUMMARY"
 
+  # Proofs about the Rust core with Kani, a bounded model checker: each harness (the `proofs`
+  # modules under `rust/prima-core/src`, compiled only here) holds for every input within its
+  # stated bounds, where a test holds for the inputs it tries. `cargo install` and not an
+  # action, for the reason the Rust job gives; the version is pinned because a newer Kani
+  # brings a newer solver, and a proof that stops going through in time should arrive as a
+  # change to this pin. The install is a compile of a few minutes and the proofs about four.
+  kani:
+    name: Kani proofs about the Rust core
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Kani
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version 0.69.0
+          cargo kani setup
+
+      - name: Prove
+        working-directory: rust/prima-core
+        run: |
+          set -euo pipefail
+          cargo kani --output-format terse 2>&1 | tee kani.log
+          # A run that proved nothing must not pass, as for the tests.
+          proved=$(grep -oE 'Complete - [0-9]+ successfully verified harnesses, 0 failures' kani.log | grep -oE '[0-9]+' | head -n 1 || echo 0)
+          MINIMUM_KANI_PROOFS=6
+          if [ "${proved:-0}" -lt "$MINIMUM_KANI_PROOFS" ]; then
+            echo "::error::Only ${proved:-0} Kani harnesses verified, below the floor of $MINIMUM_KANI_PROOFS"
+            exit 1
+          fi
+          # The cover property is what shows the assumption on the symbolic matrix is not
+          # vacuous: with it unsatisfied, the bounds proof would hold of no matrix at all.
+          grep -q '1 of 1 cover properties satisfied' kani.log || {
+            echo "::error::The cover property of multiply_into_stays_in_bounds was not reached"
+            exit 1
+          }
+          echo "$proved Kani harnesses verified (floor $MINIMUM_KANI_PROOFS)" >> "$GITHUB_STEP_SUMMARY"
+
   # Lean 4 proofs that the certificate and KKT checks are sound, and the exact re-check of the
   # shared fixtures' answers. `lean/README.md` says what is proved and what is not. elan comes
   # from its own install script, as the Rust job uses the runner's toolchain, so that no setup

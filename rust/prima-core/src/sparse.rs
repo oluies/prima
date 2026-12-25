@@ -204,3 +204,95 @@ impl SparseMatrix {
         acc
     }
 }
+
+/// Proofs for [Kani](https://model-checking.github.io/kani/), run with `cargo kani`. Each holds
+/// for every input within the stated bounds, not for the inputs a test happens to try.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// What every method of [`SparseMatrix`] relies on: one pointer per row and one more,
+    /// starting at zero, never decreasing and ending at the number of entries; every column in
+    /// range, and columns strictly increasing within a row.
+    fn well_formed(a: &SparseMatrix) -> bool {
+        if a.row_ptr.len() != a.rows + 1
+            || a.row_ptr[0] != 0
+            || a.row_ptr[a.rows] != a.values.len()
+            || a.col_indices.len() != a.values.len()
+        {
+            return false;
+        }
+        let mut r = 0;
+        while r < a.rows {
+            let (start, end) = (a.row_ptr[r], a.row_ptr[r + 1]);
+            if start > end || end > a.values.len() {
+                return false;
+            }
+            let mut k = start;
+            while k < end {
+                if a.col_indices[k] >= a.cols
+                    || (k > start && a.col_indices[k - 1] >= a.col_indices[k])
+                {
+                    return false;
+                }
+                k += 1;
+            }
+            r += 1;
+        }
+        true
+    }
+
+    const ROWS: usize = 2;
+    const COLS: usize = 2;
+    const STORED: usize = 3;
+
+    /// Any number of magnitude at most 1e100: products and short sums of these stay finite, so
+    /// Kani's own checks, that no operation overflows or produces a NaN, hold as well.
+    fn bounded() -> f64 {
+        kani::any_where(|v: &f64| v.abs() <= 1e100)
+    }
+
+    /// Any well-formed matrix of `ROWS` by `COLS` with up to `STORED` entries, built from its
+    /// arrays directly and not through `from_triplets`, so that what is proved of the other
+    /// methods does not rest on that one.
+    fn any_matrix() -> SparseMatrix {
+        let nnz: usize = kani::any_where(|n| *n <= STORED);
+        let split: usize = kani::any_where(|k| *k <= nnz);
+        let columns: [usize; STORED] = kani::any();
+        let numbers: [f64; STORED] = [bounded(), bounded(), bounded()];
+        let a = SparseMatrix {
+            rows: ROWS,
+            cols: COLS,
+            row_ptr: vec![0, split, nnz],
+            col_indices: columns[..nnz].to_vec(),
+            values: numbers[..nnz].to_vec(),
+        };
+        kani::assume(well_formed(&a));
+        a
+    }
+
+    /// The product reads nothing out of bounds, for any well-formed matrix, and with bounded
+    /// numbers it neither overflows nor produces a NaN.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn multiply_into_stays_in_bounds() {
+        let a = any_matrix();
+        // The assumption in `any_matrix` leaves full matrices in: this is reported as reached.
+        kani::cover!(a.nnz() == STORED);
+        let x = [bounded(), bounded()];
+        let mut out = [0.0; ROWS];
+        a.multiply_into(&x[..a.cols], &mut out[..a.rows]);
+    }
+
+    /// The row maxima and the infinity norm, which the scaling is built on, index nothing out
+    /// of bounds and are never negative.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn row_maxima_are_non_negative() {
+        let a = any_matrix();
+        for r in 0..a.rows {
+            assert!(a.row_max_abs(r) >= 0.0);
+        }
+        assert!(a.norm_inf() >= 0.0);
+    }
+}

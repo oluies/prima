@@ -438,7 +438,8 @@ jobs:
           stainless/verify.sh "$RUNNER_TEMP/stainless/stainless" 2>&1 | tee stainless.log
           # A run that proved nothing, or less than it did, must not pass: the summary line
           # has to show every condition valid and at least as many as there were.
-          summary=$(grep -E 'total: +[0-9]+ +valid: +[0-9]+' stainless.log | tail -n 1)
+          # `|| true`, so that a log without that line reaches the message below.
+          summary=$(grep -E 'total: +[0-9]+ +valid: +[0-9]+' stainless.log | tail -n 1 || true)
           # Anchored on `total:`, since the line also says `invalid: 0`.
           total=$(echo "$summary" | sed -E 's/.*total: +([0-9]+) +valid: +([0-9]+).*/\1/')
           valid=$(echo "$summary" | sed -E 's/.*total: +([0-9]+) +valid: +([0-9]+).*/\2/')

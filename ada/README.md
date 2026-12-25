@@ -135,12 +135,18 @@ cd ada
 alr exec -- gnatprove -P prima_spark.gpr -j0
 ```
 
-The project file carries the switches: level 2's provers (cvc5, Z3, Alt-Ergo) with a budget of
-200,000 steps per proof attempt in place of level 2's timeout, so that the result does not
-depend on the machine (the most any proof has needed is about 138,000 steps); unproved checks
-and flow warnings as errors. It takes 10 to 13 minutes on a ten-core machine. The summary of
-the last run, from `obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none
-justified.
+The project file carries the switches: cvc5 and Z3, with a budget of 200,000 steps per proof
+attempt in place of a timeout, so that the result does not depend on how fast the machine is
+(the most any proof has needed is about 138,000 steps); unproved checks and flow warnings as
+errors. It takes about five minutes on a ten-core machine. The summary of the last run, from
+`obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none justified.
+
+Alt-Ergo, which level 2 would add for every file, runs on `prima-reproducible.adb` only. On one
+verification condition of `Prima.Pdhg` it sometimes ran without end: its step bound was never
+reached and the project sets no time limit, so about one CI run in three sat until the job was
+cancelled. It is kept for `Prima.Reproducible` because on Linux one postcondition there is not
+proved without it. On macOS it is, so the provers' results do depend on the platform, and CI's
+Linux run is the one that counts.
 
 ```text
 ---------------------------------------------------------------------------------------------------------------------------
@@ -150,11 +156,11 @@ Data Dependencies                 .            .                                
 Flow Dependencies                 .            .                                                   .           .          .
 Initialization                  161          161                                                   .           .          .
 Non-Aliasing                     92           92                                                   .           .          .
-Run-time Checks                1177            .    1177 (CVC5 20%, Trivial 12%, Z3 60%, altergo 7%)           .          .
-Assertions                       91            .       91 (CVC5 32%, Trivial 1%, Z3 64%, altergo 3%)           .          .
-Functional Contracts            240            .     240 (CVC5 30%, Trivial 2%, Z3 57%, altergo 11%)           .          .
+Run-time Checks                1177            .    1177 (CVC5 20%, Trivial 12%, Z3 65%, altergo 2%)           .          .
+Assertions                       91            .                   91 (CVC5 36%, Trivial 1%, Z3 64%)           .          .
+Functional Contracts            240            .      240 (CVC5 39%, Trivial 2%, Z3 58%, altergo 1%)           .          .
 LSP Verification                  .            .                                                   .           .          .
-Termination                      71           68                                3 (CVC5 33%, Z3 67%)           .          .
+Termination                      71           68                                              3 (Z3)           .          .
 Concurrency                       .            .                                                   .           .          .
 ---------------------------------------------------------------------------------------------------------------------------
 Total                          1832    321 (18%)                                          1511 (82%)           .          .

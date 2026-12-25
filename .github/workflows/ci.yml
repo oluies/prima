@@ -555,7 +555,7 @@ jobs:
   # through should arrive as a deliberate change to these pins, not as a red build on an
   # unrelated pull request. (`gnatprove` itself is a dependency in `ada/alire.toml`.)
   #
-  # The proofs are the slow part: about two CPU-hours, so most of an hour on a hosted runner.
+  # The proofs are the slow part: about 35 CPU-minutes.
   # Their budget is a step count (see `ada/prima_spark.gpr`), which a slow runner cannot
   # exhaust early the way it can a timeout.
   spark:
@@ -583,23 +583,19 @@ jobs:
         working-directory: ada
         run: |
           set -euo pipefail
-          # This step takes 16 to 40 minutes when it works. On about one run in three it never
-          # ends, and the process tree of such a run shows why: a single alt-ergo, on one
-          # verification condition of Prima.Pdhg, running from the second minute until the job
-          # is cancelled, with everything else finished and waiting on it. Its budget is
-          # `--steps-bound 200000`, which it evidently can spend unbounded time without
-          # reaching; the project sets no time limit, so that a slow runner cannot turn a
-          # proof into a failure. On the runs that work, the same condition is settled in
-          # seconds.
+          # A guard against a prover that never returns. The project sets no time limit, so that
+          # a slow runner cannot turn a proof into a failure, and that left nothing to stop
+          # Alt-Ergo when, on about one run in three, it ran without end on one verification
+          # condition of Prima.Pdhg. Alt-Ergo now runs on one other file only (see
+          # `ada/prima_spark.gpr`), which removed that cause; the guard stays for the next one.
           #
-          # So each attempt gets 45 minutes and the step starts again if one runs out. A
-          # second attempt keeps the results of what the first one finished: the one measured
-          # took 26 seconds. What is proved does not change. The budget for a proof is still
-          # the step count in the project file, and an unproved check still fails the step at
-          # once, without a retry.
+          # Each attempt gets 45 minutes and the step starts again if one runs out. A second
+          # attempt keeps the results of what the first one finished. What is proved does not
+          # change: the budget for a proof is still the step count in the project file, and an
+          # unproved check still fails the step at once, without a retry.
           #
           # Every five minutes it prints the tools' process tree, which is what named the
-          # prover above and will name the next one.
+          # prover above and would name the next one.
           (
             while sleep 300; do
               echo "::group::proof still running at $(date -u +%H:%M:%S)"

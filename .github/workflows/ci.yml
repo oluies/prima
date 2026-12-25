@@ -480,12 +480,14 @@ jobs:
             echo "::error::Only ${proved:-0} Kani harnesses verified, below the floor of $MINIMUM_KANI_PROOFS"
             exit 1
           fi
-          # The cover property is what shows the assumption on the symbolic matrix is not
-          # vacuous: with it unsatisfied, the bounds proof would hold of no matrix at all.
-          grep -q '1 of 1 cover properties satisfied' kani.log || {
-            echo "::error::The cover property of multiply_into_stays_in_bounds was not reached"
+          # The cover properties are what show that two assumptions are not vacuous: that the
+          # symbolic matrix can be full, and that the token of digits can have a sign. A proof
+          # whose cover is not reached says nothing about that case.
+          covered=$(grep -c '1 of 1 cover properties satisfied' kani.log || true)
+          if [ "$covered" -ne 2 ]; then
+            echo "::error::$covered of the 2 cover properties were reached"
             exit 1
-          }
+          fi
           echo "$proved Kani harnesses verified (floor $MINIMUM_KANI_PROOFS)" >> "$GITHUB_STEP_SUMMARY"
 
   # Lean 4 proofs that the certificate and KKT checks are sound, and the exact re-check of the

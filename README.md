@@ -241,7 +241,7 @@ a bounded model checker, for every input within small stated bounds and not only
 a test tries: the matrix-vector product and the row maxima read nothing out of bounds on any
 well-formed matrix of 2 by 2 with up to three entries; a primal step lands inside its box and a
 dual step keeps an inequality's multiplier non-negative, for any numbers up to 1e100; and the
-MPS reader's test for a plain decimal accepts every string of digits and nothing made of other
+MPS reader's test for a plain decimal accepts every string of digits, signed or not, and nothing made of other
 characters, for tokens of up to six bytes. The harnesses are the `proofs` modules beside the
 code, compiled only under Kani.
 
@@ -251,8 +251,8 @@ cd rust/prima-core && cargo kani                                            # ab
 ```
 
 That is far short of what the SPARK port proves, which is every run-time check in the core.
-Kani could not finish the proofs tried for `from_triplets`, `from_csr` and the fused reductions
-within seven minutes each at the smallest useful bounds, so those rest on the tests alone. The
+Kani could not finish the proofs tried for `from_triplets`, `from_csr`, `scaled_by` and the fused
+reductions within seven minutes each at the smallest useful bounds, so those rest on the tests alone. The
 likely causes, not measured one by one, are the standard library's sort, the formatting of
 numbers into error messages, and proving two sequences of floating-point products equal.
 

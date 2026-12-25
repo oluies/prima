@@ -555,13 +555,18 @@ mod proofs {
         }
     }
 
-    /// Digits alone, with or without a sign, are always accepted.
+    /// Digits, with or without a sign before them, are always accepted. A sign alone is not a
+    /// number, so at least one digit has to follow it.
     #[kani::proof]
     #[kani::unwind(8)]
     fn digits_are_a_plain_decimal() {
         let bytes: [u8; LENGTH] = kani::any();
         let len: usize = kani::any_where(|n| *n >= 1 && *n <= LENGTH);
-        kani::assume(bytes[..len].iter().all(|b| b.is_ascii_digit()));
+        let signed = matches!(bytes[0], b'+' | b'-');
+        let first_digit = usize::from(signed);
+        kani::assume(first_digit < len);
+        kani::assume(bytes[first_digit..len].iter().all(|b| b.is_ascii_digit()));
+        kani::cover!(signed);
         assert!(is_plain_decimal(
             std::str::from_utf8(&bytes[..len]).unwrap()
         ));

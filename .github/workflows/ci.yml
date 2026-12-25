@@ -586,7 +586,7 @@ jobs:
           # A guard against a prover that never returns. The project sets no time limit, so that
           # a slow runner cannot turn a proof into a failure, and that left nothing to stop
           # Alt-Ergo when, on about one run in three, it ran without end on one verification
-          # condition of Prima.Pdhg. Alt-Ergo is no longer among the provers (see
+          # condition of Prima.Pdhg. Alt-Ergo now runs on one other file only (see
           # `ada/prima_spark.gpr`), which removed that cause; the guard stays for the next one.
           #
           # Each attempt gets 45 minutes and the step starts again if one runs out. A second

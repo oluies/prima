@@ -290,6 +290,10 @@ struct Solve<'a> {
     host_y: Vec<f64>,
     host_kx: Vec<f64>,
     host_kty: Vec<f64>,
+    /// The original matrix's column and row norms, which the certificate tests scale by: of
+    /// the matrix alone, so computed once here rather than at every checkpoint.
+    column_norms: Vec<f64>,
+    row_norms: Vec<f64>,
 
     step_size: f64,
     primal_weight: f64,
@@ -359,6 +363,8 @@ impl<'a> Solve<'a> {
             host_y: vec![0.0; m],
             host_kx: vec![0.0; m],
             host_kty: vec![0.0; n],
+            column_norms: problem.constraint_matrix.column_norms(),
+            row_norms: problem.constraint_matrix.row_norms(),
             scaled,
             step_size: 0.0,
             primal_weight: 1.0,
@@ -603,13 +609,15 @@ impl<'a> Solve<'a> {
         if self.converged(&current) {
             return Some((SolveStatus::Optimal, current));
         }
-        if let Some(status) = certificates::classify(
+        if let Some(status) = certificates::classify_with(
             self.problem,
             &self.host_x,
             &self.host_y,
             self.params.infeasibility_tolerance,
             Some(&self.host_kx),
             Some(&self.host_kty),
+            &self.column_norms,
+            &self.row_norms,
         ) {
             return Some((status, current));
         }
@@ -625,13 +633,15 @@ impl<'a> Solve<'a> {
         // settles on it. `evaluate_average` has just left the average in the host buffers, so
         // `classify` reads it and `finish` returns it as the certificate.
         if let Some(avg) = average
-            && let Some(status) = certificates::classify(
+            && let Some(status) = certificates::classify_with(
                 self.problem,
                 &self.host_x,
                 &self.host_y,
                 self.params.infeasibility_tolerance,
                 Some(&self.host_kx),
                 Some(&self.host_kty),
+                &self.column_norms,
+                &self.row_norms,
             )
         {
             return Some((status, avg));

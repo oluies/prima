@@ -10,10 +10,22 @@ use crate::reproducible::hypot;
 
 /// How far `y` is from proving the primal problem infeasible: a dual ray with `q . y > 0`
 /// whose reduced costs the bounds absorb and that stays in the dual cone.
+pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>) -> Option<f64> {
+    primal_infeasibility_with(problem, y, aty, &problem.constraint_matrix.column_norms())
+}
+
+/// [`primal_infeasibility`] with the matrix's column norms supplied. A solve tests a
+/// certificate at every checkpoint, twice, and the norms depend only on the matrix: Scala
+/// holds them in a `lazy val`, and this is how a caller here computes them once.
 // `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
 // value is refused as a certificate rather than slipping through.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>) -> Option<f64> {
+pub fn primal_infeasibility_with(
+    problem: &LpProblem,
+    y: &[f64],
+    aty: Option<&[f64]>,
+    column_norms: &[f64],
+) -> Option<f64> {
     let m = problem.num_constraints();
     let n = problem.num_variables();
     let norm_sq: f64 = y.iter().map(|v| v * v).sum();
@@ -33,7 +45,6 @@ pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>)
     for i in 0..m {
         value += problem.rhs[i] * y[i];
     }
-    let column_norms = problem.constraint_matrix.column_norms();
     // A non-finite norm passes through as infinite rather than dividing a residual to zero; an
     // empty column has nothing to scale.
     let scaled = |reduced: f64, j: usize| -> f64 {
@@ -82,10 +93,21 @@ pub fn primal_infeasibility(problem: &LpProblem, y: &[f64], aty: Option<&[f64]>)
 
 /// How far `d` is from proving the problem unbounded: a primal ray with `c . d < 0` that keeps
 /// every row and finite bound.
+pub fn dual_infeasibility(problem: &LpProblem, d: &[f64], kd: Option<&[f64]>) -> Option<f64> {
+    dual_infeasibility_with(problem, d, kd, &problem.constraint_matrix.row_norms())
+}
+
+/// [`dual_infeasibility`] with the matrix's row norms supplied; see
+/// [`primal_infeasibility_with`].
 // `!(value > 0.0)` and not `value <= 0.0`: the negated form is also true for NaN, so a NaN
 // value is refused as a certificate rather than slipping through.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn dual_infeasibility(problem: &LpProblem, d: &[f64], kd: Option<&[f64]>) -> Option<f64> {
+pub fn dual_infeasibility_with(
+    problem: &LpProblem,
+    d: &[f64],
+    kd: Option<&[f64]>,
+    row_norms: &[f64],
+) -> Option<f64> {
     let m = problem.num_constraints();
     let n = problem.num_variables();
     let n_eq = problem.num_equalities;
@@ -109,7 +131,6 @@ pub fn dual_infeasibility(problem: &LpProblem, d: &[f64], kd: Option<&[f64]>) ->
             &computed
         }
     };
-    let row_norms = problem.constraint_matrix.row_norms();
     // A violation that is exactly zero is short-circuited before the norm is consulted:
     // propagating infinity for it would discard a direction lying in that row's null space.
     let scaled_row = |v: f64, r: usize| -> f64 {
@@ -153,10 +174,34 @@ pub fn classify(
     kx: Option<&[f64]>,
     kty: Option<&[f64]>,
 ) -> Option<crate::pdhg::SolveStatus> {
+    classify_with(
+        problem,
+        x,
+        y,
+        tolerance,
+        kx,
+        kty,
+        &problem.constraint_matrix.column_norms(),
+        &problem.constraint_matrix.row_norms(),
+    )
+}
+
+/// [`classify`] with the matrix's column and row norms supplied.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_with(
+    problem: &LpProblem,
+    x: &[f64],
+    y: &[f64],
+    tolerance: f64,
+    kx: Option<&[f64]>,
+    kty: Option<&[f64]>,
+    column_norms: &[f64],
+    row_norms: &[f64],
+) -> Option<crate::pdhg::SolveStatus> {
     use crate::pdhg::SolveStatus;
-    if primal_infeasibility(problem, y, kty).is_some_and(|v| v <= tolerance) {
+    if primal_infeasibility_with(problem, y, kty, column_norms).is_some_and(|v| v <= tolerance) {
         Some(SolveStatus::PrimalInfeasible)
-    } else if dual_infeasibility(problem, x, kx).is_some_and(|v| v <= tolerance) {
+    } else if dual_infeasibility_with(problem, x, kx, row_norms).is_some_and(|v| v <= tolerance) {
         Some(SolveStatus::DualInfeasible)
     } else {
         None

@@ -459,3 +459,90 @@ fn a_restored_solution_carries_no_step_size_or_primal_weight() {
     assert_eq!(limited.status, SolveStatus::IterationLimit);
     assert!(limited.final_step_size.is_nan() && limited.final_primal_weight.is_nan());
 }
+
+// The certificate tests with the matrix's norms supplied, as `Solve` calls them. The functions
+// that compute the norms themselves are wrappers over these, so comparing the two would compare
+// a call with itself; these assert what the answers have to be.
+
+#[test]
+fn supplied_norms_certify_what_is_infeasible_or_unbounded_and_nothing_else() {
+    use prima_lp::certificates::{
+        classify_with, dual_infeasibility_with, primal_infeasibility_with,
+    };
+    let tol = params().infeasibility_tolerance;
+    let norms = |p: &LpProblem| {
+        (
+            p.constraint_matrix.column_norms(),
+            p.constraint_matrix.row_norms(),
+        )
+    };
+
+    let p = fixture("infeasible");
+    let s = prima_lp::solve(&p, &params());
+    let (cols, rows) = norms(&p);
+    assert_eq!(s.status, SolveStatus::PrimalInfeasible);
+    let shortfall = primal_infeasibility_with(&p, &s.dual, None, &cols);
+    assert!(
+        shortfall.is_some_and(|v| v <= tol),
+        "infeasible: {shortfall:?}"
+    );
+    assert_eq!(
+        classify_with(&p, &s.primal, &s.dual, tol, None, None, &cols, &rows),
+        Some(SolveStatus::PrimalInfeasible)
+    );
+
+    let p = fixture("unbounded");
+    let s = prima_lp::solve(&p, &params());
+    let (cols, rows) = norms(&p);
+    assert_eq!(s.status, SolveStatus::DualInfeasible);
+    let shortfall = dual_infeasibility_with(&p, &s.primal, None, &rows);
+    assert!(
+        shortfall.is_some_and(|v| v <= tol),
+        "unbounded: {shortfall:?}"
+    );
+    assert_eq!(
+        classify_with(&p, &s.primal, &s.dual, tol, None, None, &cols, &rows),
+        Some(SolveStatus::DualInfeasible)
+    );
+
+    let p = fixture("product-mix");
+    let s = prima_lp::solve(&p, &params());
+    let (cols, rows) = norms(&p);
+    assert_eq!(s.status, SolveStatus::Optimal);
+    assert_eq!(
+        classify_with(&p, &s.primal, &s.dual, tol, None, None, &cols, &rows),
+        None
+    );
+}
+
+#[test]
+fn the_supplied_norms_are_the_ones_the_shortfall_is_scaled_by() {
+    use prima_lp::certificates::{dual_infeasibility_with, primal_infeasibility_with};
+    // x in [0, inf) with the row 3x >= 1, which is feasible. y = 1 has value 1 and a reduced
+    // cost of -3 against an infinite upper bound: a shortfall of 3 over the column's norm of 3.
+    let mut b = LpBuilder::new(1);
+    b.bounds(0, 0.0, f64::INFINITY);
+    b.greater_than(vec![(0, 3.0)], 1.0);
+    let p = b.build().0;
+    assert_eq!(p.constraint_matrix.column_norms(), vec![3.0]);
+    assert_eq!(
+        primal_infeasibility_with(&p, &[1.0], None, &[3.0]),
+        Some(1.0)
+    );
+    // Twice the norm halves it: the argument is what scales, not something recomputed.
+    assert_eq!(
+        primal_infeasibility_with(&p, &[1.0], None, &[6.0]),
+        Some(0.5)
+    );
+
+    // min -x over x free, with the row -3x >= 1.
+    let mut b = LpBuilder::new(1);
+    b.objective_coefficient(0, -1.0);
+    b.bounds(0, f64::NEG_INFINITY, f64::INFINITY);
+    b.greater_than(vec![(0, -3.0)], 1.0);
+    let p = b.build().0;
+    assert_eq!(p.constraint_matrix.row_norms(), vec![3.0]);
+    // d = 1: c.d = -1 < 0, and (Kd) = -3 on a >= row, a violation of 3 over the row's norm.
+    assert_eq!(dual_infeasibility_with(&p, &[1.0], None, &[3.0]), Some(1.0));
+    assert_eq!(dual_infeasibility_with(&p, &[1.0], None, &[6.0]), Some(0.5));
+}

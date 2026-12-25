@@ -550,7 +550,7 @@ jobs:
   spark:
     name: SPARK core, proved and against the shared fixtures
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
 
@@ -572,22 +572,49 @@ jobs:
         working-directory: ada
         run: |
           set -euo pipefail
-          # This step has taken 16 minutes on some runs and passed 90 on others of the same
-          # commit, with nothing in the log to tell them apart. So it records, every five
-          # minutes, free memory and the processes using the most of it: if the slow runs are
-          # the provers pushing the runner into swap, the next one will show it.
+          # This step takes 16 to 40 minutes when it works. On about one run in three it never
+          # ends: a few minutes in, two gnatwhy3 processes stop using any CPU and stay that way,
+          # with memory free and no swap in use (measured on a run that then sat idle for 85
+          # minutes). That is a hang in the tools, not a slow proof, so the step gives each
+          # attempt 45 minutes and starts again if one runs out. A second attempt keeps the
+          # results of the units the first one finished. What is proved does not change: the
+          # budget for a proof is still the step count in the project file, and an unproved
+          # check still fails the step at once, without a retry.
+          #
+          # Every five minutes it prints the tools' process tree, so a hang shows which
+          # process is waiting on which.
           (
             while sleep 300; do
               echo "::group::proof still running at $(date -u +%H:%M:%S)"
               free -m
-              ps -eo rss,pcpu,etimes,comm --sort=-rss | head -n 8
+              ps -eo pid,ppid,stat,etimes,time,rss,args --forest \
+                | grep -E 'gnatprove|gnatwhy3|gnat2why|why3|cvc5|z3|alt-ergo|colibri|COMMAND' \
+                | grep -v grep | cut -c1-200 || true
               echo "::endgroup::"
             done
           ) &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
-          alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0
+          proved=no
+          for attempt in 1 2 3; do
+            status=0
+            timeout --signal=TERM --kill-after=30 45m \
+              alr --non-interactive exec -- gnatprove -P prima_spark.gpr -j0 || status=$?
+            if [ "$status" -eq 0 ]; then
+              proved=yes
+              break
+            fi
+            if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then
+              exit "$status"
+            fi
+            echo "::warning::gnatprove attempt $attempt made no progress and was stopped after 45 minutes"
+            pkill -KILL -f 'gnatwhy3|why3server|gnat2why' || true
+          done
           kill "$sampler" 2>/dev/null || true
+          if [ "$proved" != yes ]; then
+            echo "::error::gnatprove did not finish in three attempts"
+            exit 1
+          fi
           {
             echo '```'
             sed -n '/^-----/,/^Total/p' obj/gnatprove/gnatprove.out

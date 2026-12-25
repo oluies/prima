@@ -135,29 +135,33 @@ cd ada
 alr exec -- gnatprove -P prima_spark.gpr -j0
 ```
 
-The project file carries the switches: level 2's provers (cvc5, Z3, Alt-Ergo) with a budget of
-200,000 steps per proof attempt in place of level 2's timeout, so that the result does not
-depend on the machine (the most any proof has needed is about 138,000 steps); unproved checks
-and flow warnings as errors. It takes 10 to 13 minutes on a ten-core machine. The summary of
-the last run, from `obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none
-justified.
+The project file carries the switches: cvc5 and Z3, with a budget of 200,000 steps per proof
+attempt in place of a timeout, so that the result does not depend on the machine (the most any
+proof has needed is about 138,000 steps); unproved checks and flow warnings as errors. It takes
+about five minutes on a ten-core machine. The summary of the last run, from
+`obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none justified.
+
+Alt-Ergo, which level 2 would add, is left out. No check needs it, and on one verification
+condition of `Prima.Pdhg` it sometimes ran without end: its step bound was never reached and
+the project sets no time limit, so about one CI run in three sat until the job was cancelled.
+Without it the proofs also take less than half the processor time.
 
 ```text
----------------------------------------------------------------------------------------------------------------------------
-SPARK Analysis results        Total         Flow                                             Provers   Justified   Unproved
----------------------------------------------------------------------------------------------------------------------------
-Data Dependencies                 .            .                                                   .           .          .
-Flow Dependencies                 .            .                                                   .           .          .
-Initialization                  161          161                                                   .           .          .
-Non-Aliasing                     92           92                                                   .           .          .
-Run-time Checks                1177            .    1177 (CVC5 20%, Trivial 12%, Z3 60%, altergo 7%)           .          .
-Assertions                       91            .       91 (CVC5 32%, Trivial 1%, Z3 64%, altergo 3%)           .          .
-Functional Contracts            240            .     240 (CVC5 30%, Trivial 2%, Z3 57%, altergo 11%)           .          .
-LSP Verification                  .            .                                                   .           .          .
-Termination                      71           68                                3 (CVC5 33%, Z3 67%)           .          .
-Concurrency                       .            .                                                   .           .          .
----------------------------------------------------------------------------------------------------------------------------
-Total                          1832    321 (18%)                                          1511 (82%)           .          .
+---------------------------------------------------------------------------------------------------------------
+SPARK Analysis results        Total         Flow                                 Provers   Justified   Unproved
+---------------------------------------------------------------------------------------------------------------
+Data Dependencies                 .            .                                       .           .          .
+Flow Dependencies                 .            .                                       .           .          .
+Initialization                  161          161                                       .           .          .
+Non-Aliasing                     92           92                                       .           .          .
+Run-time Checks                1177            .    1177 (CVC5 29%, Trivial 12%, Z3 59%)           .          .
+Assertions                       91            .       91 (CVC5 39%, Trivial 1%, Z3 60%)           .          .
+Functional Contracts            240            .      240 (CVC5 40%, Trivial 2%, Z3 58%)           .          .
+LSP Verification                  .            .                                       .           .          .
+Termination                      71           68                                  3 (Z3)           .          .
+Concurrency                       .            .                                       .           .          .
+---------------------------------------------------------------------------------------------------------------
+Total                          1832    321 (18%)                              1511 (82%)           .          .
 ```
 
 Silver is about safety, not correctness: the proofs show that the code cannot fail at run
@@ -188,8 +192,8 @@ One `pragma Assume`, and one package body outside SPARK:
 ## Building and testing
 
 The toolchain comes from [Alire](https://alire.ada.dev). Versions used: Alire 2.1.1,
-`gnat_native` 15.3.1 (GNAT 15.3.0), `gprbuild` 26.0.1, `gnatprove` 15.1.0 (Alt-Ergo 2.6.0,
-cvc5 1.2.1, Z3 4.13.4), and `gnatcoll` 26.0.0 for the tests.
+`gnat_native` 15.3.1 (GNAT 15.3.0), `gprbuild` 26.0.1, `gnatprove` 15.1.0 (cvc5 1.2.1,
+Z3 4.13.4), and `gnatcoll` 26.0.0 for the tests.
 
 ```bash
 alr toolchain --select gnat_native=15.3.1 gprbuild=26.0.1

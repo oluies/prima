@@ -43,13 +43,20 @@ project Prima_Spark is
          "-ffp-contract=off", "-fno-fast-math", "-gnateF") & Assertion_Switches;
    end Compiler;
 
-   --  SPARK Silver: absence of run-time errors. Level 2 chooses the provers (cvc5, z3,
-   --  alt-ergo); their budget is a step count, not level 2's timeout, so that a proof that
-   --  goes through on one machine goes through on any. The most any proof needs is about 138,000
-   --  steps. An unproved check, or a warning from flow analysis, fails the run.
+   --  SPARK Silver: absence of run-time errors. The provers are cvc5 and Z3; their budget is a
+   --  step count, not level 2's timeout, so that a proof that goes through on one machine goes
+   --  through on any. The most any proof needs is about 138,000 steps. An unproved check, or a
+   --  warning from flow analysis, fails the run.
+   --
+   --  Level 2 would add Alt-Ergo, and it is left out on purpose. Every check is proved without
+   --  it, and with it the run sometimes never ended: on one verification condition of
+   --  Prima.Pdhg, Alt-Ergo 2.6.0 could run for as long as it was left to, its step bound never
+   --  reached, and with no timeout nothing else stopped it. That happened on about one run in
+   --  three on the CI runners. Do not add it back without a time limit on it.
    package Prove is
       for Proof_Switches ("Ada") use
-        ("--level=2", "--timeout=0", "--steps=200000", "--checks-as-errors=on",
+        ("--level=2", "--prover=cvc5,z3", "--timeout=0", "--steps=200000",
+         "--checks-as-errors=on",
          "--warnings=error", "--report=fail");
    end Prove;
 

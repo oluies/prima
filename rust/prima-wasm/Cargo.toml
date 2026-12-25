@@ -1,6 +1,6 @@
 [package]
 name = "prima-wasm"
-version = "0.2.0"
+version = "0.3.0"
 description = "WebAssembly bindings for Prima's Rust core, for JavaScript in Node and the browser"
 edition.workspace = true
 license.workspace = true

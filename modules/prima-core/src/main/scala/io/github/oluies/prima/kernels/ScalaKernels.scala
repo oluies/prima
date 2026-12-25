@@ -108,6 +108,8 @@ final class ScalaKernels extends Kernels:
     out(1) = yy
     out(2) = yz
 
+  // The two steps are in `KernelLoops`, where they are proved: a primal step lands in its box
+  // and a dual step keeps an inequality's multiplier non-negative.
   def primalStep(
       x: Array[Double],
       ktY: Array[Double],
@@ -116,19 +118,7 @@ final class ScalaKernels extends Kernels:
       upper: Array[Double],
       tau: Double,
       out: Array[Double],
-  ): Unit =
-    var i = 0
-    val n = out.length
-    while i < n do
-      val step = x(i) - tau * (cost(i) - ktY(i))
-      // Clamping written as two comparisons rather than min/max so that an
-      // infinite bound passes the candidate through untouched even when the
-      // candidate is itself infinite.
-      out(i) =
-        if step < lower(i) then lower(i)
-        else if step > upper(i) then upper(i)
-        else step
-      i += 1
+  ): Unit = KernelLoops.primalStep(x, ktY, cost, lower, upper, tau, out)
 
   def dualStep(
       y: Array[Double],
@@ -137,18 +127,7 @@ final class ScalaKernels extends Kernels:
       sigma: Double,
       numEqualities: Int,
       out: Array[Double],
-  ): Unit =
-    val n = out.length
-    var i = 0
-    // Equality rows: the dual is free, so no projection.
-    while i < numEqualities do
-      out(i) = y(i) + sigma * (rhs(i) - kxBar(i))
-      i += 1
-    // Inequality rows (`K x >= q`): the dual is non-negative.
-    while i < n do
-      val step = y(i) + sigma * (rhs(i) - kxBar(i))
-      out(i) = if step > 0.0 then step else 0.0
-      i += 1
+  ): Unit = KernelLoops.dualStep(y, kxBar, rhs, sigma, numEqualities, out)
 
 end ScalaKernels
 

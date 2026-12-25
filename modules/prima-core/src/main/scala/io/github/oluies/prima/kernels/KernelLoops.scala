@@ -1,0 +1,140 @@
+package io.github.oluies.prima
+package kernels
+
+//@ import stainless.lang.*
+//@ import KernelSpecs.*
+
+/** The loops of the reference kernels that are proved, on arrays alone.
+  *
+  * [[ScalaKernels]] and [[SparseMatrix]] call these; they are here, apart from
+  * both, so that Stainless can read the file: it accepts primitive arrays and
+  * `while` loops but not most of what surrounds them elsewhere.
+  *
+  * The lines that begin `//@` are the contracts: preconditions, loop
+  * invariants, termination measures and the lemmas they call on. To the
+  * compiler they are comments. `stainless/verify.sh` removes the `//@` and
+  * gives the result, which is this file and nothing else, to Stainless, so
+  * what is proved is the code that runs. `stainless/KernelSpecs.scala` holds the
+  * predicates and lemmas the contracts name, and `stainless/README.md` says
+  * what the proofs establish.
+  */
+private[prima] object KernelLoops:
+
+  /** `out := A x` for the CSR matrix with these arrays.
+    *
+    * Proved: for any well-formed matrix, of any size, every read and write is
+    * in bounds and the loops end.
+    *
+    * The arrays are read through locals and each row's end is the next row's
+    * start, so a row costs one read of the pointer array and not two. The
+    * products are added in column order. The product is half of a solve's
+    * time, and written this way it took 4 to 7% less CPU time on TIMES
+    * demo12's matrix and its transpose, over four runs.
+    */
+  def multiplyInto(
+      rows: Int,
+      cols: Int,
+      ptr: Array[Int],
+      columns: Array[Int],
+      entries: Array[Double],
+      x: Array[Double],
+      out: Array[Double],
+  ): Unit =
+    //@ require(wellFormed(rows, cols, ptr, columns, entries) && x.length == cols && out.length == rows)
+    val n = rows
+    var r = 0
+    var p = ptr(0)
+    //@ (
+    while r < n do
+      //@ decreases(n - r)
+      //@ pointerStep(ptr, r)
+      //@ pointerBelowLast(ptr, r + 1)
+      val e   = ptr(r + 1)
+      var acc = 0.0
+      //@ (
+      while p < e do
+        //@ decreases(e - p)
+        //@ columnAt(columns, cols, columns.length, p)
+        acc += entries(p) * x(columns(p))
+        p += 1
+      //@ ).invariant(0 <= p && p <= e && e <= entries.length)
+      out(r) = acc
+      r += 1
+    //@ ).invariant(0 <= r && r <= n && out.length == n && 0 <= p && p <= entries.length && (r == n || (p == ptr(r) && monotone(ptr, r))))
+
+  /** `out := clamp(x - tau (c - K'y), lower, upper)`.
+    *
+    * Proved: for vectors of any length and any numbers, the infinities and NaN
+    * included, every entry written is inside its box or is NaN, wherever each
+    * box is one (neither bound NaN, lower <= upper). A NaN can only come from
+    * the step itself, never from the clamping.
+    */
+  def primalStep(
+      x: Array[Double],
+      ktY: Array[Double],
+      cost: Array[Double],
+      lower: Array[Double],
+      upper: Array[Double],
+      tau: Double,
+      out: Array[Double],
+  ): Unit =
+    //@ {
+    //@ require(x.length == out.length && ktY.length == out.length && cost.length == out.length && lower.length == out.length && upper.length == out.length)
+    //@ require(boxes(lower, upper, lower.length))
+    var i = 0
+    val n = out.length
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      val step = x(i) - tau * (cost(i) - ktY(i))
+      //@ boxAt(lower, upper, n, i)
+      // Clamping written as two comparisons rather than min/max so that an
+      // infinite bound passes the candidate through untouched even when the
+      // candidate is itself infinite.
+      val clamped =
+        if step < lower(i) then lower(i)
+        else if step > upper(i) then upper(i)
+        else step
+      //@ inBoxFrame(out, lower, upper, i, i, clamped)
+      out(i) = clamped
+      i += 1
+    //@ ).invariant(0 <= i && i <= n && out.length == n && inBox(out, lower, upper, i))
+    //@ }.ensuring(_ => inBox(out, lower, upper, out.length))
+
+  /** `out := y + sigma (q - K xBar)`, projected onto the non-negative numbers
+    * for the inequality rows, which follow the `numEqualities` equality rows.
+    *
+    * Proved: for vectors of any length and any numbers, the multiplier written
+    * for every inequality row is non-negative and is not NaN.
+    */
+  def dualStep(
+      y: Array[Double],
+      kxBar: Array[Double],
+      rhs: Array[Double],
+      sigma: Double,
+      numEqualities: Int,
+      out: Array[Double],
+  ): Unit =
+    //@ {
+    //@ require(y.length == out.length && kxBar.length == out.length && rhs.length == out.length)
+    //@ require(0 <= numEqualities && numEqualities <= out.length)
+    val n = out.length
+    var i = 0
+    // Equality rows: the dual is free, so no projection.
+    //@ (
+    while i < numEqualities do
+      //@ decreases(numEqualities - i)
+      out(i) = y(i) + sigma * (rhs(i) - kxBar(i))
+      i += 1
+    //@ ).invariant(0 <= i && i <= numEqualities && out.length == n)
+    // Inequality rows (`K x >= q`): the dual is non-negative.
+    //@ (
+    while i < n do
+      //@ decreases(n - i)
+      val step = y(i) + sigma * (rhs(i) - kxBar(i))
+      val projected = if step > 0.0 then step else 0.0
+      //@ nonNegativeFrame(out, numEqualities, i, i, projected)
+      out(i) = projected
+      i += 1
+    //@ ).invariant(numEqualities <= i && i <= n && out.length == n && nonNegative(out, numEqualities, i))
+    //@ }.ensuring(_ => nonNegative(out, numEqualities, out.length))

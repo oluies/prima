@@ -181,6 +181,12 @@ tests actually ran.
   an explicit radius, not that none exists. The proofs are about the mathematics of the checks,
   not about any implementation's code or its floating point. `lean/README.md` says what is
   proved and what is not.
+- **Stainless** (`stainless/`): three loops of the Scala reference kernels are proved, for
+  inputs of any size. The matrix-vector product reads and writes nothing out of bounds on any
+  well-formed matrix; a primal step leaves every entry inside its box or NaN; a dual step leaves
+  every inequality's multiplier non-negative. The contracts are comment lines in the source
+  file Prima compiles, so the proofs are about the code that runs. `stainless/README.md` says
+  what they do not show.
 - **Each other**: the Rust, C++ and SPARK ports, and the Python and JavaScript bindings, against
   the fixtures Scala exports; see [Implementations](#implementations).
 

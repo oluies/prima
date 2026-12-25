@@ -74,27 +74,11 @@ final class SparseMatrix private (
 
   /** `out := this * x`. Allocation-free; `out` must have length `rows`.
     *
-    * The arrays are read into locals and each row's end is the next row's
-    * start, so a row costs one read of the pointer array and not two. The
-    * products are the same and are added in the same order. The product is
-    * half of a solve's time, and written this way it took 4 to 7% less CPU
-    * time on TIMES demo12's matrix and its transpose, over four runs.
+    * The loop is `KernelLoops.multiplyInto`, where it is proved to stay in
+    * bounds for any matrix this class can hold.
     */
   private[prima] def multiplyInto(x: Array[Double], out: Array[Double]): Unit =
-    val ptr     = rowPtrRaw
-    val columns = colIndicesRaw
-    val entries = valuesRaw
-    val n       = rows
-    var r       = 0
-    var p       = ptr(0)
-    while r < n do
-      val e   = ptr(r + 1)
-      var acc = 0.0
-      while p < e do
-        acc += entries(p) * x(columns(p))
-        p += 1
-      out(r) = acc
-      r += 1
+    kernels.KernelLoops.multiplyInto(rows, cols, rowPtrRaw, colIndicesRaw, valuesRaw, x, out)
 
   def multiply(x: IArray[Double]): IArray[Double] =
     require(x.length == cols, s"expected a vector of length $cols, got ${x.length}")

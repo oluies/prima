@@ -573,16 +573,22 @@ jobs:
         run: |
           set -euo pipefail
           # This step takes 16 to 40 minutes when it works. On about one run in three it never
-          # ends: a few minutes in, two gnatwhy3 processes stop using any CPU and stay that way,
-          # with memory free and no swap in use (measured on a run that then sat idle for 85
-          # minutes). That is a hang in the tools, not a slow proof, so the step gives each
-          # attempt 45 minutes and starts again if one runs out. A second attempt keeps the
-          # results of the units the first one finished. What is proved does not change: the
-          # budget for a proof is still the step count in the project file, and an unproved
-          # check still fails the step at once, without a retry.
+          # ends, and the process tree of such a run shows why: a single alt-ergo, on one
+          # verification condition of Prima.Pdhg, running from the second minute until the job
+          # is cancelled, with everything else finished and waiting on it. Its budget is
+          # `--steps-bound 200000`, which it evidently can spend unbounded time without
+          # reaching; the project sets no time limit, so that a slow runner cannot turn a
+          # proof into a failure. On the runs that work, the same condition is settled in
+          # seconds.
           #
-          # Every five minutes it prints the tools' process tree, so a hang shows which
-          # process is waiting on which.
+          # So each attempt gets 45 minutes and the step starts again if one runs out. A
+          # second attempt keeps the results of what the first one finished: the one measured
+          # took 26 seconds. What is proved does not change. The budget for a proof is still
+          # the step count in the project file, and an unproved check still fails the step at
+          # once, without a retry.
+          #
+          # Every five minutes it prints the tools' process tree, which is what named the
+          # prover above and will name the next one.
           (
             while sleep 300; do
               echo "::group::proof still running at $(date -u +%H:%M:%S)"
@@ -607,7 +613,7 @@ jobs:
             if [ "$status" -ne 124 ] && [ "$status" -ne 137 ]; then
               exit "$status"
             fi
-            echo "::warning::gnatprove attempt $attempt made no progress and was stopped after 45 minutes"
+            echo "::warning::gnatprove attempt $attempt was stopped after 45 minutes with a prover still running"
             pkill -KILL -f 'gnatwhy3|why3server|gnat2why' || true
           done
           kill "$sampler" 2>/dev/null || true

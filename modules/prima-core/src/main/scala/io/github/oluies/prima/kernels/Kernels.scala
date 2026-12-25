@@ -91,6 +91,35 @@ trait Kernels extends AutoCloseable:
     */
   def squaredNorm(x: Vec): Double
 
+  /** The three reductions the step-size rule takes each iteration, in one pass:
+    * `out(0) := squaredNorm(x)`, `out(1) := squaredNorm(y)` and
+    * `out(2) := dot(y, z)`, for the primal movement `x` and the dual movement
+    * `y` with `z = K dx`. `x` may be longer or shorter than `y`; `y` and `z`
+    * are one length.
+    *
+    * Each result is exactly what the separate kernel returns, bit for bit: the
+    * sums are independent, each has its own accumulator, and each adds its
+    * terms in the order the separate kernel does. Only the loop is shared, over
+    * the indices the vectors have in common, and the longer side finishes alone.
+    *
+    * That is the whole reason it exists. A strict left-to-right sum is one
+    * dependency chain -- every addition waits for the one before it -- so a
+    * reduction costs the latency of a floating-point add per element however
+    * wide the machine is, and no compiler may reorder it. Chains do not wait
+    * for each other, so run in one loop the three take about the time of the
+    * longest.
+    *
+    * On TIMES demo12 after presolve (4,469 columns, 2,825 rows; 30,000
+    * iterations; the best CPU time of six solves in one JVM, three runs of each
+    * build, on an Apple M5 Pro) a solve took 1.65 s with three separate sums,
+    * 1.57 s with the two over `y` in one loop and 1.52 s with all three, 8% in
+    * all. `Pdhg.step` is the caller.
+    *
+    * `out` needs three elements and is written, not returned, so the inner
+    * loop allocates nothing on any backend.
+    */
+  def squaredNormsAndDot(x: Vec, y: Vec, z: Vec, out: Array[Double]): Unit
+
   // -- fused PDHG steps -----------------------------------------------------
 
   /** The primal half-step, projected onto the variable box:

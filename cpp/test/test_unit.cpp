@@ -9,6 +9,7 @@
 
 #include "catch.hpp"
 #include "fixtures.hpp"
+#include "kernels.hpp"
 
 using prima_test::Bits;
 
@@ -693,4 +694,132 @@ TEST_CASE("only presolve makes a PresolveResult", "[presolve]") {
 	// A result presolve made is still an ordinary value.
 	CHECK(std::is_copy_constructible<prima::PresolveResult>::value);
 	CHECK(std::is_move_constructible<prima::PresolveResult>::value);
+}
+
+namespace {
+//! A deterministic sequence spread over several magnitudes and both signs, as the Rust
+//! kernel tests generate theirs.
+std::vector<double> MixedValues(std::size_t n, std::uint64_t seed) {
+	std::vector<double> out;
+	out.reserve(n);
+	std::uint64_t state = seed;
+	for (std::size_t i = 0U; i < n; i++) {
+		state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+		const double u = static_cast<double>(state >> 11U) / 9007199254740992.0;
+		out.push_back((u - 0.5) * std::pow(10.0, static_cast<double>(state % 7U) - 3.0));
+	}
+	return out;
+}
+} // namespace
+
+TEST_CASE("the fused reduction is the three separate ones to the bit", "[kernels]") {
+	// Mixed signs and magnitudes, so a sum added in any other order, or one accumulator fed
+	// another's terms, shows in the last bits; with x shorter than, as long as and longer than
+	// y, and either side empty.
+	const std::vector<std::size_t> lengths = {0U, 1U, 2U, 3U, 7U, 8U, 9U, 64U, 1000U, 1001U};
+	for (const std::size_t nx : lengths) {
+		for (const std::size_t ny : lengths) {
+			const std::vector<double> x = MixedValues(nx, 7U + nx);
+			const std::vector<double> y = MixedValues(ny, 31U + ny);
+			const std::vector<double> z = MixedValues(ny, 53U + ny);
+			const prima::kernels::NormsAndDot sums = prima::kernels::SquaredNormsAndDot(x, y, z);
+			CAPTURE(nx, ny);
+			CHECK(Bits(sums.x_squared_norm) == Bits(prima::kernels::SquaredNorm(x)));
+			CHECK(Bits(sums.y_squared_norm) == Bits(prima::kernels::SquaredNorm(y)));
+			CHECK(Bits(sums.y_dot_z) == Bits(prima::kernels::Dot(y, z)));
+		}
+	}
+	// And not vacuously: here the three sums differ from one another, and a norm from the same
+	// terms added in reverse, so the comparisons above can fail.
+	const std::vector<double> x = MixedValues(1000U, 1007U);
+	const std::vector<double> y = MixedValues(1001U, 1032U);
+	const std::vector<double> z = MixedValues(1001U, 1054U);
+	const prima::kernels::NormsAndDot sums = prima::kernels::SquaredNormsAndDot(x, y, z);
+	CHECK(Bits(sums.x_squared_norm) != Bits(sums.y_squared_norm));
+	CHECK(Bits(sums.y_squared_norm) != Bits(sums.y_dot_z));
+	double reversed = 0.0;
+	for (std::size_t i = x.size(); i > 0U; i--) {
+		reversed += x[i - 1U] * x[i - 1U];
+	}
+	CHECK(Bits(sums.x_squared_norm) != Bits(reversed));
+}
+
+// The certificate tests with the matrix's norms supplied, as the solver calls them. The
+// functions that compute the norms themselves call these, so comparing the two would compare
+// a call with itself; these assert what the answers have to be.
+
+TEST_CASE("the supplied norms are the ones the shortfall is scaled by", "[certificates]") {
+	// x in [0, inf) with the row 3x >= 1, which is feasible. y = 1 has value 1 and a reduced
+	// cost of -3 against an infinite upper bound: a shortfall of 3 over the column's norm of 3.
+	prima::LpBuilder primal(1U);
+	REQUIRE(primal.Bounds(0U, 0.0, INF).IsOk());
+	REQUIRE(primal.GreaterThan({{0U, 3.0}}, 1.0).IsOk());
+	const auto p = primal.Build();
+	REQUIRE(p.HasValue());
+	const prima::LpProblem &feasible = p.Value().problem;
+	REQUIRE(feasible.constraint_matrix.ColumnNorms() == std::vector<double> {3.0});
+	const std::vector<double> one = {1.0};
+	CHECK(prima::PrimalInfeasibilityWith(feasible, one, nullptr, {3.0}) == std::optional<double>(1.0));
+	// Twice the norm halves it: the argument is what scales, not something recomputed.
+	CHECK(prima::PrimalInfeasibilityWith(feasible, one, nullptr, {6.0}) == std::optional<double>(0.5));
+	// The plain form computes the norm itself and so gives the first answer.
+	CHECK(prima::PrimalInfeasibility(feasible, one, nullptr) == std::optional<double>(1.0));
+
+	// min -x over x free, with the row -3x >= 1. d = 1 has c.d = -1 < 0 and (Kd) = -3 on a >=
+	// row: a violation of 3 over the row's norm of 3.
+	prima::LpBuilder dual(1U);
+	REQUIRE(dual.ObjectiveCoefficient(0U, -1.0).IsOk());
+	REQUIRE(dual.Bounds(0U, -INF, INF).IsOk());
+	REQUIRE(dual.GreaterThan({{0U, -3.0}}, 1.0).IsOk());
+	const auto d = dual.Build();
+	REQUIRE(d.HasValue());
+	const prima::LpProblem &bounded = d.Value().problem;
+	REQUIRE(bounded.constraint_matrix.RowNorms() == std::vector<double> {3.0});
+	CHECK(prima::DualInfeasibilityWith(bounded, one, nullptr, {3.0}) == std::optional<double>(1.0));
+	CHECK(prima::DualInfeasibilityWith(bounded, one, nullptr, {6.0}) == std::optional<double>(0.5));
+	CHECK(prima::DualInfeasibility(bounded, one, nullptr) == std::optional<double>(1.0));
+
+	// ClassifyWith passes each norm to the test it belongs to. With the true norms neither
+	// direction is a certificate at a tolerance of 0.75; with the column norm doubled the
+	// dual ray's shortfall is 0.5 and it is one, and likewise the primal ray with the row
+	// norm doubled.
+	CHECK_FALSE(prima::ClassifyWith(feasible, one, one, 0.75, nullptr, nullptr, {3.0}, {3.0}).has_value());
+	CHECK(prima::ClassifyWith(feasible, one, one, 0.75, nullptr, nullptr, {6.0}, {3.0}) ==
+	      std::optional<prima::SolveStatus>(prima::SolveStatus::PRIMAL_INFEASIBLE));
+	CHECK_FALSE(prima::ClassifyWith(bounded, one, {-1.0}, 0.75, nullptr, nullptr, {3.0}, {3.0}).has_value());
+	CHECK(prima::ClassifyWith(bounded, one, {-1.0}, 0.75, nullptr, nullptr, {3.0}, {6.0}) ==
+	      std::optional<prima::SolveStatus>(prima::SolveStatus::DUAL_INFEASIBLE));
+}
+
+TEST_CASE("supplied norms certify what is infeasible or unbounded and nothing else", "[certificates]") {
+	const double tol = prima_test::FixtureParams().infeasibility_tolerance;
+	std::size_t seen = 0U;
+	for (const auto &f : prima_test::LpFixtures()) {
+		std::optional<prima::SolveStatus> expected;
+		if (f.first == "infeasible") {
+			expected = prima::SolveStatus::PRIMAL_INFEASIBLE;
+		} else if (f.first == "unbounded") {
+			expected = prima::SolveStatus::DUAL_INFEASIBLE;
+		} else if (f.first != "product-mix") {
+			continue;
+		}
+		seen += 1U;
+		CAPTURE(f.first);
+		const prima::LpProblem p = prima_test::Problem(f.second);
+		const auto s = prima::Solve(p, prima_test::FixtureParams());
+		REQUIRE(s.HasValue());
+		CHECK(s.Value().status == (expected.has_value() ? *expected : prima::SolveStatus::OPTIMAL));
+		const std::vector<double> columns = p.constraint_matrix.ColumnNorms();
+		const std::vector<double> rows = p.constraint_matrix.RowNorms();
+		CHECK(prima::ClassifyWith(p, s.Value().primal, s.Value().dual, tol, nullptr, nullptr, columns, rows) ==
+		      expected);
+		// The plain form and the form given the problem's own norms are the same computation.
+		const auto plain = prima::PrimalInfeasibility(p, s.Value().dual, nullptr);
+		const auto with = prima::PrimalInfeasibilityWith(p, s.Value().dual, nullptr, columns);
+		REQUIRE(plain.has_value() == with.has_value());
+		if (plain.has_value()) {
+			CHECK(Bits(*plain) == Bits(*with));
+		}
+	}
+	CHECK(seen == 3U);
 }

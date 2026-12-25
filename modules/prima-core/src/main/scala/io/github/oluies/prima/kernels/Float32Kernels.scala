@@ -114,6 +114,38 @@ final class Float32Kernels extends Kernels:
       i += 1
     s.toDouble
 
+  def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
+    // `squaredNorm` and `dot` above, each in its own single-precision
+    // accumulator and its own order, sharing only the loop.
+    val nx     = x.length
+    val ny     = y.length
+    val common = math.min(nx, ny)
+    var xx     = 0.0f
+    var yy     = 0.0f
+    var yz     = 0.0f
+    var i      = 0
+    while i < common do
+      val a = x(i).toFloat
+      val b = y(i).toFloat
+      xx = (xx + (a * a)).toFloat
+      yy = (yy + (b * b)).toFloat
+      yz = (yz + (b * z(i).toFloat)).toFloat
+      i += 1
+    var j = common
+    while j < nx do
+      val a = x(j).toFloat
+      xx = (xx + (a * a)).toFloat
+      j += 1
+    j = common
+    while j < ny do
+      val b = y(j).toFloat
+      yy = (yy + (b * b)).toFloat
+      yz = (yz + (b * z(j).toFloat)).toFloat
+      j += 1
+    out(0) = xx.toDouble
+    out(1) = yy.toDouble
+    out(2) = yz.toDouble
+
   def primalStep(
       x: Array[Double],
       ktY: Array[Double],

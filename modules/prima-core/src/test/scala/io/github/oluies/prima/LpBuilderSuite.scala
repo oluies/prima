@@ -203,3 +203,162 @@ class LpBuilderSuite extends munit.FunSuite:
     assertEqualsDouble(problem.objective(appended), -4.0, 1e-12)
   }
 
+
+  // The builder keeps its rows in primitive arrays and lays the matrix out without a tuple
+  // per entry. What it builds must be what the tuple version built, so that version is kept
+  // here, as it was, to hold it to: every array and every row expansion, on rows written in
+  // any column order with repeated columns, cancellations, zeros and every kind of bound.
+
+  private def bits(values: IArray[Double]): List[Long] =
+    values.toList.map(java.lang.Double.doubleToRawLongBits)
+
+  /** `LpBuilder.build` as it was before the rows moved into primitive arrays. */
+  private def referenceBuild(
+      columns: Int,
+      rows: Seq[(Seq[(Int, Double)], Double, Double)],
+  ): (SparseMatrix, List[Double], Int, List[RowExpansion]) =
+    val indexed        = rows.zipWithIndex
+    val equalityRows   = indexed.filter { case ((_, lo, hi), _) => lo == hi }
+    val inequalityRows = indexed.filter { case ((_, lo, hi), _) => lo != hi }
+    val entries        = scala.collection.mutable.ArrayBuffer.empty[(Int, Int, Double)]
+    val rhs            = scala.collection.mutable.ArrayBuffer.empty[Double]
+    val expansions     = new Array[RowExpansion](rows.length)
+
+    def emit(coefficients: Seq[(Int, Double)], sign: Double, value: Double): Int =
+      val r = rhs.length
+      coefficients.foreach { (v, a) => entries += ((r, v, sign * a)) }
+      rhs += sign * value
+      r
+
+    equalityRows.foreach { case ((coefficients, lo, _), original) =>
+      expansions(original) = RowExpansion.Direct(emit(coefficients, 1.0, lo))
+    }
+    val numEqualities = rhs.length
+    inequalityRows.foreach { case ((coefficients, lo, hi), original) =>
+      val hasLo = !lo.isNegInfinity
+      val hasHi = !hi.isPosInfinity
+      expansions(original) =
+        if hasLo && hasHi then RowExpansion.Range(emit(coefficients, 1.0, lo), emit(coefficients, -1.0, hi))
+        else if hasLo then RowExpansion.Direct(emit(coefficients, 1.0, lo))
+        else RowExpansion.Negated(emit(coefficients, -1.0, hi))
+    }
+    (SparseMatrix.fromTriplets(rhs.length, columns, entries), rhs.toList, numEqualities, expansions.toList)
+
+  private def assertBuildsTheReference(
+      columns: Int,
+      rows: Seq[(Seq[(Int, Double)], Double, Double)],
+      hint: String,
+  ): Unit =
+    val b = LpProblem.builder(columns)
+    rows.foreach((coefficients, lo, hi) => b.constraint(coefficients, lo, hi))
+    val (problem, translation)                    = b.build()
+    val (matrix, rhs, numEqualities, expansions) = referenceBuild(columns, rows)
+    val built                                     = problem.constraintMatrix
+    assertEquals(built.rows, matrix.rows, s"$hint: rows")
+    assertEquals(built.cols, matrix.cols, s"$hint: columns")
+    assertEquals(built.rowPtr.toList, matrix.rowPtr.toList, s"$hint: row pointers")
+    assertEquals(built.colIndices.toList, matrix.colIndices.toList, s"$hint: column indices")
+    assertEquals(bits(built.values), bits(matrix.values), s"$hint: values, to the bit")
+    assertEquals(bits(problem.rhs), rhs.map(java.lang.Double.doubleToRawLongBits), s"$hint: right-hand side")
+    assertEquals(problem.numEqualities, numEqualities, s"$hint: equalities")
+    assertEquals(translation.numOriginalRows, rows.length, s"$hint: original rows")
+    assertEquals(rows.indices.map(translation.expansionOf).toList, expansions, s"$hint: row expansions")
+
+  test("the builder lays out what the tuple version did: hand-written rows of every kind") {
+    val inf = Double.PositiveInfinity
+    assertBuildsTheReference(
+      4,
+      Seq(
+        // A range row out of column order, with a repeated column that does not associate.
+        (Seq(3 -> 0.1, 0 -> 5.0, 3 -> 0.2, 3 -> 0.3), -1.0, 2.0),
+        // An equality after an inequality: it moves to the front.
+        (Seq(1 -> 1.0, 0 -> -1.0), 4.0, 4.0),
+        // `<=`, negated; with a pair that cancels and an explicit zero, both dropped.
+        (Seq(2 -> 1.5, 2 -> -1.5, 1 -> 0.0, 3 -> 2.0), -inf, 9.0),
+        // `>=`.
+        (Seq(0 -> 1.0), 0.5, inf),
+        // A row with no coefficients at all keeps its place and its right-hand side.
+        (Seq.empty, 0.0, 1.0),
+        (Seq.empty, 3.0, 3.0),
+      ),
+      "hand-written",
+    )
+  }
+
+  test("the builder lays out what the tuple version did: generated rows") {
+    val random = new scala.util.Random(38L)
+    (0 until 150).foreach { trial =>
+      val columns = 1 + random.nextInt(10)
+      val rows = Seq.fill(random.nextInt(12)) {
+        val coefficients = Seq.fill(random.nextInt(2 * columns + 1)) {
+          val value = random.nextInt(6) match
+            case 0 => 0.0
+            case 1 => 0.1
+            case 2 => -0.1
+            case 3 => 1e16
+            case 4 => -1e16
+            case _ => random.nextDouble() - 0.5
+          random.nextInt(columns) -> value
+        }
+        val lo = random.nextDouble() - 0.5
+        random.nextInt(4) match
+          case 0 => (coefficients, lo, lo)
+          case 1 => (coefficients, lo, lo + random.nextDouble())
+          case 2 => (coefficients, lo, Double.PositiveInfinity)
+          case _ => (coefficients, Double.NegativeInfinity, lo)
+      }
+      assertBuildsTheReference(columns, rows, s"trial $trial")
+    }
+  }
+
+  test("enough rows and entries to grow the builder's arrays several times over") {
+    // 16 rows and 64 entries are where the row arrays start; this passes both many times.
+    val columns = 7
+    val rows = (0 until 500).map { r =>
+      val coefficients = (0 until (r % 9)).map(k => ((r + 3 * k) % columns) -> (1.0 + r * 0.5 - k))
+      if r % 5 == 0 then (coefficients, r.toDouble, r.toDouble) else (coefficients, -1.0 - r, r.toDouble)
+    }
+    assertBuildsTheReference(columns, rows, "500 rows")
+  }
+
+  test("a row refused for one of its indices leaves the builder as it was") {
+    val b = LpProblem.builder(2)
+    b.greaterThan(Seq(0 -> 1.0), 1.0)
+    // The first two coefficients are fine and the third is not: nothing of the row may stay.
+    intercept[IllegalArgumentException](b.greaterThan(Seq(0 -> 4.0, 1 -> 5.0, 2 -> 6.0), 0.0))
+    assertEquals(b.rowCount, 1)
+    b.lessThan(Seq(1 -> 2.0), 3.0)
+    val (problem, translation) = b.build()
+    assertEquals(translation.numOriginalRows, 2)
+    assertEquals(problem.constraintMatrix.toDense.map(_.toList).toList, List(List(1.0, 0.0), List(0.0, -2.0)))
+    assertEquals(problem.rhs.toList, List(1.0, -3.0))
+  }
+
+  test("build can be called again, and lays out arrays of its own each time") {
+    val b = LpProblem.builder(2)
+    b.constraint(Seq(0 -> 1.0, 1 -> 2.0), 1.0, 4.0)
+    b.equalityConstraint(Seq(1 -> 2.0, 0 -> 1.0), 2.0)
+
+    val (first, _)  = b.build()
+    val (second, _) = b.build()
+    val expected    = List(List(1.0, 2.0), List(1.0, 2.0), List(-1.0, -2.0))
+    assertEquals(first.constraintMatrix.toDense.map(_.toList).toList, expected)
+    // `build` hands its arrays to the matrix, which sorts them in place, so a second build
+    // must start from the rows as they were added and not from what the first left behind.
+    assertEquals(second.constraintMatrix.toDense.map(_.toList).toList, expected)
+    assert(first.constraintMatrix.valuesRaw ne second.constraintMatrix.valuesRaw)
+    assertEquals(first.rhs.toList, second.rhs.toList)
+
+    // And a row added after a build joins the next one.
+    b.lessThan(Seq(0 -> 3.0), 6.0)
+    val (third, _) = b.build()
+    assertEquals(third.constraintMatrix.toDense.map(_.toList).toList, expected :+ List(-3.0, 0.0))
+  }
+
+  test("a coefficient that is not finite is refused at build, naming its standard-form row") {
+    val b = LpProblem.builder(2)
+    b.greaterThan(Seq(0 -> 1.0), 1.0)
+    b.equalityConstraint(Seq(1 -> Double.NaN), 2.0)
+    // The equality is standard-form row 0, whichever order the rows were added in.
+    interceptMessage[IllegalArgumentException]("requirement failed: entry at (0, 1) is not finite: NaN")(b.build())
+  }

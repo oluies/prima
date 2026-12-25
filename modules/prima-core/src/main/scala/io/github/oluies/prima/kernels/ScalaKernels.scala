@@ -75,6 +75,39 @@ final class ScalaKernels extends Kernels:
       i += 1
     s
 
+  def squaredNormsAndDot(x: Array[Double], y: Array[Double], z: Array[Double], out: Array[Double]): Unit =
+    // Three accumulators, each fed in index order: `xx` is `squaredNorm(x)`,
+    // `yy` is `squaredNorm(y)` and `yz` is `dot(y, z)`, to the bit. They are
+    // separate dependency chains, so the processor overlaps them.
+    val nx     = x.length
+    val ny     = y.length
+    val common = math.min(nx, ny)
+    var xx     = 0.0
+    var yy     = 0.0
+    var yz     = 0.0
+    var i      = 0
+    while i < common do
+      val a = x(i)
+      val b = y(i)
+      xx += a * a
+      yy += b * b
+      yz += b * z(i)
+      i += 1
+    // One of these two loops has nothing left to do.
+    var j = common
+    while j < nx do
+      xx += x(j) * x(j)
+      j += 1
+    j = common
+    while j < ny do
+      val b = y(j)
+      yy += b * b
+      yz += b * z(j)
+      j += 1
+    out(0) = xx
+    out(1) = yy
+    out(2) = yz
+
   def primalStep(
       x: Array[Double],
       ktY: Array[Double],

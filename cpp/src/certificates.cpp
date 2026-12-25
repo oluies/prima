@@ -54,6 +54,11 @@ double ScaledByRow(double v, double row_norm) {
 
 std::optional<double> PrimalInfeasibility(const LpProblem &problem, const std::vector<double> &y,
                                           const std::vector<double> *aty) {
+	return PrimalInfeasibilityWith(problem, y, aty, problem.constraint_matrix.ColumnNorms());
+}
+
+std::optional<double> PrimalInfeasibilityWith(const LpProblem &problem, const std::vector<double> &y,
+                                              const std::vector<double> *aty, const std::vector<double> &column_norms) {
 	const std::size_t m = problem.NumConstraints();
 	const std::size_t n = problem.NumVariables();
 	const double norm_sq = SquaredSum(y);
@@ -71,7 +76,6 @@ std::optional<double> PrimalInfeasibility(const LpProblem &problem, const std::v
 	for (std::size_t i = 0U; i < m; i++) {
 		value += problem.rhs[i] * y[i];
 	}
-	const std::vector<double> column_norms = problem.constraint_matrix.ColumnNorms();
 	double residual_sq = 0.0;
 	for (std::size_t i = 0U; i < n; i++) {
 		const double reduced = -kty[i];
@@ -113,6 +117,11 @@ std::optional<double> PrimalInfeasibility(const LpProblem &problem, const std::v
 
 std::optional<double> DualInfeasibility(const LpProblem &problem, const std::vector<double> &d,
                                         const std::vector<double> *kd) {
+	return DualInfeasibilityWith(problem, d, kd, problem.constraint_matrix.RowNorms());
+}
+
+std::optional<double> DualInfeasibilityWith(const LpProblem &problem, const std::vector<double> &d,
+                                            const std::vector<double> *kd, const std::vector<double> &row_norms) {
 	const std::size_t m = problem.NumConstraints();
 	const std::size_t n = problem.NumVariables();
 	const std::size_t n_eq = problem.num_equalities;
@@ -134,7 +143,6 @@ std::optional<double> DualInfeasibility(const LpProblem &problem, const std::vec
 		computed = problem.constraint_matrix.Multiply(d);
 	}
 	const std::vector<double> &kx = (kd == nullptr) ? computed : *kd;
-	const std::vector<double> row_norms = problem.constraint_matrix.RowNorms();
 	double row_sq = 0.0;
 	for (std::size_t i = 0U; i < m; i++) {
 		const double v = kx[i];
@@ -157,11 +165,19 @@ std::optional<double> DualInfeasibility(const LpProblem &problem, const std::vec
 std::optional<SolveStatus> Classify(const LpProblem &problem, const std::vector<double> &x,
                                     const std::vector<double> &y, double tolerance, const std::vector<double> *kx,
                                     const std::vector<double> *kty) {
-	const std::optional<double> primal = PrimalInfeasibility(problem, y, kty);
+	return ClassifyWith(problem, x, y, tolerance, kx, kty, problem.constraint_matrix.ColumnNorms(),
+	                    problem.constraint_matrix.RowNorms());
+}
+
+std::optional<SolveStatus> ClassifyWith(const LpProblem &problem, const std::vector<double> &x,
+                                        const std::vector<double> &y, double tolerance, const std::vector<double> *kx,
+                                        const std::vector<double> *kty, const std::vector<double> &column_norms,
+                                        const std::vector<double> &row_norms) {
+	const std::optional<double> primal = PrimalInfeasibilityWith(problem, y, kty, column_norms);
 	if (primal.has_value() && (*primal <= tolerance)) {
 		return SolveStatus::PRIMAL_INFEASIBLE;
 	}
-	const std::optional<double> dual = DualInfeasibility(problem, x, kx);
+	const std::optional<double> dual = DualInfeasibilityWith(problem, x, kx, row_norms);
 	if (dual.has_value() && (*dual <= tolerance)) {
 		return SolveStatus::DUAL_INFEASIBLE;
 	}

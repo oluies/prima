@@ -6,6 +6,8 @@ target_link_libraries(run PRIVATE prima ZLIB::ZLIB)
 target_include_directories(
   run SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/catch
                      ${PROJECT_SOURCE_DIR}/third_party/nlohmann)
+# The library's internal headers, for the unit tests of what has no public face: the kernels.
+target_include_directories(run PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_options(run PRIVATE ${PRIMA_WARNINGS})
 # GCC 15 with ASan and UBSan reports -Wmaybe-uninitialized inside libstdc++'s <regex>
 # (std::function in the NFA states), reached through Catch2's header, and -Werror makes it

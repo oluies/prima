@@ -453,6 +453,16 @@ final class CyfraKernels extends Kernels:
 
   def squaredNorm(x: Vec): Double = reduce(x, x)
 
+  /** Three dispatches, as before. Fusing them on the host buys nothing here: a
+    * reduction's cost on the device is the dispatch and the read back, not a
+    * dependency chain, and one program computing all three sums would be
+    * another shader to keep correct for no measured gain.
+    */
+  def squaredNormsAndDot(x: Vec, y: Vec, z: Vec, out: Array[Double]): Unit =
+    out(0) = reduce(x, x)
+    out(1) = reduce(y, y)
+    out(2) = reduce(y, z)
+
   // -- fused PDHG steps -----------------------------------------------------
 
   def primalStep(

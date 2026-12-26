@@ -74,19 +74,8 @@ pub fn Matrix.from_triplets(rows: u64, cols: u64, entries: [Triplet]) -> Matrix 
 pub fn Matrix.nnz(a: Matrix) -> u64 { a.values.len() }
 
 /// `out := a x`, each row summed in column order.
-pub fn Matrix.multiply_into(a: Matrix, x: [f64], mut out: Vec<f64>) {
-    let columns: [u64] = a.col_indices
-    let values: [f64] = a.values
-    let p = a.row_ptr[0]
-    for r in 0..a.rows {
-        let end = a.row_ptr[r + 1]
-        let s: f64 = 0.0
-        while p < end {
-            s = s + values[p] * x[columns[p]]
-            p = p + 1
-        }
-        out[r] = s
-    }
+pub fn Matrix.multiply_into(a: Matrix, x: [f64], mut out: [f64]) {
+    prima.kernels.multiply(a.row_ptr, a.col_indices, a.values, x, mut out)
 }
 
 pub fn Matrix.multiply(a: Matrix, x: [f64]) -> Vec<f64> {

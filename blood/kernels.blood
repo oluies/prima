@@ -1,0 +1,119 @@
+/// The loops a solve spends its time in, over slices.
+///
+/// Each cuts its arguments to one length first. That is where a wrong length traps, and it lets
+/// the compiler drop the bounds check on every element, without which it does not vectorise. For
+/// the same reason the updates, which it can vectorise, are apart from the sums, which add in
+/// index order and which it must not.
+namespace prima.kernels
+
+/// `out := a x` for the matrix with these rows, each summed in column order. A row's entries are
+/// cut out once, which leaves one bounds check an entry: the one on `x`.
+///
+/// This is about half of a solve, and on Apple silicon its speed depends on where the inner loop
+/// lands: 1.27 s a solve of demo12 or 1.55 s, for the same instructions, the slow one when the
+/// loop starts on the last instruction of a 16-byte block. Out of line, the function starts on
+/// a 64-byte boundary, so the place is this code's own and not its neighbours'. Written with the
+/// first pointer read through a slice of the ends, it is the slow one. A change here, or of
+/// compiler, is worth timing with `bench/run.py`.
+@inline(never) pub fn multiply(row_ptr: [u64], col_indices: [u64], values: [f64], x: [f64], mut out: [f64]) {
+    let start = row_ptr[0]
+    for r in 0..out.len() {
+        let end = row_ptr[r + 1]
+        let columns = col_indices[start..end]
+        let entries = values[start..end]
+        let s: f64 = 0.0
+        for k in 0..columns.len() { s = s + entries[k] * x[columns[k]] }
+        out[r] = s
+        start = end
+    }
+}
+
+/// `out := alpha x + beta y`
+pub fn axpby(alpha: f64, x: [f64], beta: f64, y: [f64], mut out: [f64]) {
+    let n = out.len()
+    let a = x[0..n]
+    let b = y[0..n]
+    for i in 0..n { out[i] = alpha * a[i] + beta * b[i] }
+}
+
+/// `out := alpha x + beta out`
+pub fn axpby_into(alpha: f64, x: [f64], beta: f64, mut out: [f64]) {
+    let n = out.len()
+    let a = x[0..n]
+    for i in 0..n { out[i] = alpha * a[i] + beta * out[i] }
+}
+
+/// `out := x`
+pub fn copy(x: [f64], mut out: [f64]) {
+    let n = out.len()
+    let a = x[0..n]
+    for i in 0..n { out[i] = a[i] }
+}
+
+pub fn fill(value: f64, mut out: [f64]) { for i in 0..out.len() { out[i] = value } }
+
+/// `x . x`
+pub fn squared_norm(x: [f64]) -> f64 {
+    let s: f64 = 0.0
+    for v in x { s = s + v * v }
+    s
+}
+
+/// `(x . x, y . y, y . z)`, each summed in index order. In one pass, because each sum waits on
+/// its last addition, and three that do not wait on one another overlap.
+pub fn squared_norms_and_dot(x: [f64], y: [f64], z: [f64]) -> (f64, f64, f64) {
+    let n = x.len()
+    let m = y.len()
+    let c = z[0..m]
+    let common = if n <= m { n } else { m }
+    let a = x[0..common]
+    let b = y[0..common]
+    let d = c[0..common]
+    let xx: f64 = 0.0
+    let yy: f64 = 0.0
+    let yz: f64 = 0.0
+    for i in 0..common {
+        xx = xx + a[i] * a[i]
+        yy = yy + b[i] * b[i]
+        yz = yz + b[i] * d[i]
+    }
+    // One of these two has nothing left to do.
+    for i in common..n { xx = xx + x[i] * x[i] }
+    for i in common..m {
+        yy = yy + y[i] * y[i]
+        yz = yz + y[i] * c[i]
+    }
+    (xx, yy, yz)
+}
+
+/// `out := x - tau (cost - kty)`, clamped into the box. Two comparisons, so that an infinite
+/// bound passes an infinite candidate through. Both bounds are read before either is compared:
+/// a read inside a branch keeps the loop from being vectorised.
+pub fn primal_step(x: [f64], kty: [f64], cost: [f64], lower: [f64], upper: [f64], tau: f64, mut out: [f64]) {
+    let n = out.len()
+    let a = x[0..n]
+    let k = kty[0..n]
+    let c = cost[0..n]
+    let l = lower[0..n]
+    let u = upper[0..n]
+    for i in 0..n {
+        let step = a[i] - tau * (c[i] - k[i])
+        let lo = l[i]
+        let hi = u[i]
+        let capped = if step > hi { hi } else { step }
+        out[i] = if step < lo { lo } else { capped }
+    }
+}
+
+/// `out := y + sigma (rhs - kx)`, kept non-negative after the first `equalities` rows.
+pub fn dual_step(y: [f64], kx: [f64], rhs: [f64], sigma: f64, equalities: u64, mut out: [f64]) {
+    let m = out.len()
+    let a = y[0..m]
+    let k = kx[0..m]
+    let q = rhs[0..m]
+    for i in 0..equalities { out[i] = a[i] + sigma * (q[i] - k[i]) }
+    for i in equalities..m {
+        let step = a[i] + sigma * (q[i] - k[i])
+        out[i] = if step > 0.0 { step } else { 0.0 }
+    }
+}

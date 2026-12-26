@@ -59,6 +59,9 @@ struct Solver {
     y_next: Vec<f64>
     x_bar: Vec<f64>
     kx_bar: Vec<f64>
+    dx: Vec<f64>
+    dy: Vec<f64>
+    kdx: Vec<f64>
     sum_x: Vec<f64>
     sum_y: Vec<f64>
     sum_kx: Vec<f64>
@@ -86,13 +89,6 @@ struct Solver {
 
 fn zeros(n: u64) -> Vec<f64> { Vec.filled<f64>(n, 0.0) }
 
-fn assign(mut to: Vec<f64>, from_: [f64]) { for i in 0..from_.len() { to[i] = from_[i] } }
-
-/// `out := alpha x + beta out`
-fn axpby_into(alpha: f64, x: [f64], beta: f64, mut out: Vec<f64>) {
-    for i in 0..x.len() { out[i] = alpha * x[i] + beta * out[i] }
-}
-
 fn Solver.new(p: Problem, params: Params) -> Solver {
     let n = p.num_variables()
     let m = p.num_constraints()
@@ -116,6 +112,7 @@ fn Solver.new(p: Problem, params: Params) -> Solver {
         x, kx, kty
         y: zeros(m), y_restart: zeros(m)
         x_next: zeros(n), y_next: zeros(m), x_bar: zeros(n), kx_bar: zeros(m)
+        dx: zeros(n), dy: zeros(m), kdx: zeros(m)
         sum_x: zeros(n), sum_y: zeros(m), sum_kx: zeros(m), sum_kty: zeros(n)
         host_x: zeros(n), host_y: zeros(m), host_kx: zeros(m), host_kty: zeros(n)
         rhs_norm: norm2(p.rhs)
@@ -176,30 +173,17 @@ fn Solver.step(mut s: Solver) -> f64 {
         trials = trials + 1
         let tau = s.step_size / s.weight
         let sigma = s.step_size * s.weight
-        let dx_sq: f64 = 0.0
-        for i in 0..s.n {
-            let step = s.x[i] - tau * (s.scaled.problem.objective[i] - s.kty[i])
-            let l = s.scaled.problem.lower[i]
-            let u = s.scaled.problem.upper[i]
-            let next = if step < l { l } else if step > u { u } else { step }
-            s.x_next[i] = next
-            s.x_bar[i] = 2.0 * next + -1.0 * s.x[i]
-            let dx = 1.0 * next + -1.0 * s.x[i]
-            dx_sq = dx_sq + dx * dx
-        }
+        prima.kernels.primal_step(s.x, s.kty, s.scaled.problem.objective, s.scaled.problem.lower,
+            s.scaled.problem.upper, tau, mut s.x_next)
+        // Extrapolate the primal before the dual sees it.
+        prima.kernels.axpby(2.0, s.x_next, -1.0, s.x, mut s.x_bar)
         s.scaled.problem.matrix.multiply_into(s.x_bar, mut s.kx_bar)
-        let dy_sq: f64 = 0.0
-        let dy_kdx: f64 = 0.0
-        for r in 0..s.m {
-            let step = s.y[r] + sigma * (s.scaled.problem.rhs[r] - s.kx_bar[r])
-            let next = if r < s.scaled.problem.num_equalities || step > 0.0 { step } else { 0.0 }
-            s.y_next[r] = next
-            let dy = 1.0 * next + -1.0 * s.y[r]
-            // K dx from the extrapolation, without another sparse product.
-            let kdx = 0.5 * s.kx_bar[r] + -0.5 * s.kx[r]
-            dy_sq = dy_sq + dy * dy
-            dy_kdx = dy_kdx + dy * kdx
-        }
+        prima.kernels.dual_step(s.y, s.kx_bar, s.scaled.problem.rhs, sigma, s.scaled.problem.num_equalities, mut s.y_next)
+        prima.kernels.axpby(1.0, s.x_next, -1.0, s.x, mut s.dx)
+        prima.kernels.axpby(1.0, s.y_next, -1.0, s.y, mut s.dy)
+        // K dx from the extrapolation, without another sparse product.
+        prima.kernels.axpby(0.5, s.kx_bar, -0.5, s.kx, mut s.kdx)
+        let (dx_sq, dy_sq, dy_kdx) = prima.kernels.squared_norms_and_dot(s.dx, s.dy, s.kdx)
         let movement = 0.5 * (s.weight * dx_sq + dy_sq / s.weight)
         if movement == 0.0 { return movement }
         let interaction = dy_kdx.abs()
@@ -210,16 +194,16 @@ fn Solver.step(mut s: Solver) -> f64 {
         let proposed = prima.reproducible.min(by_rule, by_cap)
         let accepted = s.step_size <= limit || trials >= MAX_STEP_TRIALS
         if accepted {
-            axpby_into(0.5, s.kx_bar, 0.5, mut s.kx)
-            assign(mut s.x, s.x_next)
-            assign(mut s.y, s.y_next)
+            prima.kernels.axpby_into(0.5, s.kx_bar, 0.5, mut s.kx)
+            prima.kernels.copy(s.x_next, mut s.x)
+            prima.kernels.copy(s.y_next, mut s.y)
             s.matrix_t.multiply_into(s.y, mut s.kty)
             let w = s.step_size
             s.weight_sum = s.weight_sum + w
-            axpby_into(w, s.x, 1.0, mut s.sum_x)
-            axpby_into(w, s.y, 1.0, mut s.sum_y)
-            axpby_into(w, s.kx, 1.0, mut s.sum_kx)
-            axpby_into(w, s.kty, 1.0, mut s.sum_kty)
+            prima.kernels.axpby_into(w, s.x, 1.0, mut s.sum_x)
+            prima.kernels.axpby_into(w, s.y, 1.0, mut s.sum_y)
+            prima.kernels.axpby_into(w, s.kx, 1.0, mut s.sum_kx)
+            prima.kernels.axpby_into(w, s.kty, 1.0, mut s.sum_kty)
         }
         if proposed.is_finite() && proposed > 0.0 { s.step_size = proposed }
         if accepted { return movement }
@@ -266,35 +250,23 @@ fn Solver.restart(mut s: Solver, p: Problem, params: Params, use_average: bool) 
             s.kx[r] = inv * s.sum_kx[r]
         }
     }
-    let dx_sq: f64 = 0.0
-    for i in 0..s.n {
-        let d = 1.0 * s.x[i] + -1.0 * s.x_restart[i]
-        dx_sq = dx_sq + d * d
-    }
-    let dy_sq: f64 = 0.0
-    for r in 0..s.m {
-        let d = 1.0 * s.y[r] + -1.0 * s.y_restart[r]
-        dy_sq = dy_sq + d * d
-    }
-    let primal_moved = dx_sq.sqrt()
-    let dual_moved = dy_sq.sqrt()
+    prima.kernels.axpby(1.0, s.x, -1.0, s.x_restart, mut s.dx)
+    prima.kernels.axpby(1.0, s.y, -1.0, s.y_restart, mut s.dy)
+    let primal_moved = prima.kernels.squared_norm(s.dx).sqrt()
+    let dual_moved = prima.kernels.squared_norm(s.dy).sqrt()
     if primal_moved > 0.0 && dual_moved > 0.0 {
         let theta = params.weight_smoothing
         let next = prima.reproducible.pow(dual_moved / primal_moved, theta)
             * prima.reproducible.pow(s.weight, 1.0 - theta)
         if next.is_finite() && next > 0.0 { s.weight = next }
     }
-    assign(mut s.x_restart, s.x)
-    assign(mut s.y_restart, s.y)
+    prima.kernels.copy(s.x, mut s.x_restart)
+    prima.kernels.copy(s.y, mut s.y_restart)
     s.weight_sum = 0.0
-    for i in 0..s.n {
-        s.sum_x[i] = 0.0
-        s.sum_kty[i] = 0.0
-    }
-    for r in 0..s.m {
-        s.sum_y[r] = 0.0
-        s.sum_kx[r] = 0.0
-    }
+    prima.kernels.fill(0.0, mut s.sum_x)
+    prima.kernels.fill(0.0, mut s.sum_y)
+    prima.kernels.fill(0.0, mut s.sum_kx)
+    prima.kernels.fill(0.0, mut s.sum_kty)
     s.restarts = s.restarts + 1
     s.last_restart = s.iteration
     s.error_at_restart = s.evaluate(p, false).weighted(s.weight)

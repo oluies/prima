@@ -532,6 +532,39 @@ class PresolveSuite extends munit.FunSuite:
     assertEquals(d.primal.toSeq, Seq(-1.0, 0.0))
   }
 
+  test("a constant past the double range does not hide what the rest of the problem is") {
+    // x fixed at 1e200 with cost 1e200: its share of the objective is not a double. Beside it
+    // u + v >= 2 at costs 1 and 2, and w in no row. The constant used to go into the reduced
+    // problem as an infinity, whose solve then never ended Optimal, and the unbounded case
+    // needs it to.
+    val inf = Double.PositiveInfinity
+    def problem(costOfW: Double, infeasible: Boolean): LpProblem =
+      val b = LpProblem.builder(4)
+      b.bounds(0, 1e200, 1e200).bounds(1, 0.0, inf).bounds(2, 0.0, inf).bounds(3, 0.0, inf)
+      Seq(1e200, 1.0, 2.0, costOfW).zipWithIndex.foreach((c, j) => b.objectiveCoefficient(j, c))
+      b.greaterThan(Seq(1 -> 1.0, 2 -> 1.0), 2.0)
+      if infeasible then b.greaterThan(Seq(1 -> -1.0, 2 -> -1.0), -1.0)
+      b.build()._1
+    def solved(p: LpProblem): LpSolution =
+      val pre = Presolve(p)
+      assert(pre.reduced.objectiveOffset.isFinite, "the reduced problem's constant")
+      pre.solve(params)
+
+    val unbounded = solved(problem(-1.0, infeasible = false))
+    assertEquals(unbounded.status, SolveStatus.DualInfeasible)
+    assertEquals(unbounded.primal.toSeq, Seq(0.0, 0.0, 0.0, 1.0))
+
+    assertEquals(solved(problem(1.0, infeasible = true)).status, SolveStatus.PrimalInfeasible)
+
+    // The point is optimal but its objective is not a number to report, so neither is the
+    // solve a success; the point comes back all the same.
+    val feasible = solved(problem(1.0, infeasible = false))
+    assertEquals(feasible.status, SolveStatus.NumericalError)
+    assertEquals(feasible.objectiveValue, inf)
+    assertEquals(feasible.primal(0), 1e200)
+    assertEqualsDouble(feasible.primal(1), 2.0, 1e-6)
+  }
+
   test("a restored solution carries no step size or primal weight") {
     // x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
     // belong to that problem's scaling, not the original's.

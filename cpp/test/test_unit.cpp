@@ -680,6 +680,50 @@ TEST_CASE("a column removed as unbounded is restored inside its bounds", "[preso
 	CHECK(d.Value().primal == std::vector<double> {-1.0, 0.0});
 }
 
+TEST_CASE("a constant past the double range does not hide what the rest of the problem is", "[presolve]") {
+	// x fixed at 1e200 with cost 1e200: its share of the objective is not a double. Beside it
+	// u + v >= 2 at costs 1 and 2, and w in no row. The constant used to go into the reduced
+	// problem as an infinity, whose solve then never ended OPTIMAL, and the unbounded case
+	// needs it to.
+	const auto solved = [](double cost_of_w, bool infeasible) {
+		prima::LpBuilder b(4U);
+		REQUIRE(b.Bounds(0U, 1e200, 1e200).IsOk());
+		const std::vector<double> costs = {1e200, 1.0, 2.0, cost_of_w};
+		for (std::size_t j = 0U; j < 4U; j++) {
+			REQUIRE(b.ObjectiveCoefficient(j, costs[j]).IsOk());
+			if (j > 0U) {
+				REQUIRE(b.Bounds(j, 0.0, INF).IsOk());
+			}
+		}
+		REQUIRE(b.GreaterThan({{1U, 1.0}, {2U, 1.0}}, 2.0).IsOk());
+		if (infeasible) {
+			REQUIRE(b.GreaterThan({{1U, -1.0}, {2U, -1.0}}, -1.0).IsOk());
+		}
+		const auto built = b.Build();
+		REQUIRE(built.HasValue());
+		const auto pre = prima::Presolve(built.Value().problem);
+		REQUIRE(pre.HasValue());
+		CHECK(std::isfinite(pre.Value().Reduced()->objective_offset));
+		const auto s = pre.Value().Solve(prima_test::FixtureParams(), nullptr);
+		REQUIRE(s.HasValue());
+		return s.Value();
+	};
+
+	const prima::LpSolution unbounded = solved(-1.0, false);
+	CHECK(unbounded.status == prima::SolveStatus::DUAL_INFEASIBLE);
+	CHECK(unbounded.primal == std::vector<double> {0.0, 0.0, 0.0, 1.0});
+
+	CHECK(solved(1.0, true).status == prima::SolveStatus::PRIMAL_INFEASIBLE);
+
+	// The point is optimal but its objective is not a number to report, so neither is the
+	// solve a success; the point comes back all the same.
+	const prima::LpSolution feasible = solved(1.0, false);
+	CHECK(feasible.status == prima::SolveStatus::NUMERICAL_ERROR);
+	CHECK(feasible.objective_value == INF);
+	CHECK(feasible.primal[0] == 1e200);
+	CHECK(std::abs(feasible.primal[1] - 2.0) < 1e-6);
+}
+
 TEST_CASE("a restored solution carries no step size or primal weight", "[presolve]") {
 	// x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
 	// belong to that problem's scaling, not the original's.

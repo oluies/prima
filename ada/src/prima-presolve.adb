@@ -346,13 +346,23 @@ package body Prima.Presolve with SPARK_Mode => On is
          R.Reduced.Upper := [others => Plus_Infinity];
          R.Reduced.Rhs := [others => 0.0];
          R.Reduced.Num_Eq := 0;
-         --  Fixed variables contribute a constant to the objective.
+         --  Fixed variables contribute a constant to the objective. Where it is beyond Big it
+         --  is left out: the reduced problem has the same solutions without it, and Restore
+         --  reports the numerical error where the original's objective is what was asked for.
          R.Reduced.Offset := P.Offset;
-         for I in 1 .. P.N loop
-            if not W.Col_Alive (I) then
-               Add (R.Reduced.Offset, P.Objective (I) * W.Fixed_Value (I), R.Ok);
+         declare
+            Offset : Real := P.Offset;
+            Offset_Ok : Boolean := True;
+         begin
+            for I in 1 .. P.N loop
+               if not W.Col_Alive (I) then
+                  Add (Offset, P.Objective (I) * W.Fixed_Value (I), Offset_Ok);
+               end if;
+            end loop;
+            if Offset_Ok then
+               R.Reduced.Offset := Offset;
             end if;
-         end loop;
+         end;
          declare
             J : Count := 0;
          begin
@@ -710,9 +720,16 @@ package body Prima.Presolve with SPARK_Mode => On is
          Obj_Ok : Boolean;
       begin
          Primal_Objective (P, Primal, Objective, Obj_Ok);
+         --  Ok is about the restored duals. The objective and the KKT error are asked for only
+         --  where the status is about them, which is Optimal: a ray that proves
+         --  Primal_Infeasible, or a direction that proves Dual_Infeasible, proves it whatever
+         --  they are, and a solve that stopped short claims nothing.
          S.Status :=
-           (if not (Ok and then Eval_Ok and then Obj_Ok) then Numerical_Error
-            elsif Runs_Away then Dual_Infeasible
+           (if not Ok then Numerical_Error
+            elsif Ray then Primal_Infeasible
+            elsif Runs_Away or else Reduced.Status = Dual_Infeasible then Dual_Infeasible
+            elsif Reduced.Status = Optimal and then not (Eval_Ok and then Obj_Ok)
+            then Numerical_Error
             else Reduced.Status);
          S.Objective_Value := Objective;
       end;

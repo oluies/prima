@@ -487,6 +487,45 @@ fn a_column_removed_as_unbounded_is_restored_inside_its_bounds() {
 }
 
 #[test]
+fn a_constant_past_the_double_range_does_not_hide_what_the_rest_of_the_problem_is() {
+    // x fixed at 1e200 with cost 1e200: its share of the objective is not a double. Beside it
+    // u + v >= 2 at costs 1 and 2, and w in no row. The constant used to go into the reduced
+    // problem as an infinity, whose solve then never ended Optimal, and the unbounded case
+    // needs it to.
+    let solved = |cost_of_w: f64, infeasible: bool| {
+        let mut b = LpBuilder::new(4);
+        b.bounds(0, 1e200, 1e200);
+        for j in 1..4 {
+            b.bounds(j, 0.0, f64::INFINITY);
+        }
+        for (j, c) in [1e200, 1.0, 2.0, cost_of_w].into_iter().enumerate() {
+            b.objective_coefficient(j, c);
+        }
+        b.greater_than(vec![(1, 1.0), (2, 1.0)], 2.0);
+        if infeasible {
+            b.greater_than(vec![(1, -1.0), (2, -1.0)], -1.0);
+        }
+        let pre = presolve(&b.build().0);
+        assert!(pre.reduced().objective_offset.is_finite());
+        pre.solve(&params(), &|| false)
+    };
+
+    let unbounded = solved(-1.0, false);
+    assert_eq!(unbounded.status, SolveStatus::DualInfeasible);
+    assert_eq!(unbounded.primal, vec![0.0, 0.0, 0.0, 1.0]);
+
+    assert_eq!(solved(1.0, true).status, SolveStatus::PrimalInfeasible);
+
+    // The point is optimal but its objective is not a number to report, so neither is the
+    // solve a success; the point comes back all the same.
+    let feasible = solved(1.0, false);
+    assert_eq!(feasible.status, SolveStatus::NumericalError);
+    assert_eq!(feasible.objective_value, f64::INFINITY);
+    assert_eq!(feasible.primal[0], 1e200);
+    assert!((feasible.primal[1] - 2.0).abs() < 1e-6);
+}
+
+#[test]
 fn a_restored_solution_carries_no_step_size_or_primal_weight() {
     // x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
     // belong to that problem's scaling, not the original's.

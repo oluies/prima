@@ -73,7 +73,8 @@ impl PresolveResult {
             .then_some(SolveStatus::PrimalInfeasible)
     }
 
-    /// The problem left to solve.
+    /// The problem left to solve. Its objective has the removed columns' share in its constant,
+    /// unless that share is past the double range, when the constant is the original's own.
     ///
     /// # Panics
     /// When presolve already proved the status: there is nothing to solve.
@@ -285,6 +286,13 @@ impl PresolveResult {
             }
         }
         let restored_kkt = kkt::evaluate(original, &primal, &dual);
+        // An optimal point whose objective in the original is not finite is not a success, by the
+        // test `pdhg` puts to its own. The other verdicts do not rest on the objective.
+        let status = if status == SolveStatus::Optimal && !restored_kkt.is_finite() {
+            SolveStatus::NumericalError
+        } else {
+            status
+        };
         LpSolution {
             status,
             objective_value: original.primal_objective(&primal),
@@ -550,7 +558,14 @@ pub fn presolve_with(problem: &LpProblem, max_passes: usize) -> PresolveResult {
             offset += problem.objective[i] * fixed_value[i];
         }
     }
-    builder.objective_offset(offset);
+    // Where that constant is not finite -- a product overflows, or the sum does -- it is left
+    // out: the reduced problem has the same solutions without it, and with it no solve could
+    // end `Optimal`. `restore` says so where the original's objective is what was asked for.
+    builder.objective_offset(if offset.is_finite() {
+        offset
+    } else {
+        problem.objective_offset
+    });
     for (new, &old) in column_map.iter().enumerate() {
         builder.objective_coefficient(new, problem.objective[old]);
         builder.bounds(new, lower[old], upper[old]);

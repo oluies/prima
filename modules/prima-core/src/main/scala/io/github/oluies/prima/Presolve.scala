@@ -97,7 +97,11 @@ object Presolve:
     def provenStatus: Option[SolveStatus] =
       Option.when(provenInfeasible)(SolveStatus.PrimalInfeasible)
 
-    /** The reduced problem, when there is one to solve. */
+    /** The reduced problem, when there is one to solve.
+      *
+      * Its objective has the removed columns' share in its constant, unless that share is past
+      * the double range, when the constant is the original's own.
+      */
     def reduced: LpProblem =
       provenStatus.foreach { status =>
         throw IllegalStateException(
@@ -311,7 +315,11 @@ object Presolve:
       val restoredPrimal = Unsafe.wrap(primal)
       val restoredKkt    = Kkt.evaluate(original, primal, dual)
       solution.copy(
-        status = status,
+        // An optimal point whose objective in the original is not finite is not a success, by
+        // the test `Pdhg` puts to its own. The other verdicts do not rest on the objective.
+        status =
+          if status == SolveStatus.Optimal && !restoredKkt.isFinite then SolveStatus.NumericalError
+          else status,
         primal = restoredPrimal,
         dual = Unsafe.wrap(dual),
         reducedCosts = Unsafe.wrap(reduced0),
@@ -528,7 +536,10 @@ object Presolve:
       while i < n do
         if !colAlive(i) then offset += problem.objectiveRaw(i) * fixedValue(i)
         i += 1
-      builder.objectiveOffset(offset)
+      // Where that constant is not finite -- a product overflows, or the sum does -- it is left
+      // out: the reduced problem has the same solutions without it, and with it no solve could
+      // end `Optimal`. `restore` says so where the original's objective is what was asked for.
+      builder.objectiveOffset(if offset.isFinite then offset else problem.objectiveOffset)
 
       i = 0
       while i < nextCol do

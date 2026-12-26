@@ -50,6 +50,10 @@ overflows. So:
   reduced problem, and where they fold a finite value beyond `Big` (or divide by a
   coefficient under `Tiny`) this port keeps a row or a column they remove, which is the same
   problem less reduced. Before, each of these was a presolve that reported a numerical error.
+- Where the removed columns' share of the objective is beyond `Big`, presolve leaves it out of
+  the reduced problem's constant, as Scala does where it is not finite. The reduced problem has
+  the same solutions without it. `Restore` then reports a numerical error for an optimal point,
+  whose objective cannot be given, and still reports a problem that is infeasible or unbounded.
 - The step size is at most 2^200, and a larger proposal is a numerical error. Below that cap, a
   curvature limit beyond `Big` behaves exactly as an infinite one does in Scala (the rule's
   proposal exceeds the growth cap, and the step is accepted), so such a limit is treated as
@@ -139,7 +143,7 @@ The project file carries the switches: cvc5 and Z3, with a budget of 200,000 ste
 attempt in place of a timeout, so that the result does not depend on how fast the machine is
 (the most any proof has needed is about 138,000 steps); unproved checks and flow warnings as
 errors. It takes about five minutes on a ten-core machine. The summary of the last run, from
-`obj/gnatprove/gnatprove.out`: 1,832 checks, every one proved, none justified.
+`obj/gnatprove/gnatprove.out`: 1,831 checks, every one proved, none justified.
 
 Alt-Ergo, which level 2 would add for every file, runs on `prima-reproducible.adb` only. On one
 verification condition of `Prima.Pdhg` it sometimes ran without end: its step bound was never
@@ -155,15 +159,15 @@ SPARK Analysis results        Total         Flow                                
 Data Dependencies                 .            .                                                   .           .          .
 Flow Dependencies                 .            .                                                   .           .          .
 Initialization                  161          161                                                   .           .          .
-Non-Aliasing                     92           92                                                   .           .          .
+Non-Aliasing                     91           91                                                   .           .          .
 Run-time Checks                1177            .    1177 (CVC5 20%, Trivial 12%, Z3 65%, altergo 2%)           .          .
-Assertions                       91            .                   91 (CVC5 36%, Trivial 1%, Z3 64%)           .          .
-Functional Contracts            240            .      240 (CVC5 39%, Trivial 2%, Z3 58%, altergo 1%)           .          .
+Assertions                       91            .                   91 (CVC5 33%, Trivial 1%, Z3 66%)           .          .
+Functional Contracts            240            .      240 (CVC5 41%, Trivial 2%, Z3 56%, altergo 1%)           .          .
 LSP Verification                  .            .                                                   .           .          .
-Termination                      71           68                                              3 (Z3)           .          .
+Termination                      71           68                                3 (CVC5 33%, Z3 67%)           .          .
 Concurrency                       .            .                                                   .           .          .
 ---------------------------------------------------------------------------------------------------------------------------
-Total                          1832    321 (18%)                                          1511 (82%)           .          .
+Total                          1831    320 (17%)                                          1511 (83%)           .          .
 ```
 
 Silver is about safety, not correctness: the proofs show that the code cannot fail at run
@@ -230,7 +234,7 @@ The conformance program makes, for every fixture, the checks
   with Scala's summed iterations, and at least one fixture takes the fallback.
 
 It then makes the checks of `../rust/prima-core/tests/regressions.rs` that apply to this port,
-which need no fixture (38 checks, reported as `regressions`):
+which need no fixture (46 checks, reported as `regressions`):
 
 - min -x over x, u, v >= 0 with u + v = 1 restores to `Dual_Infeasible` with primal (1, 0, 0),
   which `Certificates.Dual_Infeasibility` accepts; and the mirror image, min x over x <= 0,
@@ -250,7 +254,10 @@ which need no fixture (38 checks, reported as `regressions`):
 - x in [3, inf) with cost -1 in no row is restored at 3 after a solve of three iterations, and
   x in (-inf, -3] with cost 1 gives the direction (-1, 0);
 - a restored solution, and what `Presolve.Solve` returns from one, has a step size and a
-  primal weight of zero.
+  primal weight of zero;
+- beside a column fixed at 1e100 with cost 1e100, whose share of the objective is beyond `Big`,
+  an unbounded problem is still `Dual_Infeasible`, with its direction, an infeasible one still
+  `Primal_Infeasible`, and a feasible one a `Numerical_Error` with the optimal point.
 
 The MPS regressions have no counterpart, nor has the warm start built from a restored
 solution: neither is ported.
@@ -259,7 +266,7 @@ It skips the fixtures' `float32` and `mixed` sections, as single-precision kerne
 precision are not ported. The last run:
 
 ```text
-regressions: 38 of 38
+regressions: 46 of 46
 fixtures: 28
   CONSISTENT: 28 of 28
   PDHG_PATH: 28 of 28

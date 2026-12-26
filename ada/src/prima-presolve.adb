@@ -721,13 +721,15 @@ package body Prima.Presolve with SPARK_Mode => On is
       begin
          Primal_Objective (P, Primal, Objective, Obj_Ok);
          --  Ok is about the restored duals. The objective and the KKT error are asked for only
-         --  where the status is about them: a ray that proves Primal_Infeasible, or a direction
-         --  that proves Dual_Infeasible, proves it whatever they are.
+         --  where the status is about them, which is Optimal: a ray that proves
+         --  Primal_Infeasible, or a direction that proves Dual_Infeasible, proves it whatever
+         --  they are, and a solve that stopped short claims nothing.
          S.Status :=
            (if not Ok then Numerical_Error
             elsif Ray then Primal_Infeasible
             elsif Runs_Away or else Reduced.Status = Dual_Infeasible then Dual_Infeasible
-            elsif not (Eval_Ok and then Obj_Ok) then Numerical_Error
+            elsif Reduced.Status = Optimal and then not (Eval_Ok and then Obj_Ok)
+            then Numerical_Error
             else Reduced.Status);
          S.Objective_Value := Objective;
       end;

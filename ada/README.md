@@ -53,7 +53,7 @@ overflows. So:
 - Where the removed columns' share of the objective is beyond `Big`, presolve leaves it out of
   the reduced problem's constant, as Scala does where it is not finite. The reduced problem has
   the same solutions without it. `Restore` then reports a numerical error for an optimal point,
-  whose objective cannot be given, and still reports a problem that is infeasible or unbounded.
+  whose objective cannot be given, and passes every other status on.
 - The step size is at most 2^200, and a larger proposal is a numerical error. Below that cap, a
   curvature limit beyond `Big` behaves exactly as an infinite one does in Scala (the rule's
   proposal exceeds the growth cap, and the step is accepted), so such a limit is treated as
@@ -234,7 +234,7 @@ The conformance program makes, for every fixture, the checks
   with Scala's summed iterations, and at least one fixture takes the fallback.
 
 It then makes the checks of `../rust/prima-core/tests/regressions.rs` that apply to this port,
-which need no fixture (46 checks, reported as `regressions`):
+which need no fixture (48 checks, reported as `regressions`):
 
 - min -x over x, u, v >= 0 with u + v = 1 restores to `Dual_Infeasible` with primal (1, 0, 0),
   which `Certificates.Dual_Infeasibility` accepts; and the mirror image, min x over x <= 0,
@@ -257,7 +257,8 @@ which need no fixture (46 checks, reported as `regressions`):
   primal weight of zero;
 - beside a column fixed at 1e100 with cost 1e100, whose share of the objective is beyond `Big`,
   an unbounded problem is still `Dual_Infeasible`, with its direction, an infeasible one still
-  `Primal_Infeasible`, and a feasible one a `Numerical_Error` with the optimal point.
+  `Primal_Infeasible`, and a feasible one a `Numerical_Error` with the optimal point; stopped
+  after three iterations, it is `Iteration_Limit`.
 
 The MPS regressions have no counterpart, nor has the warm start built from a restored
 solution: neither is ported.
@@ -266,7 +267,7 @@ It skips the fixtures' `float32` and `mixed` sections, as single-precision kerne
 precision are not ported. The last run:
 
 ```text
-regressions: 46 of 46
+regressions: 48 of 48
 fixtures: 28
   CONSISTENT: 28 of 28
   PDHG_PATH: 28 of 28

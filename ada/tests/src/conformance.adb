@@ -846,7 +846,8 @@ procedure Conformance is
    --  for the whole problem, whatever the rest of it was.
    procedure Constant_Regressions is
       procedure Try
-        (Name : String; Cost_Of_W : Real; Infeasible : Boolean; Want : Solve_Status)
+        (Name : String; Cost_Of_W : Real; Infeasible : Boolean; Want : Solve_Status;
+         Params : Pdhg_Params := Tight)
       is
          --  The second row, -u - v >= -1, contradicts the first; or repeats it.
          Sign : constant Real := (if Infeasible then -1.0 else 1.0);
@@ -862,7 +863,7 @@ procedure Conformance is
          Regression (R.Ok and then not R.Proven_Infeasible, Name,
                      "presolve reported a numerical error or a verdict");
          if R.Ok and then not R.Proven_Infeasible then
-            Prima.Presolve.Solve (P, R, Tight, S);
+            Prima.Presolve.Solve (P, R, Params, S);
             Regression (S.Status = Want, Name,
                         "Solve gave " & Status_Name (S.Status) & ", not " & Status_Name (Want));
             if Want = Dual_Infeasible then
@@ -877,6 +878,9 @@ procedure Conformance is
       Try ("regression constant beyond Big, unbounded", -1.0, False, Dual_Infeasible);
       Try ("regression constant beyond Big, infeasible", 1.0, True, Primal_Infeasible);
       Try ("regression constant beyond Big, feasible", 1.0, False, Numerical_Error);
+      --  Stopped short, it says so: more iterations would settle what the problem is.
+      Try ("regression constant beyond Big, stopped short", 1.0, True, Iteration_Limit,
+           (Max_Iterations => 3, others => <>));
    end Constant_Regressions;
 
    procedure Regressions is

@@ -166,30 +166,81 @@ nothing. CI runs every suite above except Netlib under `-Werror` on JDK 21, 25 a
 JDK 28 early-access leg that reports without gating, and checks that the expected number of
 tests actually ran.
 
-## What it is checked against
+## Testing and validation
 
-- **ojAlgo**, a simplex solver sharing no code with Prima, over a ladder of instances
-  (`prima-validation`), with the objectives compared.
-- **Netlib**, against its published optima (`prima-netlib`).
+A solver can be wrong in several ways: the answer, the status it reports, one implementation
+against another, or the code failing part way. No one method catches them all, so each has its
+own.
+
+| Question | Checked by | Leaves open |
+| --- | --- | --- |
+| Is the answer right? | Other solvers and published optima | Models unlike those tried |
+| Do the implementations agree? | Shared fixtures, bit for bit | Inputs no fixture has |
+| Does a status mean what it says? | Lean proofs and an exact re-check | The floating-point code |
+| Can the code fail at run time? | SPARK, Stainless and Kani proofs | What each proof does not cover |
+| Does a fixed bug stay fixed? | A regression test in each language that had it | Bugs nobody has found |
+| Did the checks run? | Minimum counts in CI | Whether they are the right checks |
+
+### The answer, against other solvers
+
+These share no code with Prima. Objectives are compared, not solutions, since a problem can have
+many optimal points.
+
+- **ojAlgo** (`prima-validation`): its simplex solver on a ladder of LPs and random sparse ones,
+  to a relative 1e-6, and its mixed-integer solver on random MILPs. Branch-and-bound on a
+  first-order method prunes with inexact bounds, so an exact solver is the check that no better
+  answer was thrown away.
+- **OR-Tools** (`prima-ortools`): GLOP and PDLP.
+- **HiGHS**, through scipy, in the Python tests.
+- **Netlib** (`prima-netlib`): when Prima claims an optimum it has to be the published one, and
+  it may never claim one for the infeasible problems. It does not solve them all; a named subset
+  has to be solved. The corpus is a download, so this is run by hand and not in CI.
 - **TIMES demo12**, an IEA-ETSAP energy-system model of 3,233 rows: the objective against the
   value HiGHS and GAMS/CPLEX agree on, and the dual against the original problem through presolve.
   The model data is CC BY 4.0; see `modules/prima-validation/src/test/resources/times/demo12/`.
-- **Lean 4 and Mathlib** (`lean/`): proofs about the certificate and KKT checks, and an exact
-  rational re-check of the answers and certificates in the shared fixtures. A check that holds
-  exactly implies its status: infeasible, unbounded (given a feasible point) or optimal. At the
-  tolerance Prima accepts, a Farkas certificate proves less: that no feasible point lies within
-  an explicit radius, not that none exists. The proofs are about the mathematics of the checks,
-  not about any implementation's code or its floating point. `lean/README.md` says what is
-  proved and what is not.
-- **Stainless** (`stainless/`): given arrays of matching lengths and a well-formed matrix, every
-  loop of the Scala reference kernels is proved to stay in bounds and to end, for any size. Also proved: a primal step leaves every entry
-  inside its box or NaN, a dual step leaves every inequality's multiplier non-negative, and the
-  kernel that takes three sums in one pass returns the bits the separate sums return, taking
-  all NaNs as one value. The
-  contracts are comment lines in the source file Prima compiles, so the proofs are about the
-  code that runs. `stainless/README.md` says what they do not show.
-- **Each other**: the Rust, C++ and SPARK ports, and the Python and JavaScript bindings, against
-  the fixtures Scala exports; see [Implementations](#implementations).
+
+### The implementations, against each other
+
+Scala exports `fixtures/`: LPs, MILPs, MPS files and models, with the answers it reaches. The
+ports and bindings are held to those files bit for bit, iteration counts included, and the ports
+to the certificates of infeasible and unbounded problems too. CI also has Scala compute the fixtures again and fails if one changes, so
+an edit to Scala cannot leave the others agreeing with answers it no longer gives.
+[Implementations](#implementations) says what each one covers.
+
+### The status, by proof
+
+`lean/` proves in Lean 4 that the certificate and KKT checks mean what Prima reports from them:
+infeasible, unbounded (given a feasible point) or optimal. It also re-checks every answer and
+certificate in the LP fixtures in exact rational arithmetic. At the tolerance Prima accepts, a
+certificate of infeasibility proves less than an exact one: that no feasible point lies within an
+explicit radius, not that none exists. The proofs are about the mathematics of the checks, not
+about any implementation's code or its floating point.
+
+### The code, by proof
+
+| Tool | On | Proves | For |
+| --- | --- | --- | --- |
+| [SPARK](ada/README.md) | the Ada port of the core | no overflow, bad index, division by zero or uninitialised read | all inputs |
+| [Stainless](stainless/README.md) | the loops of the Scala reference kernels | bounds and termination; a primal step lands in its box or is NaN; a dual step keeps an inequality's multiplier non-negative; three sums in one pass equal the separate ones | arrays of any size, given matching lengths and a well-formed matrix |
+| [Kani](#rust) | six properties of the Rust core | bounds, the same two facts about the steps, and which MPS tokens are plain decimals | small sizes only |
+
+SPARK proves a port, so it says nothing directly about the Scala or Rust code; the fixtures are
+what tie the port to them. Stainless and Kani read the source that is compiled and shipped. The
+C++ port is checked with sanitizers, clang-tidy and cppcheck instead.
+
+### Keeping the checks honest
+
+- CI fails if fewer tests, theorems, proofs or fixtures ran than expected, so a suite that
+  quietly stops running does not pass.
+- Checkers are tested on what they must refuse: the Lean one on malformed fixtures, and the
+  Stainless and Kani contracts were each tried against code broken on purpose.
+- A fix starts from a test that fails without it. Where the same code exists in several
+  languages, so does the test.
+
+### What none of this shows
+
+That Prima converges on your model. First-order methods can be slow on some problems, and then
+Prima reports that it hit its iteration limit, not an answer.
 
 Large TIMES models expose a known weakness of PDLP-family solvers: their objective is a single
 variable defined by a chain of equality rows, which leaves the method almost no cost signal.
@@ -216,8 +267,8 @@ infeasibility certificates and presolve. The C++ and SPARK ports leave out mixed
 SIMD kernels, branch-and-bound and the modelling layer, and SPARK also the MPS reader, warm
 starts, time limits and cancellation.
 
-Bit for bit is checked where the fixtures record vectors, which is for optimal solves. For
-infeasible and unbounded ones the ports are held to Scala's status, iterations and restarts.
+Bit for bit covers the solution of an optimal solve, with its status, iterations and restarts,
+and in the Rust, C++ and SPARK ports the certificate of an infeasible or unbounded one.
 
 ## Rust
 
@@ -285,8 +336,7 @@ Silver: 1,832 checks, none unproved), and it is held to the same fixtures as the
 for bit. That is a proof that the code cannot overflow, index out of range or divide by zero,
 not that it computes the right answer; the fixtures are the evidence for that. `ada/README.md`
 says what is proved, the one assumption and the one body outside SPARK, and where it departs
-from Scala to make the proofs go through. The fixes #34 made to the other cores are not
-in it yet; no fixture exercises them.
+from Scala to make the proofs go through.
 
 ```bash
 cd ada && alr build && alr exec -- gnatprove -P prima_spark.gpr -j0   # the proofs take minutes

@@ -324,10 +324,28 @@ object MpsReader:
       if i < n && (token.charAt(i) == '+' || token.charAt(i) == '-') then i += 1
       digits() > 0 && i == n
 
+  /** A number: a plain decimal, or `inf`, `infinity` or `nan` in any case, each with an
+    * optional sign.
+    *
+    * The Rust and C++ readers take the same tokens. Java's parser is asked only for a plain
+    * decimal, since left to itself it refuses `inf`, which other programs write for an open
+    * bound, and takes `1D` and `0x1p3`.
+    */
   private def parseNumber(token: String, line: String): Double =
-    token.toDoubleOption.getOrElse(
-      throw MpsParseException(s"'$token' is not a number, in: '$line'")
-    )
+    if isPlainDecimal(token) then token.toDouble
+    else
+      val negative = token.startsWith("-")
+      val word     = if negative || token.startsWith("+") then token.substring(1) else token
+      // Letter by letter and in ASCII alone: `equalsIgnoreCase` takes a dotless i for an i.
+      def is(name: String): Boolean =
+        word.length == name.length && word.indices.forall { i =>
+          val c = word.charAt(i)
+          c == name.charAt(i) || (c >= 'A' && c <= 'Z' && c + 32 == name.charAt(i).toInt)
+        }
+      if is("inf") || is("infinity") then
+        if negative then Double.NegativeInfinity else Double.PositiveInfinity
+      else if is("nan") then Double.NaN
+      else throw MpsParseException(s"'$token' is not a number, in: '$line'")
 
   /** The first column of a row whose coefficient is not finite, or whose coefficients, listed
     * more than once, sum to a value that is not.

@@ -309,6 +309,67 @@ fn an_mps_number_past_the_double_range_reads_as_infinity_or_zero() {
 }
 
 #[test]
+fn which_tokens_are_numbers_is_the_same_in_the_three_readers() {
+    // As the Scala and C++ tests of the same name, with the same tokens.
+    let read =
+        |bounds: String| prima_lp::mps::from_str(&mps("    X    R1   1.0\n", "", &bounds), "t");
+    for token in ["inf", "Inf", "INF", "infinity", "Infinity", "INFINITY"] {
+        for up in [token.to_string(), format!("+{token}")] {
+            let p = read(format!(" UP BND  X  5\n UP BND  X  {up}\n")).expect(&up);
+            assert_eq!(p.problem.upper[0], f64::INFINITY, "{up}");
+        }
+        let p = read(format!(" LO BND  X  -{token}\n")).expect(token);
+        assert_eq!(p.problem.lower[0], f64::NEG_INFINITY, "-{token}");
+    }
+    let decimals = [
+        ("7", 7.0),
+        ("+7.", 7.0),
+        (".5", 0.5),
+        ("1E+2", 100.0),
+        ("-0.25e1", -2.5),
+    ];
+    for (token, value) in decimals {
+        let p = read(format!(" UP BND  X  {token}\n")).expect(token);
+        assert_eq!(p.problem.upper[0], value, "{token}");
+    }
+    for token in ["nan", "NaN", "NAN", "+nan", "-NaN"] {
+        let e = read(format!(" UP BND  X  {token}\n")).expect_err(token);
+        assert!(e.0.contains("not finite"), "{token}: {e}");
+    }
+    let refused = [
+        "1D",
+        "1d",
+        "2.5f",
+        "2.5F",
+        "0x10",
+        "0x1p3",
+        "infin",
+        "infinite",
+        "inf.",
+        "+-inf",
+        "--1",
+        "nan(1)",
+        ".",
+        "+",
+        "e5",
+        "1e",
+        "1e+",
+        "1_000",
+        "1,5",
+        // A dotless i, which Java's equalsIgnoreCase takes for an i, and an Arabic-Indic one.
+        "\u{131}nf",
+        "\u{661}",
+    ];
+    for token in refused {
+        let e = read(format!(" UP BND  X  {token}\n")).expect_err(token);
+        assert!(
+            e.0.contains(&format!("'{token}' is not a number")),
+            "{token}: {e}"
+        );
+    }
+}
+
+#[test]
 fn an_mps_value_that_is_not_finite_where_one_is_needed_is_an_error() {
     let x = "    X    R1   1.0\n";
     let cases = [

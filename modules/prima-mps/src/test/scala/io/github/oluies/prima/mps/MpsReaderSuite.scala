@@ -409,6 +409,32 @@ class MpsReaderSuite extends munit.FunSuite:
     assertEquals(p.constraintMatrix.values.toSeq, Seq(1.0))
   }
 
+  test("which tokens are numbers is the same in the three readers") {
+    // The Rust and C++ tests of the same name have the same tokens. Each used to leave this
+    // to its language's parser: Java's refused `inf` and took `1D` and `0x1p3`.
+    def read(bounds: String) = MpsReader.fromString(mps("    X    R1   1.0\n", "", bounds)).problem
+    for token <- Seq("inf", "Inf", "INF", "infinity", "Infinity", "INFINITY") do
+      for up <- Seq(token, s"+$token") do
+        val p = read(s" UP BND  X  5\n UP BND  X  $up\n")
+        assertEquals(p.variableUpper(0), Double.PositiveInfinity, up)
+      val p = read(s" LO BND  X  -$token\n")
+      assertEquals(p.variableLower(0), Double.NegativeInfinity, s"-$token")
+    for (token, value) <- Seq("7" -> 7.0, "+7." -> 7.0, ".5" -> 0.5, "1E+2" -> 100.0, "-0.25e1" -> -2.5) do
+      assertEquals(read(s" UP BND  X  $token\n").variableUpper(0), value, token)
+    for token <- Seq("nan", "NaN", "NAN", "+nan", "-NaN") do
+      val e = intercept[MpsParseException](read(s" UP BND  X  $token\n"))
+      assert(e.getMessage.contains("not finite"), s"$token: ${e.getMessage}")
+    for token <- Seq(
+        "1D", "1d", "2.5f", "2.5F", "0x10", "0x1p3", "infin", "infinite", "inf.", "+-inf", "--1",
+        "nan(1)", ".", "+", "e5", "1e", "1e+", "1_000", "1,5",
+        // A dotless i, which Java's equalsIgnoreCase takes for an i, and an Arabic-Indic one.
+        "\u0131nf", "\u0661",
+      )
+    do
+      val e = intercept[MpsParseException](read(s" UP BND  X  $token\n"))
+      assert(e.getMessage.contains(s"'$token' is not a number"), s"$token: ${e.getMessage}")
+  }
+
   test("an MPS value that is not finite where one is needed is an error") {
     val x = "    X    R1   1.0\n"
     val cases = Seq(

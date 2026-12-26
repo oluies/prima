@@ -1,0 +1,64 @@
+/// Diagonal rescaling before the solve: Ruiz equilibration, then one Pock-Chambolle step.
+namespace prima
+
+@derive(Copy, Eq) pub struct ScalingParams {
+    ruiz_iterations: u64 = 10
+    pock_chambolle: bool = true
+    pock_chambolle_alpha: f64 = 1.0
+}
+
+/// The scaled problem, with `x = col_scale x~` and `y = row_scale y~`.
+pub struct Scaled {
+    problem: Problem
+    row_scale: Vec<f64>
+    col_scale: Vec<f64>
+}
+
+fn inverse_root(v: f64) -> f64 { if v > 0.0 { 1.0 / v.sqrt() } else { 1.0 } }
+
+pub fn Problem.scaled(p: Problem, params: ScalingParams) -> Scaled {
+    let n = p.num_variables()
+    let m = p.num_constraints()
+    let row_scale = Vec.filled<f64>(m, 1.0)
+    let col_scale = Vec.filled<f64>(n, 1.0)
+    let row_factor = Vec.filled<f64>(m, 1.0)
+    let col_factor = Vec.filled<f64>(n, 1.0)
+    let matrix = p.matrix.clone()
+    let rounds = params.ruiz_iterations + if params.pock_chambolle { 1 } else { 0 }
+    for round in 0..rounds {
+        // Both factors are read from the same matrix, before either is applied.
+        let t = matrix.transpose()
+        if round < params.ruiz_iterations {
+            for r in 0..m { row_factor[r] = inverse_root(matrix.row_max_abs(r)) }
+            for c in 0..n { col_factor[c] = inverse_root(t.row_max_abs(c)) }
+        } else {
+            let alpha = params.pock_chambolle_alpha
+            for r in 0..m { row_factor[r] = inverse_root(matrix.row_abs_pow_sum(r, 2.0 - alpha)) }
+            for c in 0..n { col_factor[c] = inverse_root(t.row_abs_pow_sum(c, alpha)) }
+        }
+        matrix.scale_by(row_factor, col_factor)
+        for r in 0..m { row_scale[r] = row_scale[r] * row_factor[r] }
+        for c in 0..n { col_scale[c] = col_scale[c] * col_factor[c] }
+    }
+    let objective: Vec<f64> = []
+    let lower: Vec<f64> = []
+    let upper: Vec<f64> = []
+    let rhs: Vec<f64> = []
+    // The factors are positive, so an infinite bound keeps its sign.
+    for i in 0..n {
+        objective.push(p.objective[i] * col_scale[i])
+        lower.push(p.lower[i] / col_scale[i])
+        upper.push(p.upper[i] / col_scale[i])
+    }
+    for r in 0..m { rhs.push(p.rhs[r] * row_scale[r]) }
+    let problem = Problem {
+        objective
+        objective_offset: p.objective_offset
+        matrix
+        rhs
+        num_equalities: p.num_equalities
+        lower
+        upper
+    }
+    Scaled { problem, row_scale, col_scale }
+}

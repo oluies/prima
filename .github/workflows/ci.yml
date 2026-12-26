@@ -653,6 +653,53 @@ jobs:
           make tidy-check
           make cppcheck
 
+  # The Blood port in `blood/`, against the same fixtures. Blood is pre-alpha and changes between
+  # releases, so the compiler is one release, fetched from GitHub and checked against the
+  # checksum written here: a different file under the same name stops the job.
+  blood:
+    name: Blood core against the shared fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BLOOD_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_VERSION: "0.0.23"
+          BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+        run: |
+          set -euo pipefail
+          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          gh release download "v$BLOOD_VERSION" --repo anomalyco/blood --pattern "$archive" --dir "$RUNNER_TEMP"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Test
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          blood check
+          blood test 2>&1 | tee test.log
+          passed=$(grep -oE 'passed=[0-9]+' test.log | grep -oE '[0-9]+' | tail -n 1 || true)
+          MINIMUM_BLOOD_TESTS=10
+          if [ "${passed:-0}" -lt "$MINIMUM_BLOOD_TESTS" ]; then
+            echo "::error::Only ${passed:-0} Blood tests passed, below the floor of $MINIMUM_BLOOD_TESTS"
+            exit 1
+          fi
+
+      # The program fails if it compared less than the fixtures hold.
+      - name: Conformance against fixtures/lp
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          blood run --release -- ../fixtures/lp | tee conformance.log
+          tail -n 5 conformance.log >> "$GITHUB_STEP_SUMMARY"
+
   # The SPARK port in `ada/`: built with warnings as errors, proved free of run-time errors by
   # gnatprove (SPARK Silver), and held to the same fixtures as the Rust port. Three steps, not
   # one, so a failure says which of the three it is.

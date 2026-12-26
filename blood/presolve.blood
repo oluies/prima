@@ -1,0 +1,358 @@
+/// Presolve and postsolve with duals, following `rust/prima-core/src/presolve.rs`, which gives
+/// the reasons. Four exact reductions run in passes until nothing changes: a column with equal
+/// bounds is fixed, a row with no live entry holds or proves the problem infeasible, a row with
+/// one is a bound, and a column in no live row goes where its cost sends it.
+namespace prima
+
+@derive(Copy, Eq) enum Undo {
+    FixedColumn { index: u64, value: f64 }
+    /// `direction` is the way the objective runs away along the column, or zero.
+    EmptyColumn { index: u64, value: f64, reduced_cost: f64, direction: f64 }
+    EmptyRow { index: u64 }
+    SingletonRow { index: u64, column: u64, coefficient: f64, bound: f64 }
+}
+
+@derive(Copy, Eq) pub struct Stats {
+    fixed_columns: u64 = 0
+    empty_columns: u64 = 0
+    empty_rows: u64 = 0
+    singleton_rows: u64 = 0
+}
+
+@derive(Eq) pub struct Reduced {
+    problem: Problem
+    stats: Stats
+    unbounded_if_feasible: bool
+    undo: Vec<Undo>
+    column_map: Vec<u64>
+    row_map: Vec<u64>
+}
+
+pub enum Presolved {
+    /// The rows and bounds contradict one another.
+    Infeasible { stats: Stats }
+    Reduced(Reduced)
+}
+
+struct Work {
+    transpose: Matrix
+    col_alive: Vec<bool>
+    row_alive: Vec<bool>
+    lower: Vec<f64>
+    upper: Vec<f64>
+    /// What the fixed columns contribute to each row, and each column's fixed value.
+    fixed_shift: Vec<f64>
+    fixed_value: Vec<f64>
+    undo: Vec<Undo>
+    stats: Stats
+    infeasible: bool
+    unbounded_if_feasible: bool
+    changed: bool
+}
+
+fn Work.fix_columns(mut w: Work, p: Problem) {
+    for c in 0..p.num_variables() {
+        let value = w.lower[c]
+        if w.col_alive[c] && value == w.upper[c] && value.is_finite() {
+            let from_ = w.transpose.row_ptr[c]
+            let to = w.transpose.row_ptr[c + 1]
+            // The column stays where folding it would leave a right-hand side that is not finite.
+            let foldable = true
+            for k in from_..to {
+                let r = w.transpose.col_indices[k]
+                if w.row_alive[r] && !(p.rhs[r] - (w.fixed_shift[r] + w.transpose.values[k] * value)).is_finite() {
+                    foldable = false
+                }
+            }
+            if foldable {
+                for k in from_..to {
+                    let r = w.transpose.col_indices[k]
+                    if w.row_alive[r] { w.fixed_shift[r] = w.fixed_shift[r] + w.transpose.values[k] * value }
+                }
+                w.col_alive[c] = false
+                w.fixed_value[c] = value
+                w.stats.fixed_columns = w.stats.fixed_columns + 1
+                w.undo.push(Undo.FixedColumn { index: c, value })
+                w.changed = true
+            }
+        }
+    }
+}
+
+fn Work.reduce_rows(mut w: Work, p: Problem) {
+    for r in 0..p.num_constraints() {
+        if w.infeasible { return }
+        if w.row_alive[r] {
+            let live: u64 = 0
+            let col: u64 = 0
+            let a: f64 = 0.0
+            for k in p.matrix.row_ptr[r]..p.matrix.row_ptr[r + 1] {
+                if w.col_alive[p.matrix.col_indices[k]] {
+                    live = live + 1
+                    col = p.matrix.col_indices[k]
+                    a = p.matrix.values[k]
+                }
+            }
+            let adjusted = p.rhs[r] - w.fixed_shift[r]
+            let is_equality = r < p.num_equalities
+            if live == 0 {
+                // Scaled: `adjusted` carries the rounding of every fixed column in the row.
+                let magnitude = prima.reproducible.max(p.rhs[r].abs(), w.fixed_shift[r].abs())
+                let scale = if magnitude.is_finite() { 1e-9 * prima.reproducible.max(1.0, magnitude) } else { 1e-9 }
+                if (if is_equality { adjusted.abs() } else { adjusted }) <= scale {
+                    w.row_alive[r] = false
+                    w.stats.empty_rows = w.stats.empty_rows + 1
+                    w.undo.push(Undo.EmptyRow { index: r })
+                    w.changed = true
+                } else {
+                    w.infeasible = true
+                }
+            } else if live == 1 && (adjusted / a).is_finite() {
+                let bound = adjusted / a
+                let lo = w.lower[col]
+                let hi = w.upper[col]
+                if is_equality || a > 0.0 { lo = prima.reproducible.max(lo, bound) }
+                if is_equality || !(a > 0.0) { hi = prima.reproducible.min(hi, bound) }
+                let slack = if lo.is_finite() && hi.is_finite() {
+                    1e-9 * prima.reproducible.max(1.0, prima.reproducible.max(lo.abs(), hi.abs()))
+                } else { 0.0 }
+                if lo > hi + slack {
+                    w.infeasible = true
+                } else {
+                    w.lower[col] = lo
+                    w.upper[col] = prima.reproducible.max(hi, lo)
+                    w.row_alive[r] = false
+                    w.stats.singleton_rows = w.stats.singleton_rows + 1
+                    w.undo.push(Undo.SingletonRow { index: r, column: col, coefficient: a, bound })
+                    w.changed = true
+                }
+            }
+        }
+    }
+}
+
+fn Work.empty_columns(mut w: Work, p: Problem) {
+    for c in 0..p.num_variables() {
+        let empty = w.col_alive[c]
+        for k in w.transpose.row_ptr[c]..w.transpose.row_ptr[c + 1] {
+            if w.row_alive[w.transpose.col_indices[k]] { empty = false }
+        }
+        if empty {
+            let cost = p.objective[c]
+            let l = w.lower[c]
+            let u = w.upper[c]
+            let at = if cost > 0.0 { l } else if cost < 0.0 { u }
+                else if l.is_finite() { l } else if u.is_finite() { u } else { 0.0 }
+            let direction: f64 = 0.0
+            if at.is_finite() {
+                w.fixed_value[c] = at
+            } else {
+                // Unbounded only if the rest is feasible, which the reduced solve settles. The
+                // point is restored at zero, or at the bound nearest it.
+                w.unbounded_if_feasible = true
+                direction = if cost > 0.0 { -1.0 } else { 1.0 }
+                at = if l > 0.0 { l } else if u < 0.0 { u } else { 0.0 }
+            }
+            w.col_alive[c] = false
+            w.stats.empty_columns = w.stats.empty_columns + 1
+            w.undo.push(Undo.EmptyColumn { index: c, value: at, reduced_cost: cost, direction })
+            w.changed = true
+        }
+    }
+}
+
+pub fn Problem.presolve(p: Problem) -> Presolved fails { Invalid } {
+    p.check()?
+    let n = p.num_variables()
+    let m = p.num_constraints()
+    let w = Work {
+        transpose: p.matrix.transpose()
+        col_alive: Vec.filled<bool>(n, true)
+        row_alive: Vec.filled<bool>(m, true)
+        lower: p.lower.clone()
+        upper: p.upper.clone()
+        fixed_shift: Vec.filled<f64>(m, 0.0)
+        fixed_value: Vec.filled<f64>(n, 0.0)
+        undo: []
+        stats: Stats {}
+        infeasible: false
+        unbounded_if_feasible: false
+        changed: true
+    }
+    let pass: u64 = 0
+    while w.changed && pass < 20 && !w.infeasible {
+        w.changed = false
+        pass = pass + 1
+        w.fix_columns(p)
+        w.reduce_rows(p)
+        if !w.infeasible { w.empty_columns(p) }
+    }
+    if w.infeasible { return Presolved.Infeasible { stats: w.stats } }
+
+    let column_map: Vec<u64> = []
+    let row_map: Vec<u64> = []
+    let new_column = Vec.filled<u64>(n, 0)
+    let objective: Vec<f64> = []
+    let lower: Vec<f64> = []
+    let upper: Vec<f64> = []
+    let rhs: Vec<f64> = []
+    let entries: Vec<Triplet> = []
+    // The removed columns' share of the objective, unless that is not finite: the reduced
+    // problem has the same solutions without it, and `restore` reports what it means.
+    let offset = p.objective_offset
+    for c in 0..n {
+        if w.col_alive[c] {
+            new_column[c] = column_map.len()
+            column_map.push(c)
+            objective.push(p.objective[c])
+            lower.push(w.lower[c])
+            upper.push(w.upper[c])
+        } else {
+            offset = offset + p.objective[c] * w.fixed_value[c]
+        }
+    }
+    let num_equalities: u64 = 0
+    for r in 0..m {
+        if w.row_alive[r] {
+            if r < p.num_equalities { num_equalities = num_equalities + 1 }
+            for k in p.matrix.row_ptr[r]..p.matrix.row_ptr[r + 1] {
+                let c = p.matrix.col_indices[k]
+                if w.col_alive[c] {
+                    entries.push(Triplet { row: rhs.len(), col: new_column[c], value: p.matrix.values[k] })
+                }
+            }
+            rhs.push(p.rhs[r] - w.fixed_shift[r])
+            row_map.push(r)
+        }
+    }
+    let problem = Problem {
+        matrix: Matrix.from_triplets(rhs.len(), objective.len(), entries)?
+        objective
+        objective_offset: if offset.is_finite() { offset } else { p.objective_offset }
+        rhs
+        num_equalities
+        lower
+        upper
+    }
+    Presolved.Reduced(Reduced {
+        problem
+        stats: w.stats
+        unbounded_if_feasible: w.unbounded_if_feasible
+        undo: w.undo.clone()
+        column_map
+        row_map
+    })
+}
+
+/// `cost - K_j'y` over the duals restored so far; rows still to come hold zero.
+fn priced(t: Matrix, cost: f64, column: u64, dual: [f64]) -> f64 {
+    let rc = cost
+    for k in t.row_ptr[column]..t.row_ptr[column + 1] { rc = rc - t.values[k] * dual[t.col_indices[k]] }
+    rc
+}
+
+/// Map a solution of the reduced problem back to `p`, which it was reduced from, duals included.
+pub fn Reduced.restore(q: Reduced, p: Problem, solution: Solution) -> Solution {
+    let n = p.num_variables()
+    let m = p.num_constraints()
+    let t = p.matrix.transpose()
+    let primal = Vec.filled<f64>(n, 0.0)
+    let dual = Vec.filled<f64>(m, 0.0)
+    let reduced_costs = Vec.filled<f64>(n, 0.0)
+    // A dual that proves infeasibility is a ray, and has to stay one against `p`: a singleton
+    // row is priced from the ray alone, against the bound the reduced proof used.
+    let ray = solution.status == Status.PrimalInfeasible
+    let below = p.lower.clone()
+    let above = p.upper.clone()
+    for j in 0..q.column_map.len() {
+        let c = q.column_map[j]
+        primal[c] = solution.primal[j]
+        reduced_costs[c] = solution.reduced_costs[j]
+        below[c] = q.problem.lower[j]
+        above[c] = q.problem.upper[j]
+    }
+    for i in 0..q.row_map.len() { dual[q.row_map[i]] = solution.dual[i] }
+    for u in q.undo {
+        if u is .FixedColumn { index, value } {
+            below[index] = value
+            above[index] = value
+        }
+    }
+
+    // Newest first, so that the rows that fixed a column are priced after its reduced cost.
+    let k = q.undo.len()
+    while k > 0 {
+        k = k - 1
+        match q.undo[k] {
+            .FixedColumn { index, value } => {
+                primal[index] = value
+                reduced_costs[index] = priced(t, p.objective[index], index, dual)
+            }
+            .EmptyColumn { index, value, reduced_cost, .. } => {
+                primal[index] = value
+                reduced_costs[index] = reduced_cost
+            }
+            .EmptyRow { index } => { dual[index] = 0.0 }
+            .SingletonRow { index, column, coefficient, bound } => {
+                let rc = if ray { priced(t, 0.0, column, dual) } else { reduced_costs[column] }
+                let x = if !ray { primal[column] } else if rc > 0.0 { below[column] } else { above[column] }
+                let on_bound = (x - bound).abs() <= 1e-7 * prima.reproducible.max(1.0, bound.abs())
+                let price = if coefficient != 0.0 { rc / coefficient } else { 0.0 }
+                let in_cone = index < p.num_equalities || price >= 0.0
+                // A row its column's own bound beats never held the column.
+                let dominated = index >= p.num_equalities
+                    && (if coefficient > 0.0 { bound < p.lower[column] } else { bound > p.upper[column] })
+                if on_bound && !dominated && coefficient != 0.0 && !rc.is_nan() && rc != 0.0 && in_cone {
+                    dual[index] = price
+                    // The cost moves to the row and is not counted twice.
+                    reduced_costs[column] = reduced_costs[column] - coefficient * price
+                } else {
+                    dual[index] = 0.0
+                }
+            }
+        }
+    }
+
+    let runs_away = q.unbounded_if_feasible && solution.status == Status.Optimal
+    let status = if runs_away { Status.DualInfeasible } else { solution.status }
+    if status == Status.DualInfeasible {
+        // The primal carries the certificate: a direction, along which a removed column moves
+        // only if the objective runs away along it.
+        if runs_away { for j in 0..n { primal[j] = 0.0 } }
+        for u in q.undo {
+            match u {
+                .FixedColumn { index, .. } => { primal[index] = 0.0 }
+                .EmptyColumn { index, direction, .. } => { primal[index] = direction }
+                _ => {}
+            }
+        }
+    }
+    let kkt = p.evaluate(primal, dual)
+    // An optimal point whose objective in `p` is not finite is not a success.
+    if status == Status.Optimal && !kkt.is_finite() { status = Status.NumericalError }
+    Solution {
+        status
+        primal
+        dual
+        reduced_costs
+        objective: kkt.primal_objective
+        iterations: solution.iterations
+        restarts: solution.restarts
+        kkt
+        // Unset: they are in the reduced problem's scaling.
+        step_size: 0.0
+        primal_weight: 0.0
+    }
+}
+
+/// Solve the reduced problem and map the answer back, then the original if that ran out of
+/// iterations. The iterations reported are the sum.
+pub fn Reduced.solve(q: Reduced, p: Problem, params: Params) -> Solution fails { Invalid } {
+    let first = q.restore(p, q.problem.solve(params)?)
+    if first.status != Status.IterationLimit { return first }
+    let second = p.solve(params)?
+    let iterations = first.iterations + second.iterations
+    let kept = if second.status.is_conclusive() { second } else { first }
+    kept.iterations = iterations
+    kept
+}

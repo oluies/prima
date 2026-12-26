@@ -1,0 +1,6 @@
+// Prima's LP core in Blood. No dependencies: everything comes from Blood's `std`.
+Package {
+    name: "prima"
+    entry: "prima.conformance.main"
+    caps: [.Fs, .Env, .Stdio]
+}

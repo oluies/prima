@@ -1,0 +1,252 @@
+/// The functions on the solver's path whose last bit depends on who wrote them, computing the
+/// bits Scala's `Reproducible` computes.
+///
+/// `pow` is fdlibm's `e_pow.c`, the algorithm of Java's `StrictMath.pow`, by way of
+/// `cpp/src/reproducible.cpp`, whose names and comments say more. Blood's own `std.f64.pow` is a
+/// different algorithm and may differ in the last bit, which is enough to send a solve down
+/// another path. `hypot` uses correctly rounded operations alone.
+namespace prima.reproducible
+
+const TWO53: f64 = 9007199254740992.0
+const HUGE: f64 = 1.0e300
+const TINY: f64 = 1.0e-300
+const L1: f64 = 5.99999999999994648725e-01
+const L2: f64 = 4.28571428578550184252e-01
+const L3: f64 = 3.33333329818377432918e-01
+const L4: f64 = 2.72728123808534006489e-01
+const L5: f64 = 2.30660745775561754067e-01
+const L6: f64 = 2.06975017800338417784e-01
+const P1: f64 = 1.66666666666666019037e-01
+const P2: f64 = -2.77777777770155933842e-03
+const P3: f64 = 6.61375632143793436117e-05
+const P4: f64 = -1.65339022054652515390e-06
+const P5: f64 = 4.13813679705723846039e-08
+const LG2: f64 = 6.93147180559945286227e-01
+const LG2_H: f64 = 6.93147182464599609375e-01
+const LG2_L: f64 = -1.90465429995776804525e-09
+const OVT: f64 = 8.0085662595372944372e-17
+const CP: f64 = 9.61796693925975554329e-01
+const CP_H: f64 = 9.61796700954437255859e-01
+const CP_L: f64 = -7.02846165095275826516e-09
+const IVLN2: f64 = 1.44269504088896338700e+00
+const IVLN2_H: f64 = 1.44269502162933349609e+00
+const IVLN2_L: f64 = 1.92596299112661746887e-08
+const DP_H1: f64 = 5.84962487220764160156e-01
+const DP_L1: f64 = 1.35003920212974897128e-08
+
+@inline fn high(x: f64) -> u32 { (x.to_bits() >> 32).to_u32() }
+@inline fn low(x: f64) -> u32 { (x.to_bits() & 0xffff_ffff).to_u32() }
+@inline fn with_high(x: f64, hi: u32) -> f64 {
+    std.f64.from_bits((x.to_bits() & 0xffff_ffff) | (hi.to_u64() << 32))
+}
+@inline fn with_low(x: f64, lo: u32) -> f64 {
+    std.f64.from_bits((x.to_bits() & 0xffff_ffff_0000_0000) | lo.to_u64())
+}
+/// A word without its sign bit, as a signed number.
+@inline fn small(u: u32) -> i32 { (u & 0x7fff_ffff).to_i32() }
+
+/// Whether y is an integer, for x < 0: 0 not one, 1 odd, 2 even.
+fn integer_kind(iy: i32, ly: u32) -> i32 {
+    if iy >= 0x4340_0000 { return 2 }
+    if iy < 0x3ff0_0000 { return 0 }
+    let k = iy / 0x10_0000 - 0x3ff
+    if k > 20 {
+        let shift = (52 - k).to_u32()
+        let j = ly >> shift
+        if (j << shift) == ly { return 2 - (j & 1).to_i32() }
+        return 0
+    }
+    if ly != 0 { return 0 }
+    let shift = (20 - k).to_u32()
+    let uiy = iy.to_u32()
+    let j = uiy >> shift
+    if (j << shift) == uiy { return 2 - (j & 1).to_i32() }
+    0
+}
+
+/// log2(|x|) in two pieces, for |x| not close to 1.
+fn log2_split(ax_in: f64, ix_in: i32) -> (f64, f64) {
+    let ax = ax_in
+    let ix = ix_in
+    let n: i32 = 0
+    if ix < 0x0010_0000 {
+        ax = ax * TWO53
+        n = -53
+        ix = small(high(ax))
+    }
+    n = n + ix / 0x10_0000 - 0x3ff
+    let j = ix.to_u32() & 0x000f_ffff
+    let k: i32 = 0
+    ix = small(j | 0x3ff0_0000)
+    if j <= 0x3988E {
+        k = 0
+    } else if j < 0xBB67A {
+        k = 1
+    } else {
+        k = 0
+        n = n + 1
+        ix = ix - 0x0010_0000
+    }
+    ax = with_high(ax, ix.to_u32())
+    let bp = if k == 0 { 1.0 } else { 1.5 }
+    let dp_h = if k == 0 { 0.0 } else { DP_H1 }
+    let dp_l = if k == 0 { 0.0 } else { DP_L1 }
+
+    let u0 = ax - bp
+    let v0 = 1.0 / (ax + bp)
+    let ss = u0 * v0
+    let s_h = with_low(ss, 0)
+    let t_h0 = with_high(0.0, ((ix.to_u32() >> 1) | 0x2000_0000) + 0x0008_0000 + (k.to_u32() << 18))
+    let t_l0 = ax - (t_h0 - bp)
+    let s_l = v0 * ((u0 - s_h * t_h0) - s_h * t_l0)
+
+    let s2a = ss * ss
+    let r = s2a * s2a * (L1 + s2a * (L2 + s2a * (L3 + s2a * (L4 + s2a * (L5 + s2a * L6)))))
+    r = r + s_l * (s_h + ss)
+    let s2 = s_h * s_h
+    let t_h = with_low(3.0 + s2 + r, 0)
+    let t_l = r - ((t_h - 3.0) - s2)
+    let u = s_h * t_h
+    let v = s_l * t_h + t_l * ss
+    let p_h = with_low(u + v, 0)
+    let p_l = v - (p_h - u)
+    let z_h = CP_H * p_h
+    let z_l = CP_L * p_h + p_l * CP + dp_l
+    let t = n.to_f64()
+    let t1 = with_low(((z_h + z_l) + dp_h) + t, 0)
+    let t2 = z_l - (((t1 - t) - dp_h) - z_h)
+    (t1, t2)
+}
+
+/// 2^(p_h + p_l) times the sign s.
+fn exp2_split(p_l: f64, p_h_in: f64, s: f64) -> f64 {
+    let p_h = p_h_in
+    let ju = high(p_l + p_h)
+    let j = ju.to_i32()
+    let i = small(ju)
+    let k = i / 0x10_0000 - 0x3ff
+    let n: i32 = 0
+    if i > 0x3fe0_0000 {
+        n = j + (0x0010_0000u32 >> (k + 1).to_u32()).to_i32()
+        k = small(n.to_u32()) / 0x10_0000 - 0x3ff
+        let t = with_high(0.0, n.to_u32() & ~(0x000f_ffffu32 >> k.to_u32()))
+        n = small(((n.to_u32() & 0x000f_ffff) | 0x0010_0000) >> (20 - k).to_u32())
+        if j < 0 { n = -n }
+        p_h = p_h - t
+    }
+    let t = with_low(p_l + p_h, 0)
+    let u = t * LG2_H
+    let v = (p_l - (t - p_h)) * LG2 + t * LG2_L
+    let z = u + v
+    let w = v - (z - u)
+    let tt = z * z
+    let t1 = z - tt * (P1 + tt * (P2 + tt * (P3 + tt * (P4 + tt * P5))))
+    let r = (z * t1) / (t1 - 2.0) - (w + z * w)
+    z = 1.0 - (r - z)
+    let jz = high(z).wrapping_add(n.to_u32() << 20)
+    if jz.to_i32() < 0x0010_0000 {
+        // A subnormal result: scaled exactly while it is still normal, then once more, so that
+        // it is rounded once.
+        z = z * std.f64.from_bits((n + 100 + 1023).to_u64() << 52)
+        z = z * std.f64.from_bits((1023u64 - 100) << 52)
+    } else {
+        z = with_high(z, jz)
+    }
+    s * z
+}
+
+/// x to the power y, as fdlibm computes it.
+pub fn pow(x: f64, y: f64) -> f64 {
+    let lx = low(x)
+    let ly = low(y)
+    let hx = high(x).to_i32()
+    let hy = high(y).to_i32()
+    let ix = small(high(x))
+    let iy = small(high(y))
+    if iy == 0 && ly == 0 { return 1.0 }
+    if hx == 0x3ff0_0000 && lx == 0 { return 1.0 }
+    if ix > 0x7ff0_0000 || (ix == 0x7ff0_0000 && lx != 0) || iy > 0x7ff0_0000 || (iy == 0x7ff0_0000 && ly != 0) {
+        return x + y
+    }
+    let yisint = if hx < 0 { integer_kind(iy, ly) } else { 0 }
+    if ly == 0 {
+        if iy == 0x7ff0_0000 {
+            if ix == 0x3ff0_0000 && lx == 0 { return 1.0 }
+            if ix >= 0x3ff0_0000 { return if hy >= 0 { y } else { 0.0 } }
+            return if hy >= 0 { 0.0 } else { -y }
+        }
+        if iy == 0x3ff0_0000 { return if hy >= 0 { x } else { 1.0 / x } }
+        if hy == 0x4000_0000 { return x * x }
+        if hy == 0x3fe0_0000 && hx >= 0 { return x.sqrt() }
+    }
+    let ax = x.abs()
+    if lx == 0 && (ix == 0x7ff0_0000 || ix == 0 || ix == 0x3ff0_0000) {
+        let z = if hy < 0 { 1.0 / ax } else { ax }
+        if hx < 0 {
+            if ix == 0x3ff0_0000 && yisint == 0 { return std.f64.NAN }
+            if yisint == 1 { return -z }
+        }
+        return z
+    }
+    let s: f64 = 1.0
+    if hx < 0 {
+        if yisint == 0 { return std.f64.NAN }
+        if yisint == 1 { s = -1.0 }
+    }
+    let t1: f64 = 0.0
+    let t2: f64 = 0.0
+    if iy > 0x41e0_0000 {
+        let grows = if ix <= 0x3fef_ffff { hy < 0 } else { hy > 0 }
+        if iy > 0x43f0_0000 { return if grows { HUGE * HUGE } else { TINY * TINY } }
+        if ix < 0x3fef_ffff || ix > 0x3ff0_0000 {
+            return if grows { s * HUGE * HUGE } else { s * TINY * TINY }
+        }
+        let t = ax - 1.0
+        let w = (t * t) * (0.5 - t * (0.3333333333333333333333 - t * 0.25))
+        let u = IVLN2_H * t
+        let v = t * IVLN2_L - w * IVLN2
+        t1 = with_low(u + v, 0)
+        t2 = v - (t1 - u)
+    } else {
+        let (a, b) = log2_split(ax, ix)
+        t1 = a
+        t2 = b
+    }
+    let y1 = with_low(y, 0)
+    let p_l = (y - y1) * t1 + y * t2
+    let p_h = y1 * t1
+    let z = p_l + p_h
+    let ju = high(z)
+    let iu = low(z)
+    if ju.to_i32() >= 0x4090_0000 {
+        if ju != 0x4090_0000 || iu != 0 { return s * HUGE * HUGE }
+        if p_l + OVT > z - p_h { return s * HUGE * HUGE }
+    } else if small(ju) >= 0x4090_cc00 {
+        if ju != 0xc090_cc00 || iu != 0 { return s * TINY * TINY }
+        if p_l <= z - p_h { return s * TINY * TINY }
+    }
+    exp2_split(p_l, p_h, s)
+}
+
+pub fn hypot(a: f64, b: f64) -> f64 {
+    let x = a.abs()
+    let y = b.abs()
+    if x.is_nan() || y.is_nan() { return std.f64.NAN }
+    let m = if x > y { x } else { y }
+    if m == 0.0 || m.is_infinite() { return m }
+    let p = x / m
+    let q = y / m
+    m * (p * p + q * q).sqrt()
+}
+
+@inline fn negative(x: f64) -> bool { (x.to_bits() >> 63) == 1 }
+
+/// `java.lang.Math.min`: NaN if either argument is, and -0.0 below 0.0.
+pub fn min(a: f64, b: f64) -> f64 {
+    if a.is_nan() { a } else if a == 0.0 && b == 0.0 && negative(b) { b } else if a <= b { a } else { b }
+}
+
+/// `java.lang.Math.max`: NaN if either argument is, and 0.0 above -0.0.
+pub fn max(a: f64, b: f64) -> f64 {
+    if a.is_nan() { a } else if a == 0.0 && b == 0.0 && negative(a) { b } else if a >= b { a } else { b }
+}

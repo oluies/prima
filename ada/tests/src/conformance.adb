@@ -841,11 +841,54 @@ procedure Conformance is
       end;
    end Step_Size_Regression;
 
+   --  x fixed at 1e100 with cost 1e100: its share of the objective is beyond Big. Beside it
+   --  u + v >= 2 at costs 1 and 2, and w in no row. Presolve used to report a numerical error
+   --  for the whole problem, whatever the rest of it was.
+   procedure Constant_Regressions is
+      procedure Try
+        (Name : String; Cost_Of_W : Real; Infeasible : Boolean; Want : Solve_Status;
+         Params : Pdhg_Params := Tight)
+      is
+         --  The second row, -u - v >= -1, contradicts the first; or repeats it.
+         Sign : constant Real := (if Infeasible then -1.0 else 1.0);
+         P : constant LP := Problem
+           (Objective => [1.0e100, 1.0, 2.0, Cost_Of_W],
+            Rows => [1, 1, 2, 2], Cols => [2, 3, 2, 3], Vals => [1.0, 1.0, Sign, Sign],
+            Rhs => [2.0, (if Infeasible then -1.0 else 2.0)],
+            Lower => [Fin (1.0e100), Fin (0.0), Fin (0.0), Fin (0.0)],
+            Upper => [Fin (1.0e100), Plus_Infinity, Plus_Infinity, Plus_Infinity]);
+         R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+         S : Solution (P.N, P.M);
+      begin
+         Regression (R.Ok and then not R.Proven_Infeasible, Name,
+                     "presolve reported a numerical error or a verdict");
+         if R.Ok and then not R.Proven_Infeasible then
+            Prima.Presolve.Solve (P, R, Params, S);
+            Regression (S.Status = Want, Name,
+                        "Solve gave " & Status_Name (S.Status) & ", not " & Status_Name (Want));
+            if Want = Dual_Infeasible then
+               Regression (S.Primal = [0.0, 0.0, 0.0, 1.0], Name, "the direction is not w's");
+            elsif Want = Numerical_Error then
+               Regression (S.Primal (1) = 1.0e100 and then abs (S.Primal (2) - 2.0) < 1.0e-6,
+                           Name, "the optimal point did not come back");
+            end if;
+         end if;
+      end Try;
+   begin
+      Try ("regression constant beyond Big, unbounded", -1.0, False, Dual_Infeasible);
+      Try ("regression constant beyond Big, infeasible", 1.0, True, Primal_Infeasible);
+      Try ("regression constant beyond Big, feasible", 1.0, False, Numerical_Error);
+      --  Stopped short, it says so: more iterations would settle what the problem is.
+      Try ("regression constant beyond Big, stopped short", 1.0, True, Iteration_Limit,
+           (Max_Iterations => 3, others => <>));
+   end Constant_Regressions;
+
    procedure Regressions is
       Top : constant Real := Big;
    begin
       Recession_Regression ("regression recession upwards", 1.0);
       Recession_Regression ("regression recession downwards", -1.0);
+      Constant_Regressions;
 
       --  Duplicate entries whose sum leaves the range of Real: rejected, not accepted with a
       --  wrong value. (Rust's test uses 1e308 twice, whose sum is infinite; here an entry is

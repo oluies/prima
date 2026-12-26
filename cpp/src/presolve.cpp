@@ -473,7 +473,11 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 		return Expected<LpSolution>::Failure(restored_kkt.Message());
 	}
 	LpSolution restored = solution;
-	restored.status = status;
+	// An optimal point whose objective in the original is not finite is not a success, by the
+	// test Solve puts to its own. The other verdicts do not rest on the objective.
+	restored.status = ((status == SolveStatus::OPTIMAL) && (!restored_kkt.Value().IsFinite()))
+	                      ? SolveStatus::NUMERICAL_ERROR
+	                      : status;
 	restored.objective_value = original.PrimalObjective(primal);
 	restored.dual_objective_value = restored_kkt.Value().dual_objective;
 	restored.kkt = restored_kkt.Value();
@@ -552,7 +556,10 @@ Expected<PresolveResult> PresolveWith(const LpProblem &problem, std::size_t max_
 			offset += problem.objective[i] * s.fixed_value[i];
 		}
 	}
-	builder.ObjectiveOffset(offset);
+	// Where that constant is not finite (a product overflows, or the sum does) it is left out:
+	// the reduced problem has the same solutions without it, and with it no solve could end
+	// OPTIMAL. Restore says so where the original's objective is what was asked for.
+	builder.ObjectiveOffset(std::isfinite(offset) ? offset : problem.objective_offset);
 	for (std::size_t k = 0U; k < column_map.size(); k++) {
 		const std::size_t old = column_map[k];
 		const Status cost = builder.ObjectiveCoefficient(k, problem.objective[old]);

@@ -281,7 +281,7 @@ cd cpp && make && build/release/test/run
 
 `ada/` ports the core to SPARK Ada: the sparse matrix, the LP, scaling, KKT evaluation, the
 certificates, restarted PDHG and presolve. gnatprove proves it free of run-time errors (SPARK
-Silver: 1,832 checks, none unproved), and it is held to the same fixtures as the Rust port, bit
+Silver: 1,831 checks, none unproved), and it is held to the same fixtures as the Rust port, bit
 for bit. That is a proof that the code cannot overflow, index out of range or divide by zero,
 not that it computes the right answer; the fixtures are the evidence for that. `ada/README.md`
 says what is proved, the one assumption and the one body outside SPARK, and where it departs

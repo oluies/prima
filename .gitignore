@@ -13,6 +13,8 @@ project/project/
 
 # Rust
 rust/target/
+bench/rust/target/
+bench/rust/Cargo.lock
 
 # Python bindings
 rust/prima-py/.venv/

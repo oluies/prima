@@ -5,7 +5,7 @@
     "system": "macOS 27.4"
   },
   "prima": "0.3.1",
-  "commit": "308bd77",
+  "commit": "d10981a",
   "solve": {
     "iterations": 30000,
     "restarts": 14,
@@ -16,38 +16,38 @@
     {
       "name": "C++17",
       "toolchain": "Apple clang version 21.0.0",
-      "best_ms": 1230.0,
-      "median_ms": 1241.8
-    },
-    {
-      "name": "Rust",
-      "toolchain": "rustc 1.100.1",
-      "best_ms": 1273.6,
-      "median_ms": 1291.9
-    },
-    {
-      "name": "Scala 3 (JVM)",
-      "toolchain": "JDK 27.0.1.1",
-      "best_ms": 1535.7,
-      "median_ms": 1543.3
-    },
-    {
-      "name": "JavaScript (WebAssembly)",
-      "toolchain": "Node 26.15.1",
-      "best_ms": 1881.0,
-      "median_ms": 1896.0
+      "best_ms": 1237.9,
+      "median_ms": 1253.2
     },
     {
       "name": "Blood",
       "toolchain": "Blood 0.0.23",
-      "best_ms": 1917.3,
-      "median_ms": 1931.2
+      "best_ms": 1252.5,
+      "median_ms": 1268.3
+    },
+    {
+      "name": "Rust",
+      "toolchain": "rustc 1.100.1",
+      "best_ms": 1280.8,
+      "median_ms": 1302.3
+    },
+    {
+      "name": "Scala 3 (JVM)",
+      "toolchain": "JDK 27.0.1.1",
+      "best_ms": 1536.6,
+      "median_ms": 1566.3
+    },
+    {
+      "name": "JavaScript (WebAssembly)",
+      "toolchain": "Node 26.15.1",
+      "best_ms": 1894.9,
+      "median_ms": 1906.9
     },
     {
       "name": "SPARK Ada",
       "toolchain": "GNAT 15.3",
       "best_ms": 5877.0,
-      "median_ms": 5962.0
+      "median_ms": 6019.0
     }
   ],
   "highs": {
@@ -55,25 +55,25 @@
     "solvers": [
       {
         "name": "HiGHS dual simplex",
-        "seconds": 0.09437308297492564,
+        "seconds": 0.10321266602841206,
         "objective": 23960685.737007916,
         "iterations": 2731
       },
       {
         "name": "HiGHS interior point",
-        "seconds": 0.09611825001775287,
+        "seconds": 0.09969083400210366,
         "objective": 23960685.737007774,
         "iterations": 23
       },
       {
         "name": "Prima, 1e-4",
-        "seconds": 15.425228458014317,
+        "seconds": 15.609809916990343,
         "objective": 23960687.767332472,
         "iterations": 379072
       },
       {
         "name": "Prima, 1e-8",
-        "seconds": 19.777779167023255,
+        "seconds": 19.68713787497836,
         "objective": 23960685.7333901,
         "iterations": 480640
       }

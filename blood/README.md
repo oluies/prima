@@ -37,8 +37,8 @@ arguments.
   documentation does not promise it.
 - `reproducible.blood` has fdlibm's `pow`, as every other port does, because Blood's own is a
   different algorithm.
-- Kernels are written out in the solver's loops. Each sum still adds the same terms in the same
-  order as Rust's.
+- Each sum in `kernels.blood` adds the same terms in the same order as Rust's, which is why it is
+  not vectorised.
 
 ## Running it
 
@@ -53,9 +53,21 @@ blood run --release -- ../fixtures/lp
 
 ## Speed
 
-30,000 iterations on TIMES demo12 (3,233 rows, 18,375 nonzeros), without presolve, on an Apple
-silicon Mac: 1.95 s, against 1.29 s for the Rust port, over six interleaved runs that differed by
-less than 5%. Both end on the same bits. Nothing here has been tuned.
+It is level with the Rust port: the [benchmark page](https://oluies.github.io/prima/benchmarks.html)
+has the numbers, and `bench/run.py` takes them. The first version took half as long again. What
+made the difference, in case it helps another numeric program in Blood:
+
+- **Cut slices to one length before a loop.** `let a = x[0..n]` leaves nothing for the bounds
+  check inside to find, and without it the loop is vectorised.
+- **Keep updates apart from ordered sums.** One loop that does both is as slow as the sum.
+- **Read before you branch.** `if step > u[i] { u[i] }` stops a loop being vectorised, where
+  `let hi = u[i]` and then `if step > hi { hi }` does not.
+- **Check where the hot loop lands.** On Apple silicon the same instructions took
+  1.27 s a solve or 1.55 s, by the address of the matrix-vector product's inner loop alone; the
+  comment on `kernels.multiply` says more.
+
+The compiler's own options (`--opt 3`, `--lto thin`, `BLOOD_CPU=native`) made no difference.
+`blood profile prima.bench.main --lines --no-checksum -- FILE.json 2` finds the hot lines.
 
 ## Not ported
 

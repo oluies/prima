@@ -1,0 +1,72 @@
+/// Infeasibility and unboundedness certificates. Each gives a dimensionless violation, or none
+/// when the direction cannot be a certificate. Violations are scaled per row or column before
+/// they are summed, so that a large coefficient elsewhere cannot hide one.
+namespace prima
+
+fn squares(v: [f64]) -> f64 {
+    let s: f64 = 0.0
+    for x in v { s = s + x * x }
+    s
+}
+
+/// `v` relative to a norm. A norm that is not finite passes through as infinite.
+fn relative(v: f64, norm: f64) -> f64 {
+    if !norm.is_finite() { std.f64.INFINITY } else if norm > 0.0 { v / norm } else { 0.0 }
+}
+
+/// How far `y` is from proving that no point satisfies the rows and bounds.
+pub fn Problem.primal_infeasibility(p: Problem, y: [f64], aty: [f64], column_norms: [f64]) -> Option<f64> {
+    let norm_sq = squares(y)
+    if !(norm_sq > 0.0) || !norm_sq.is_finite() { return .None }
+    let norm = norm_sq.sqrt()
+    let value: f64 = 0.0
+    for i in 0..p.num_constraints() { value = value + p.rhs[i] * y[i] }
+    let residual_sq: f64 = 0.0
+    for i in 0..p.num_variables() {
+        let reduced = -aty[i]
+        let bound = if reduced > 0.0 { p.lower[i] } else { p.upper[i] }
+        if reduced > 0.0 || reduced < 0.0 {
+            if bound.is_infinite() {
+                let s = relative(reduced, column_norms[i])
+                residual_sq = residual_sq + s * s
+            } else {
+                value = value + bound * reduced
+            }
+        }
+    }
+    let cone_sq: f64 = 0.0
+    for i in p.num_equalities..p.num_constraints() {
+        if y[i] < 0.0 { cone_sq = cone_sq + y[i] * y[i] }
+    }
+    // Negated, so that NaN is refused too.
+    if !(value > 0.0) || !value.is_finite() { return .None }
+    let r = prima.reproducible.hypot(residual_sq.sqrt() / norm, cone_sq.sqrt() / norm)
+    if r.is_finite() { .Some(r) } else { .None }
+}
+
+/// How far `d` is from being a direction the objective falls along without end.
+pub fn Problem.dual_infeasibility(p: Problem, d: [f64], kd: [f64], row_norms: [f64]) -> Option<f64> {
+    let norm_sq = squares(d)
+    if !(norm_sq > 0.0) || !norm_sq.is_finite() { return .None }
+    let norm = norm_sq.sqrt()
+    let value: f64 = 0.0
+    for i in 0..p.num_variables() { value = value + p.objective[i] * d[i] }
+    if !(value < 0.0) || !value.is_finite() { return .None }
+    let row_sq: f64 = 0.0
+    for i in 0..p.num_constraints() {
+        let v = kd[i]
+        // Exactly zero is no violation, whatever the norm.
+        if (i < p.num_equalities || v < 0.0) && v != 0.0 {
+            let s = relative(v, row_norms[i])
+            row_sq = row_sq + s * s
+        }
+    }
+    let bound_sq: f64 = 0.0
+    for i in 0..p.num_variables() {
+        if (d[i] > 0.0 && p.upper[i] != std.f64.INFINITY) || (d[i] < 0.0 && p.lower[i] != std.f64.NEG_INFINITY) {
+            bound_sq = bound_sq + d[i] * d[i]
+        }
+    }
+    let r = prima.reproducible.hypot(row_sq.sqrt() / norm, bound_sq.sqrt() / norm)
+    if r.is_finite() { .Some(r) } else { .None }
+}

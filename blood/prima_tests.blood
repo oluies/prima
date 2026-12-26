@@ -1,0 +1,156 @@
+/// What the fixtures do not reach. Each case is one of `rust/prima-core/tests/regressions.rs`.
+namespace prima.tests
+
+const INF: f64 = std.f64.INFINITY
+
+fn tight() -> prima.Params { prima.Params { eps_abs: 1e-9, eps_rel: 1e-9, max_iterations: 200000 } }
+
+/// A problem with only `>=` rows.
+fn problem(objective: [f64], entries: [prima.Triplet], rhs: [f64], lower: [f64], upper: [f64]) -> prima.Problem
+    fails { prima.Invalid } {
+    prima.Problem {
+        objective: objective.to_vec()
+        objective_offset: 0.0
+        matrix: prima.Matrix.from_triplets(rhs.len(), objective.len(), entries)?
+        rhs: rhs.to_vec()
+        num_equalities: 0
+        lower: lower.to_vec()
+        upper: upper.to_vec()
+    }
+}
+
+fn at(row: u64, col: u64, value: f64) -> prima.Triplet { prima.Triplet { row, col, value } }
+
+fn reduced(p: prima.Problem) -> prima.Reduced fails { prima.Invalid } {
+    match p.presolve()? {
+        .Reduced(q) => q
+        .Infeasible { .. } => fail prima.Invalid { why: "presolve proved it infeasible" }
+    }
+}
+
+fn refused(rows: u64, cols: u64, entries: [prima.Triplet]) -> bool {
+    try { let _a = prima.Matrix.from_triplets(rows, cols, entries)?; false } catch { prima.Invalid { .. } => true }
+}
+
+test "pow gives fdlibm's bits" {
+    // From the C++ port, where the arguments reach each branch of e_pow.c.
+    let cases: [(f64, f64, u64); 9] = [
+        (2.0, -0.3, 4605491338724397886), (4000.0, -0.6, 4574603622139895742), (1e-310, 0.5000001, 2288155338178892805)
+        (0.9999999, 3e9, 2657762947897153935), (1.7, -1300.0, 124961106842322739), (-3.0, 5.0, 13866125855836602368)
+        (1e300, 1.1, 9218868437227405312), (0.75, 0.5, 4605975682916830378), (1.0000001, 1e5, 4607227680726504807)
+    ]
+    for (x, y, want) in cases { assert prima.reproducible.pow(x, y).to_bits() == want }
+    assert prima.reproducible.pow(-2.0, 0.5).is_nan()
+    assert prima.reproducible.pow(std.f64.NAN, 0.0) == 1.0
+}
+
+/// xorshift64, so that the C++ port can walk the same arguments.
+fn next(mut s: u64) -> u64 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 7)
+    s = s ^ (s << 17)
+    s
+}
+
+test "pow gives the C++ port's bits on 200,000 arguments" {
+    // Any bits at all, the solver's own range, results near and past both ends of the range,
+    // and small powers. One FNV-1a hash of every result; all NaNs count as one value.
+    let s: u64 = 88172645463325252
+    let h: u64 = 14695981039346656037
+    for i in 0u64..200000 {
+        let x: f64 = 0.0
+        let y: f64 = 0.0
+        if i % 4 == 0 {
+            x = std.f64.from_bits(next(mut s))
+            y = std.f64.from_bits(next(mut s))
+        } else if i % 4 == 1 {
+            x = (next(mut s) % 200000 + 1).to_f64()
+            y = -((next(mut s) % 1000).to_f64()) / 1000.0
+        } else if i % 4 == 2 {
+            x = std.f64.from_bits((next(mut s) & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000)
+            let whole = (next(mut s) % 4300).to_f64() - 2150.0
+            y = whole + (next(mut s) % 1000).to_f64() / 1000.0
+        } else {
+            x = std.f64.from_bits(next(mut s) & 0x7fff_ffff_ffff_ffff)
+            y = ((next(mut s) % 2000).to_f64() - 1000.0) / 500.0
+        }
+        let z = prima.reproducible.pow(x, y)
+        h = (h ^ if z.is_nan() { 1 } else { z.to_bits() }).wrapping_mul(1099511628211)
+    }
+    assert h == 8177636029835372303
+}
+
+test "min and max are Java's" {
+    assert prima.reproducible.min(std.f64.NAN, 1.0).is_nan() && prima.reproducible.min(1.0, std.f64.NAN).is_nan()
+    assert prima.reproducible.min(0.0, -0.0).to_bits() == (-0.0f64).to_bits()
+    assert prima.reproducible.max(-0.0, 0.0).to_bits() == 0
+}
+
+test "from_triplets merges, drops zeros and refuses what is not finite" {
+    let a = prima.Matrix.from_triplets(2, 2, [at(1, 1, 1.0), at(0, 0, 2.0), at(1, 1, -1.0), at(0, 0, 3.0)])?
+    assert a.nnz() == 1 && a.values[0] == 5.0 && a.row_ptr[2] == 1
+    assert refused(1, 1, [at(0, 0, 1e308), at(0, 0, 1e308)])
+    assert refused(1, 1, [at(0, 0, INF)])
+    assert refused(1, 1, [at(1, 0, 1.0)])
+}
+
+test "row pointers that stop short are refused" {
+    let p = problem([1.0], [at(0, 0, 1.0)], [1.0], [0.0], [INF])?
+    p.matrix.row_ptr[1] = 0
+    let why = try { p.check()?; "accepted" } catch { prima.Invalid { why } => why }
+    assert why == "the matrix is not in row form"
+}
+
+test "presolve keeps what it cannot fold into a finite number" {
+    let two = problem([0.0, 0.0, 1.0], [at(0, 0, 10.0), at(0, 1, -10.0), at(0, 2, 1.0)], [0.0]
+        [1e308, 1e308, 0.0], [1e308, 1e308, INF])?
+    assert reduced(two)?.problem == two
+    let tiny = problem([1.0], [at(0, 0, 1e-300)], [1e10], [0.0], [INF])?
+    assert reduced(tiny)?.problem == tiny
+}
+
+test "a restored DualInfeasible is a direction, not a point" {
+    // min -x - y with x - y + z >= 0 and z fixed at 5.
+    let p = problem([-1.0, -1.0, 0.0], [at(0, 0, 1.0), at(0, 1, -1.0), at(0, 2, 1.0)], [0.0]
+        [0.0, 0.0, 5.0], [INF, INF, 5.0])?
+    let s = reduced(p)?.solve(p, tight())?
+    assert s.status == prima.Status.DualInfeasible && s.primal[2] == 0.0
+    let v = p.dual_infeasibility(s.primal, p.matrix.multiply(s.primal), p.matrix.row_norms()) ?? 1.0
+    assert v <= 1e-8
+}
+
+test "a restored PrimalInfeasible prices a singleton row as part of the ray" {
+    // x >= 1 and -x - y >= 0 with x free and y >= 0.
+    let p = problem([1.0, 1.0], [at(0, 0, 1.0), at(1, 0, -1.0), at(1, 1, -1.0)], [1.0, 0.0]
+        [std.f64.NEG_INFINITY, 0.0], [INF, INF])?
+    let s = reduced(p)?.solve(p, tight())?
+    assert s.status == prima.Status.PrimalInfeasible
+    let v = p.primal_infeasibility(s.dual, p.matrix.transpose().multiply(s.dual), p.matrix.column_norms()) ?? 1.0
+    assert v <= 1e-8
+}
+
+test "a column removed as unbounded is restored inside its bounds, without a step size" {
+    let p = problem([-1.0, 1.0, 1.0], [at(0, 1, 1.0), at(0, 2, 2.0)], [2.0], [3.0, 0.0, 0.0], [INF, INF, INF])?
+    let q = reduced(p)?
+    let s = q.restore(p, q.problem.solve(prima.Params { max_iterations: 3 })?)
+    assert s.status == prima.Status.IterationLimit && s.primal[0] == 3.0
+    assert s.step_size == 0.0 && s.primal_weight == 0.0
+}
+
+test "a constant past the double range does not hide what the problem is" {
+    let cases: [(f64, f64, prima.Status); 3] = [
+        (-1.0, 1.0, .DualInfeasible), (1.0, -1.0, .PrimalInfeasible), (1.0, 1.0, .NumericalError)
+    ]
+    for (cost_of_w, sign, want) in cases {
+        // The second row repeats the first, or with the other sign contradicts it.
+        let p = problem([1e200, 1.0, 2.0, cost_of_w]
+            [at(0, 1, 1.0), at(0, 2, 1.0), at(1, 1, sign), at(1, 2, sign)]
+            [2.0, if sign > 0.0 { 2.0 } else { -1.0 }]
+            [1e200, 0.0, 0.0, 0.0], [1e200, INF, INF, INF])?
+        let q = reduced(p)?
+        assert q.problem.objective_offset.is_finite()
+        let s = q.solve(p, tight())?
+        assert s.status == want
+        if want == prima.Status.DualInfeasible { assert s.primal == [0.0, 0.0, 0.0, 1.0] }
+    }
+}

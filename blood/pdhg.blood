@@ -1,0 +1,347 @@
+/// Restarted primal-dual hybrid gradient on f64, following `rust/prima-core/src/pdhg.rs` step by
+/// step, so that both take the same path to the same bits.
+namespace prima
+
+@derive(Copy, Eq, Show) pub enum Status { Optimal, PrimalInfeasible, DualInfeasible, IterationLimit, NumericalError }
+
+pub fn Status.name(s: Status) -> str {
+    match s {
+        .Optimal => "Optimal"
+        .PrimalInfeasible => "PrimalInfeasible"
+        .DualInfeasible => "DualInfeasible"
+        .IterationLimit => "IterationLimit"
+        .NumericalError => "NumericalError"
+    }
+}
+
+/// Whether the status settles the problem.
+pub fn Status.is_conclusive(s: Status) -> bool { s is .Optimal | .PrimalInfeasible | .DualInfeasible }
+
+@derive(Copy, Eq) pub struct Params {
+    eps_abs: f64 = 1e-8
+    eps_rel: f64 = 1e-8
+    max_iterations: u64 = 100000
+    evaluation_frequency: u64 = 64
+    scaling: ScalingParams = ScalingParams {}
+    infeasibility_tolerance: f64 = 1e-8
+    restart_sufficient: f64 = 0.2
+    restart_necessary: f64 = 0.8
+    restart_artificial: f64 = 0.36
+    weight_smoothing: f64 = 0.5
+}
+
+@derive(Eq) pub struct Solution {
+    status: Status
+    primal: Vec<f64>
+    dual: Vec<f64>
+    reduced_costs: Vec<f64>
+    objective: f64
+    iterations: u64
+    restarts: u64
+    kkt: Kkt
+    /// What the solve ended on, in the scaling of the problem it solved; zero for unset.
+    step_size: f64
+    primal_weight: f64
+}
+
+const MAX_STEP_TRIALS: u64 = 60
+
+struct Solver {
+    n: u64
+    m: u64
+    scaled: Scaled
+    matrix_t: Matrix
+    x: Vec<f64>
+    y: Vec<f64>
+    kx: Vec<f64>
+    kty: Vec<f64>
+    x_next: Vec<f64>
+    y_next: Vec<f64>
+    x_bar: Vec<f64>
+    kx_bar: Vec<f64>
+    sum_x: Vec<f64>
+    sum_y: Vec<f64>
+    sum_kx: Vec<f64>
+    sum_kty: Vec<f64>
+    x_restart: Vec<f64>
+    y_restart: Vec<f64>
+    /// The iterate last evaluated, in the original problem's coordinates.
+    host_x: Vec<f64>
+    host_y: Vec<f64>
+    host_kx: Vec<f64>
+    host_kty: Vec<f64>
+    rhs_norm: f64
+    objective_norm: f64
+    column_norms: Vec<f64>
+    row_norms: Vec<f64>
+    step_size: f64
+    weight: f64
+    weight_sum: f64
+    iteration: u64
+    restarts: u64
+    last_restart: u64
+    error_at_restart: f64
+    last_candidate: f64
+}
+
+fn zeros(n: u64) -> Vec<f64> { Vec.filled<f64>(n, 0.0) }
+
+fn assign(mut to: Vec<f64>, from_: [f64]) { for i in 0..from_.len() { to[i] = from_[i] } }
+
+/// `out := alpha x + beta out`
+fn axpby_into(alpha: f64, x: [f64], beta: f64, mut out: Vec<f64>) {
+    for i in 0..x.len() { out[i] = alpha * x[i] + beta * out[i] }
+}
+
+fn Solver.new(p: Problem, params: Params) -> Solver {
+    let n = p.num_variables()
+    let m = p.num_constraints()
+    let scaled = p.scaled(params.scaling)
+    let matrix_t = scaled.problem.matrix.transpose()
+    let bound = scaled.problem.matrix.spectral_norm_bound()
+    let c_norm = norm2(scaled.problem.objective)
+    let q_norm = norm2(scaled.problem.rhs)
+    // Zero, projected into the box.
+    let x = zeros(n)
+    for i in 0..n {
+        let l = scaled.problem.lower[i]
+        let u = scaled.problem.upper[i]
+        x[i] = if 0.0 < l { l } else if 0.0 > u { u } else { 0.0 }
+    }
+    let kx = scaled.problem.matrix.multiply(x)
+    let kty = matrix_t.multiply(zeros(m))
+    Solver {
+        n, m, scaled, matrix_t
+        x_restart: x.clone()
+        x, kx, kty
+        y: zeros(m), y_restart: zeros(m)
+        x_next: zeros(n), y_next: zeros(m), x_bar: zeros(n), kx_bar: zeros(m)
+        sum_x: zeros(n), sum_y: zeros(m), sum_kx: zeros(m), sum_kty: zeros(n)
+        host_x: zeros(n), host_y: zeros(m), host_kx: zeros(m), host_kty: zeros(n)
+        rhs_norm: norm2(p.rhs)
+        objective_norm: norm2(p.objective)
+        column_norms: p.matrix.column_norms()
+        row_norms: p.matrix.row_norms()
+        step_size: if bound > 0.0 { 1.0 / bound } else { 1.0 }
+        weight: if c_norm > 0.0 && q_norm > 0.0 { c_norm / q_norm } else { 1.0 }
+        weight_sum: 0.0
+        iteration: 0, restarts: 0, last_restart: 0
+        error_at_restart: std.f64.INFINITY
+        last_candidate: std.f64.INFINITY
+    }
+}
+
+/// Evaluate the iterate, or the average since the last restart, leaving it in the host buffers.
+/// The average is formed first and unscaled second, as two roundings.
+fn Solver.evaluate(mut s: Solver, p: Problem, average: bool) -> Kkt {
+    let inv = 1.0 / s.weight_sum
+    for i in 0..s.n {
+        let x = if average { inv * s.sum_x[i] } else { s.x[i] }
+        let kty = if average { inv * s.sum_kty[i] } else { s.kty[i] }
+        s.host_x[i] = x * s.scaled.col_scale[i]
+        s.host_kty[i] = kty / s.scaled.col_scale[i]
+    }
+    for r in 0..s.m {
+        let y = if average { inv * s.sum_y[r] } else { s.y[r] }
+        let kx = if average { inv * s.sum_kx[r] } else { s.kx[r] }
+        s.host_y[r] = y * s.scaled.row_scale[r]
+        s.host_kx[r] = kx / s.scaled.row_scale[r]
+    }
+    p.evaluate_with(s.host_x, s.host_y, s.host_kx, s.host_kty)
+}
+
+fn Solver.converged(s: Solver, params: Params, k: Kkt) -> bool {
+    let gap = (k.primal_objective - k.dual_objective).abs()
+    k.is_finite()
+        && k.primal_residual <= params.eps_abs + params.eps_rel * s.rhs_norm
+        && k.dual_residual <= params.eps_abs + params.eps_rel * s.objective_norm
+        && gap <= params.eps_abs + params.eps_rel * (k.primal_objective.abs() + k.dual_objective.abs())
+}
+
+/// What the evaluated iterate certifies, infeasibility first.
+fn Solver.certified(s: Solver, p: Problem, tolerance: f64) -> Option<Status> {
+    if p.primal_infeasibility(s.host_y, s.host_kty, s.column_norms) is .Some(v) {
+        if v <= tolerance { return .Some(.PrimalInfeasible) }
+    }
+    if p.dual_infeasibility(s.host_x, s.host_kx, s.row_norms) is .Some(v) {
+        if v <= tolerance { return .Some(.DualInfeasible) }
+    }
+    .None
+}
+
+/// One accepted step, or the trials that led to a fixed point; gives the movement.
+fn Solver.step(mut s: Solver) -> f64 {
+    let trials: u64 = 0
+    while true {
+        trials = trials + 1
+        let tau = s.step_size / s.weight
+        let sigma = s.step_size * s.weight
+        let dx_sq: f64 = 0.0
+        for i in 0..s.n {
+            let step = s.x[i] - tau * (s.scaled.problem.objective[i] - s.kty[i])
+            let l = s.scaled.problem.lower[i]
+            let u = s.scaled.problem.upper[i]
+            let next = if step < l { l } else if step > u { u } else { step }
+            s.x_next[i] = next
+            s.x_bar[i] = 2.0 * next + -1.0 * s.x[i]
+            let dx = 1.0 * next + -1.0 * s.x[i]
+            dx_sq = dx_sq + dx * dx
+        }
+        s.scaled.problem.matrix.multiply_into(s.x_bar, mut s.kx_bar)
+        let dy_sq: f64 = 0.0
+        let dy_kdx: f64 = 0.0
+        for r in 0..s.m {
+            let step = s.y[r] + sigma * (s.scaled.problem.rhs[r] - s.kx_bar[r])
+            let next = if r < s.scaled.problem.num_equalities || step > 0.0 { step } else { 0.0 }
+            s.y_next[r] = next
+            let dy = 1.0 * next + -1.0 * s.y[r]
+            // K dx from the extrapolation, without another sparse product.
+            let kdx = 0.5 * s.kx_bar[r] + -0.5 * s.kx[r]
+            dy_sq = dy_sq + dy * dy
+            dy_kdx = dy_kdx + dy * kdx
+        }
+        let movement = 0.5 * (s.weight * dx_sq + dy_sq / s.weight)
+        if movement == 0.0 { return movement }
+        let interaction = dy_kdx.abs()
+        let limit = if interaction > 0.0 { movement / interaction } else { std.f64.INFINITY }
+        let t = (s.iteration + 1).to_f64()
+        let by_rule = (1.0 - prima.reproducible.pow(t, -0.3)) * limit
+        let by_cap = (1.0 + prima.reproducible.pow(t, -0.6)) * s.step_size
+        let proposed = prima.reproducible.min(by_rule, by_cap)
+        let accepted = s.step_size <= limit || trials >= MAX_STEP_TRIALS
+        if accepted {
+            axpby_into(0.5, s.kx_bar, 0.5, mut s.kx)
+            assign(mut s.x, s.x_next)
+            assign(mut s.y, s.y_next)
+            s.matrix_t.multiply_into(s.y, mut s.kty)
+            let w = s.step_size
+            s.weight_sum = s.weight_sum + w
+            axpby_into(w, s.x, 1.0, mut s.sum_x)
+            axpby_into(w, s.y, 1.0, mut s.sum_y)
+            axpby_into(w, s.kx, 1.0, mut s.sum_kx)
+            axpby_into(w, s.kty, 1.0, mut s.sum_kty)
+        }
+        if proposed.is_finite() && proposed > 0.0 { s.step_size = proposed }
+        if accepted { return movement }
+    }
+    0.0
+}
+
+fn Solver.checkpoint(mut s: Solver, p: Problem, params: Params) -> Option<(Status, Kkt)> {
+    // Recomputed, so the incremental update's rounding does not build up.
+    s.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
+    let current = s.evaluate(p, false)
+    if s.converged(params, current) { return .Some((Status.Optimal, current)) }
+    if s.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, current)) }
+    let current_error = current.weighted(s.weight)
+    let average_error = std.f64.INFINITY
+    if s.weight_sum > 0.0 {
+        let average = s.evaluate(p, true)
+        if s.converged(params, average) { return .Some((Status.Optimal, average)) }
+        // The current iterate can orbit a ray that the average settles on.
+        if s.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, average)) }
+        average_error = average.weighted(s.weight)
+    }
+    let candidate = prima.reproducible.min(current_error, average_error)
+    let sufficient = candidate <= params.restart_sufficient * s.error_at_restart
+    let necessary = candidate <= params.restart_necessary * s.error_at_restart && candidate > s.last_candidate
+    let artificial = (s.iteration - s.last_restart).to_f64() >= params.restart_artificial * s.iteration.to_f64()
+    if sufficient || necessary || artificial {
+        s.restart(p, params, average_error < current_error)
+    } else {
+        s.last_candidate = candidate
+    }
+    .None
+}
+
+fn Solver.restart(mut s: Solver, p: Problem, params: Params, use_average: bool) {
+    if use_average {
+        let inv = 1.0 / s.weight_sum
+        for i in 0..s.n {
+            s.x[i] = inv * s.sum_x[i]
+            s.kty[i] = inv * s.sum_kty[i]
+        }
+        for r in 0..s.m {
+            s.y[r] = inv * s.sum_y[r]
+            s.kx[r] = inv * s.sum_kx[r]
+        }
+    }
+    let dx_sq: f64 = 0.0
+    for i in 0..s.n {
+        let d = 1.0 * s.x[i] + -1.0 * s.x_restart[i]
+        dx_sq = dx_sq + d * d
+    }
+    let dy_sq: f64 = 0.0
+    for r in 0..s.m {
+        let d = 1.0 * s.y[r] + -1.0 * s.y_restart[r]
+        dy_sq = dy_sq + d * d
+    }
+    let primal_moved = dx_sq.sqrt()
+    let dual_moved = dy_sq.sqrt()
+    if primal_moved > 0.0 && dual_moved > 0.0 {
+        let theta = params.weight_smoothing
+        let next = prima.reproducible.pow(dual_moved / primal_moved, theta)
+            * prima.reproducible.pow(s.weight, 1.0 - theta)
+        if next.is_finite() && next > 0.0 { s.weight = next }
+    }
+    assign(mut s.x_restart, s.x)
+    assign(mut s.y_restart, s.y)
+    s.weight_sum = 0.0
+    for i in 0..s.n {
+        s.sum_x[i] = 0.0
+        s.sum_kty[i] = 0.0
+    }
+    for r in 0..s.m {
+        s.sum_y[r] = 0.0
+        s.sum_kx[r] = 0.0
+    }
+    s.restarts = s.restarts + 1
+    s.last_restart = s.iteration
+    s.error_at_restart = s.evaluate(p, false).weighted(s.weight)
+    s.last_candidate = std.f64.INFINITY
+}
+
+fn Solver.run(mut s: Solver, p: Problem, params: Params) -> (Status, Kkt) {
+    let initial = s.evaluate(p, false)
+    if s.converged(params, initial) { return (Status.Optimal, initial) }
+    s.error_at_restart = initial.weighted(s.weight)
+    while true {
+        let movement = s.step()
+        s.iteration = s.iteration + 1
+        if movement == 0.0 {
+            // A fixed point; whether it is optimal is decided on a fresh K x.
+            s.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
+            let k = s.evaluate(p, false)
+            return (if s.converged(params, k) { Status.Optimal } else { Status.NumericalError }, k)
+        }
+        if s.iteration % params.evaluation_frequency == 0 {
+            if s.checkpoint(p, params) is .Some(outcome) { return outcome }
+        }
+        if s.iteration >= params.max_iterations { return (Status.IterationLimit, s.evaluate(p, false)) }
+    }
+    (Status.NumericalError, initial)
+}
+
+/// Solve `p` from zero.
+pub fn Problem.solve(p: Problem, params: Params) -> Solution fails { Invalid } {
+    p.check()?
+    if params.max_iterations == 0 || params.evaluation_frequency == 0 {
+        fail Invalid { why: "max_iterations and evaluation_frequency must be positive" }
+    }
+    let s = Solver.new(p, params)
+    let (status, kkt) = s.run(p, params)
+    let reduced_costs: Vec<f64> = []
+    for i in 0..s.n { reduced_costs.push(p.objective[i] - s.host_kty[i]) }
+    Solution {
+        status
+        primal: s.host_x.clone()
+        dual: s.host_y.clone()
+        reduced_costs
+        objective: kkt.primal_objective
+        iterations: s.iteration
+        restarts: s.restarts
+        kkt
+        step_size: s.step_size
+        primal_weight: s.weight
+    }
+}

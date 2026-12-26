@@ -1,0 +1,173 @@
+/// Compressed sparse row matrices.
+namespace prima
+
+/// Why input was refused.
+@derive(Eq, Show) pub struct Invalid { why: str }
+
+@derive(Copy, Eq) pub struct Triplet { row: u64, col: u64, value: f64 }
+
+/// Row `r`'s entries are `row_ptr[r]..row_ptr[r + 1]`, sorted by column, none of them zero.
+@derive(Eq) pub struct Matrix {
+    rows: u64
+    cols: u64
+    row_ptr: Vec<u64>
+    col_indices: Vec<u64>
+    values: Vec<f64>
+}
+
+/// The order that sorts `keys`, each below `size`, keeping equal ones as they are in `order`.
+fn stable_order(order: [u64], keys: [u64], size: u64) -> Vec<u64> {
+    let start = Vec.filled<u64>(size + 1, 0)
+    for k in keys { start[k + 1] = start[k + 1] + 1 }
+    for i in 0..size { start[i + 1] = start[i + 1] + start[i] }
+    let out = Vec.filled<u64>(order.len(), 0)
+    for i in order {
+        let k = keys[i]
+        out[start[k]] = i
+        start[k] = start[k] + 1
+    }
+    out
+}
+
+/// From entries in any order: sorted by row then column, duplicates summed in the order given,
+/// and an entry that sums to zero dropped. Refuses an index out of range and a value, or a sum,
+/// that is not finite.
+pub fn Matrix.from_triplets(rows: u64, cols: u64, entries: [Triplet]) -> Matrix fails { Invalid } {
+    let by_row: Vec<u64> = []
+    let by_col: Vec<u64> = []
+    let order: Vec<u64> = []
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.row >= rows || e.col >= cols {
+            fail Invalid { why: "the entry at (${e.row}, ${e.col}) is outside a $rows by $cols matrix" }
+        }
+        if !e.value.is_finite() { fail Invalid { why: "the entry at (${e.row}, ${e.col}) is not finite" } }
+        by_row.push(e.row)
+        by_col.push(e.col)
+        order.push(i)
+    }
+    let sorted = stable_order(stable_order(order, by_col, cols), by_row, rows)
+    let row_ptr = Vec.filled<u64>(rows + 1, 0)
+    let col_indices: Vec<u64> = []
+    let values: Vec<f64> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        let row = by_row[sorted[i]]
+        let col = by_col[sorted[i]]
+        let sum = entries[sorted[i]].value
+        i = i + 1
+        while i < sorted.len() && by_row[sorted[i]] == row && by_col[sorted[i]] == col {
+            sum = sum + entries[sorted[i]].value
+            i = i + 1
+        }
+        if !sum.is_finite() { fail Invalid { why: "the entries at ($row, $col) sum to a value that is not finite" } }
+        if sum != 0.0 {
+            col_indices.push(col)
+            values.push(sum)
+            row_ptr[row + 1] = row_ptr[row + 1] + 1
+        }
+    }
+    for r in 0..rows { row_ptr[r + 1] = row_ptr[r + 1] + row_ptr[r] }
+    Matrix { rows, cols, row_ptr, col_indices, values }
+}
+
+pub fn Matrix.nnz(a: Matrix) -> u64 { a.values.len() }
+
+/// `out := a x`, each row summed in column order.
+pub fn Matrix.multiply_into(a: Matrix, x: [f64], mut out: Vec<f64>) {
+    let columns: [u64] = a.col_indices
+    let values: [f64] = a.values
+    let p = a.row_ptr[0]
+    for r in 0..a.rows {
+        let end = a.row_ptr[r + 1]
+        let s: f64 = 0.0
+        while p < end {
+            s = s + values[p] * x[columns[p]]
+            p = p + 1
+        }
+        out[r] = s
+    }
+}
+
+pub fn Matrix.multiply(a: Matrix, x: [f64]) -> Vec<f64> {
+    let out = Vec.filled<f64>(a.rows, 0.0)
+    a.multiply_into(x, mut out)
+    out
+}
+
+pub fn Matrix.transpose(a: Matrix) -> Matrix {
+    let row_ptr = Vec.filled<u64>(a.cols + 1, 0)
+    for c in a.col_indices { row_ptr[c + 1] = row_ptr[c + 1] + 1 }
+    for c in 0..a.cols { row_ptr[c + 1] = row_ptr[c + 1] + row_ptr[c] }
+    let next = row_ptr.clone()
+    let col_indices = Vec.filled<u64>(a.nnz(), 0)
+    let values = Vec.filled<f64>(a.nnz(), 0.0)
+    for r in 0..a.rows {
+        for p in a.row_ptr[r]..a.row_ptr[r + 1] {
+            let c = a.col_indices[p]
+            let at = next[c]
+            col_indices[at] = r
+            values[at] = a.values[p]
+            next[c] = at + 1
+        }
+    }
+    Matrix { rows: a.cols, cols: a.rows, row_ptr, col_indices, values }
+}
+
+pub fn Matrix.row_max_abs(a: Matrix, r: u64) -> f64 {
+    let m: f64 = 0.0
+    for p in a.row_ptr[r]..a.row_ptr[r + 1] {
+        let v = a.values[p].abs()
+        if v > m { m = v }
+    }
+    m
+}
+
+/// The sum of |a|^alpha over row `r`.
+pub fn Matrix.row_abs_pow_sum(a: Matrix, r: u64, alpha: f64) -> f64 {
+    let s: f64 = 0.0
+    for p in a.row_ptr[r]..a.row_ptr[r + 1] { s = s + prima.reproducible.pow(a.values[p].abs(), alpha) }
+    s
+}
+
+/// `diag(row_scale) a diag(col_scale)`, in place.
+pub fn Matrix.scale_by(mut a: Matrix, row_scale: [f64], col_scale: [f64]) {
+    for r in 0..a.rows {
+        for p in a.row_ptr[r]..a.row_ptr[r + 1] {
+            a.values[p] = a.values[p] * row_scale[r] * col_scale[a.col_indices[p]]
+        }
+    }
+}
+
+/// The largest absolute row sum.
+pub fn Matrix.norm_inf(a: Matrix) -> f64 {
+    let m: f64 = 0.0
+    for r in 0..a.rows {
+        let s: f64 = 0.0
+        for p in a.row_ptr[r]..a.row_ptr[r + 1] { s = s + a.values[p].abs() }
+        if s > m { m = s }
+    }
+    m
+}
+
+/// An upper bound on the spectral norm.
+pub fn Matrix.spectral_norm_bound(a: Matrix) -> f64 { (a.transpose().norm_inf() * a.norm_inf()).sqrt() }
+
+/// The Euclidean norm of each row, scaled by the row's largest entry so it cannot overflow.
+pub fn Matrix.row_norms(a: Matrix) -> Vec<f64> {
+    let out = Vec.filled<f64>(a.rows, 0.0)
+    for r in 0..a.rows {
+        let mx = a.row_max_abs(r)
+        if mx > 0.0 {
+            let s: f64 = 0.0
+            for p in a.row_ptr[r]..a.row_ptr[r + 1] {
+                let t = a.values[p] / mx
+                s = s + t * t
+            }
+            out[r] = mx * s.sqrt()
+        }
+    }
+    out
+}
+
+pub fn Matrix.column_norms(a: Matrix) -> Vec<f64> { a.transpose().row_norms() }

@@ -1,0 +1,113 @@
+/// The linear program and the KKT error of a primal-dual pair.
+namespace prima
+
+/// `min objective . x + objective_offset` with the first `num_equalities` rows `a x = rhs`, the
+/// rest `a x >= rhs`, and `lower <= x <= upper`, where a bound may be infinite.
+@derive(Eq) pub struct Problem {
+    objective: Vec<f64>
+    objective_offset: f64
+    matrix: Matrix
+    rhs: Vec<f64>
+    num_equalities: u64
+    lower: Vec<f64>
+    upper: Vec<f64>
+}
+
+/// Refuses a problem the solver could not read or make sense of.
+pub fn Problem.check(p: Problem) fails { Invalid } {
+    let n = p.objective.len()
+    let m = p.rhs.len()
+    if p.lower.len() != n || p.upper.len() != n || p.matrix.cols != n || p.matrix.rows != m {
+        fail Invalid { why: "the objective, bounds, rows and matrix do not fit one another" }
+    }
+    if p.num_equalities > m { fail Invalid { why: "${p.num_equalities} equalities among $m rows" } }
+    if !p.objective_offset.is_finite() { fail Invalid { why: "the objective is not finite" } }
+    for v in p.objective { if !v.is_finite() { fail Invalid { why: "the objective is not finite" } } }
+    for v in p.rhs { if !v.is_finite() { fail Invalid { why: "the right-hand side is not finite" } } }
+    for j in 0..n {
+        let l = p.lower[j]
+        let u = p.upper[j]
+        if !(l <= u) || l == std.f64.INFINITY || u == std.f64.NEG_INFINITY {
+            fail Invalid { why: "variable $j has an empty or invalid box" }
+        }
+    }
+    let a = p.matrix
+    if a.row_ptr.len() != m + 1 || a.row_ptr[0] != 0 || a.row_ptr[m] != a.values.len()
+        || a.col_indices.len() != a.values.len() {
+        fail Invalid { why: "the matrix is not in row form" }
+    }
+    for r in 0..m {
+        if a.row_ptr[r] > a.row_ptr[r + 1] { fail Invalid { why: "row $r's pointers are out of order" } }
+    }
+    for c in a.col_indices { if c >= n { fail Invalid { why: "column $c is outside the matrix" } } }
+    for v in a.values { if !v.is_finite() { fail Invalid { why: "a coefficient is not finite" } } }
+}
+
+pub fn Problem.num_variables(p: Problem) -> u64 { p.objective.len() }
+pub fn Problem.num_constraints(p: Problem) -> u64 { p.rhs.len() }
+
+pub fn Problem.primal_objective(p: Problem, x: [f64]) -> f64 {
+    let s = p.objective_offset
+    for i in 0..x.len() { s = s + p.objective[i] * x[i] }
+    s
+}
+
+@derive(Copy, Eq) pub struct Kkt {
+    primal_residual: f64
+    dual_residual: f64
+    primal_objective: f64
+    dual_objective: f64
+}
+
+pub fn Kkt.is_finite(k: Kkt) -> bool {
+    k.primal_residual.is_finite() && k.dual_residual.is_finite()
+        && k.primal_objective.is_finite() && k.dual_objective.is_finite()
+}
+
+/// The error a restart is judged by, its two sides balanced by the primal weight.
+pub fn Kkt.weighted(k: Kkt, w: f64) -> f64 {
+    let gap = k.primal_objective - k.dual_objective
+    (w * k.primal_residual * k.primal_residual + (k.dual_residual * k.dual_residual) / w + gap * gap).sqrt()
+}
+
+pub fn norm2(a: [f64]) -> f64 {
+    let s: f64 = 0.0
+    for v in a { s = s + v * v }
+    s.sqrt()
+}
+
+/// `x` and `y` against `p`, given `ax` and `aty`. A reduced cost that pushes a variable towards
+/// an infinite bound cannot be absorbed there, and counts as dual residual.
+pub fn Problem.evaluate_with(p: Problem, x: [f64], y: [f64], ax: [f64], aty: [f64]) -> Kkt {
+    let primal_sq: f64 = 0.0
+    for i in 0..p.num_constraints() {
+        let r = if i < p.num_equalities { ax[i] - p.rhs[i] } else { p.rhs[i] - ax[i] }
+        if i >= p.num_equalities && !(r > 0.0) { r = 0.0 }
+        primal_sq = primal_sq + r * r
+    }
+    let dual_objective = p.objective_offset
+    for i in 0..y.len() { dual_objective = dual_objective + p.rhs[i] * y[i] }
+    let dual_sq: f64 = 0.0
+    for i in 0..p.num_variables() {
+        let reduced = p.objective[i] - aty[i]
+        if reduced > 0.0 {
+            let l = p.lower[i]
+            if l == std.f64.NEG_INFINITY { dual_sq = dual_sq + reduced * reduced }
+            else { dual_objective = dual_objective + l * reduced }
+        } else if reduced < 0.0 {
+            let u = p.upper[i]
+            if u == std.f64.INFINITY { dual_sq = dual_sq + reduced * reduced }
+            else { dual_objective = dual_objective + u * reduced }
+        }
+    }
+    Kkt {
+        primal_residual: primal_sq.sqrt()
+        dual_residual: dual_sq.sqrt()
+        primal_objective: p.primal_objective(x)
+        dual_objective
+    }
+}
+
+pub fn Problem.evaluate(p: Problem, x: [f64], y: [f64]) -> Kkt {
+    p.evaluate_with(x, y, p.matrix.multiply(x), p.matrix.transpose().multiply(y))
+}

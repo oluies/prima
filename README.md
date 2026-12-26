@@ -260,15 +260,16 @@ reaches, and every other implementation is tested against those files.
 | JavaScript | `rust/prima-wasm` | Rust as WebAssembly | Scala's exact bits | npm |
 | C++17 | `cpp/` | LP core and MPS reader | bit for bit | no |
 | SPARK Ada | `ada/` | LP core | bit for bit | no |
+| Blood | `blood/` | LP core, an experiment on a pre-alpha compiler | bit for bit | no |
 | Lean 4 | `lean/` | proofs, and an exact re-check | checks Scala's answers | no |
 
 "LP core" is the sparse matrix, the LP problem, scaling, restarted PDHG, KKT evaluation, the
-infeasibility certificates and presolve. The C++ and SPARK ports leave out mixed precision, the
-SIMD kernels, branch-and-bound and the modelling layer, and SPARK also the MPS reader, warm
-starts, time limits and cancellation.
+infeasibility certificates and presolve. The C++, SPARK and Blood ports leave out mixed precision,
+the SIMD kernels, branch-and-bound and the modelling layer, and SPARK and Blood also the MPS
+reader, warm starts, time limits and cancellation.
 
 Bit for bit covers the solution of an optimal solve, with its status, iterations and restarts,
-and in the Rust, C++ and SPARK ports the certificate of an infeasible or unbounded one.
+and in the Rust, C++, SPARK and Blood ports the certificate of an infeasible or unbounded one.
 
 ## Rust
 
@@ -399,8 +400,8 @@ for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install
 `main` is protected: changes arrive as pull requests, and the required CI checks -- the source
 checks, the JVM tests on JDK 21, 25 and 27, the validation reports, the Rust job, the Python job
 on 3.10 and 3.15, the JavaScript job on Node 20 and 26, and the C++, SPARK, Lean, Kani and
-Stainless jobs -- have to pass before one merges. The JDK 28 early-access leg reports without
-gating.
+Stainless jobs -- have to pass before one merges. The JDK 28 early-access leg and the Blood
+job report without gating.
 
 ## Releasing
 

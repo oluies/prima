@@ -168,12 +168,12 @@ object Pdhg:
     private val upper = k.upload(sp.upperRaw)
 
     // Iterates and their matrix products.
-    private val x     = k.allocate(n)
-    private val y     = k.allocate(m)
+    private var x     = k.allocate(n)
+    private var y     = k.allocate(m)
     private val kx    = k.allocate(m)
     private val ktY   = k.allocate(n)
-    private val xNext = k.allocate(n)
-    private val yNext = k.allocate(m)
+    private var xNext = k.allocate(n)
+    private var yNext = k.allocate(m)
     private val xBar  = k.allocate(n)
     private val kxBar = k.allocate(m)
     private val dx    = k.allocate(n)
@@ -408,8 +408,14 @@ object Pdhg:
           if stepSize <= limit || trials >= MaxStepTrials then
             // K xNext = (K xBar + K x) / 2, again from the extrapolation.
             k.axpby(0.5, kxBar, 0.5, kx, kx)
-            k.copy(xNext, x)
-            k.copy(yNext, y)
+            // The accepted iterate becomes the current one by changing places with
+            // it: the next step overwrites `xNext` and `yNext` before reading them.
+            val oldX = x
+            val oldY = y
+            x = xNext
+            y = yNext
+            xNext = oldX
+            yNext = oldY
             k.spmv(matrixTranspose, y, ktY)
             accumulate(stepSize)
             accepted = true

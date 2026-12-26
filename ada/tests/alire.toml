@@ -3,7 +3,7 @@ description = "Conformance tests of the SPARK port against the shared fixtures"
 version = "0.1.0-dev"
 licenses = "Apache-2.0"
 maintainers-logins = ["oluies"]
-executables = ["conformance"]
+executables = ["conformance", "solve_bench"]
 project-files = ["prima_spark_tests.gpr"]
 
 [[depends-on]]

@@ -1,0 +1,10 @@
+[package]
+name = "prima-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+prima-lp = { path = "../../rust/prima-core" }
+
+[workspace]

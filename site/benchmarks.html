@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prima benchmarks</title>
+<meta name="description" content="How long Prima takes: the same solve in six implementations, against HiGHS, and where the time goes.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Prima benchmarks">
+<meta property="og:description" content="How long Prima takes: the same solve in six implementations, against HiGHS, and where the time goes.">
+<meta property="og:url" content="https://oluies.github.io/prima/benchmarks.html">
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1b1c1f; --muted: #5c5f66; --border: #d6d9de; --panel: #f2f3f5;
+    --focus: #1d5fbf; --s1: #257de0; --s1-lift: #1a66bd; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1d21; --fg: #eceef1; --muted: #a7abb3; --border: #3a3e45; --panel: #25282d;
+      --focus: #8cb8ff; --s1: #338ced; --s1-lift: #62a8f5; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 17px; margin: 40px 0 4px; }
+  p { max-width: 80ch; }
+  a { color: inherit; }
+  code { font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .unit { color: var(--muted); font-size: 13px; margin: 12px 0 6px; }
+  /* Name, then the bar with its value at the tip. The bars share one baseline and one scale. */
+  .chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px; margin: 0; }
+  .row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 32px;
+         border-radius: 4px; }
+  .name { font-size: 14px; }
+  .plot { display: flex; align-items: center; gap: 8px; border-left: 1px solid var(--border); min-height: 32px;
+          padding-right: 76px; }
+  .bar { height: 18px; background: var(--s1); border-radius: 0 4px 4px 0; min-width: 2px; flex: none; }
+  .row:hover .bar, .row:focus-visible .bar { background: var(--s1-lift); }
+  .value { font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; margin-right: -76px; }
+  @media (max-width: 520px) {
+    .chart { grid-template-columns: minmax(0, 1fr); }
+    .name { padding-top: 6px; }
+    .plot { min-height: 24px; }
+  }
+  #tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--border);
+         border-radius: 6px; padding: 6px 10px; font-size: 13px; max-width: 280px; z-index: 1; }
+  #tip strong { display: block; font-variant-numeric: tabular-nums; }
+  #tip span { color: var(--muted); }
+  details { font-size: 13px; margin: 10px 0; }
+  summary { cursor: pointer; color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; margin-top: 6px; }
+  th, td { text-align: right; padding: 3px 16px 3px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .facts, footer { color: var(--muted); font-size: 13px; }
+  pre { background: var(--panel); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font-size: 13px; }
+  footer { margin-top: 40px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prima benchmarks</h1>
+  <p>How long <a href="https://github.com/oluies/prima">Prima</a> takes, on one machine and mostly one model. The
+    numbers show how the implementations compare and where the time goes, not how Prima would do on your model.</p>
+  <p class="facts" id="facts">Loading the measurements…</p>
+
+  <h2>One solve, six implementations</h2>
+  <p>Each runs the same 30,000 iterations on TIMES demo12, an energy-system model of 3,233 rows, 4,485 columns and
+    18,375 nonzeros. They do the same arithmetic in the same order and end on the same bits, so the difference is the
+    language, its compiler and the checks it makes. The SPARK port tests every array index and range as it runs.</p>
+  <p class="unit">Seconds, best of <span id="solves"></span> solves. One thread. Shorter is faster.</p>
+  <div class="chart" id="implementations"></div>
+  <details><summary>As a table</summary><div class="scroll" id="implementations-table"></div></details>
+
+  <h2>Against HiGHS</h2>
+  <p>The same model solved to an optimum, through each solver's Python package. A model this small belongs to simplex
+    and interior-point methods, and <a href="https://highs.dev">HiGHS</a> is far faster and more accurate. First-order
+    methods earn their place on models too large to factorise, which this page does not measure. Demo12 is also a
+    hard case for them: its objective is a single variable at the end of a chain of equalities.</p>
+  <p class="unit">Seconds to an optimum, best of 3. Prima's tolerance is relative and absolute.</p>
+  <div class="chart" id="highs"></div>
+  <details><summary>As a table, with the objectives</summary><div class="scroll" id="highs-table"></div></details>
+
+  <h2>Where the time goes</h2>
+  <p>Milliseconds in each kernel over one solve of scigrid-de, a power-system model of 23,688 rows and 60,552 columns,
+    to a tolerance of 1e-4 in 14,848 iterations: Prima 0.3.0 on the JVM. More than half is the sparse matrix-vector
+    product, and most of the rest is passes over vectors, so on a model this size the solver mostly waits for memory.</p>
+  <p class="unit">Milliseconds in the kernel. Measured once, on another day, and reported in
+    <a href="https://github.com/oluies/prima/issues/38#issuecomment-8063567690">issue 38</a>.</p>
+  <div class="chart" id="kernels"></div>
+  <details><summary>As a table</summary><div class="scroll" id="kernels-table"></div></details>
+
+  <h2>Run it yourself</h2>
+  <p>One script builds every implementation, checks that they agree, and writes the numbers in the first two charts.
+    <a href="https://github.com/oluies/prima/blob/main/bench/README.md">Its README</a> says what it needs and how the
+    times are taken.</p>
+  <pre>uv run bench/run.py</pre>
+
+  <footer>The numbers: <a href="benchmarks.json">benchmarks.json</a>.
+    <a href="playground.html">The playground</a> solves models in the browser. Source:
+    <a href="https://github.com/oluies/prima">github.com/oluies/prima</a>.</footer>
+</main>
+<div id="tip" role="status" hidden></div>
+<script type="module">
+  const KERNELS = [
+    ["Matrix-vector product", 4683, 29930], ["Vector sums (axpby)", 1598, 133660], ["Primal step", 1051, 14848],
+    ["Three reductions in one pass", 804, 14848], ["Copies", 260, null], ["Dual step", 153, null],
+  ];
+  const $ = (id) => document.getElementById(id);
+  const make = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const seconds = (s) => `${s.toFixed(2)} s`;
+  const whole = (n) => n.toLocaleString("en-US");
+
+  const tip = $("tip");
+  function show(row, value, name, notes) {
+    tip.replaceChildren(make("strong", "", value), make("div", "", name), ...notes.map((n) => {
+      const line = make("div");
+      line.append(make("span", "", n));
+      return line;
+    }));
+    tip.hidden = false;
+    const at = row.getBoundingClientRect();
+    const box = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(at.left + at.width / 2, innerWidth - box.width - 8))}px`;
+    tip.style.top = `${at.top > box.height + 8 ? at.top - box.height - 4 : at.bottom + 4}px`;
+  }
+
+  // rows: { name, value, label, notes }, one measure on one scale from zero.
+  function bars(id, rows) {
+    const most = Math.max(...rows.map((r) => r.value));
+    for (const r of rows) {
+      const row = make("div", "row");
+      row.tabIndex = 0;
+      row.setAttribute("aria-label", `${r.name}: ${r.label}`);
+      const bar = make("div", "bar");
+      bar.style.width = `${(100 * r.value) / most}%`;
+      const plot = make("div", "plot");
+      plot.append(bar, make("div", "value", r.label));
+      row.append(make("div", "name", r.name), plot);
+      for (const on of ["pointerenter", "focus"]) row.addEventListener(on, () => show(row, r.label, r.name, r.notes));
+      for (const off of ["pointerleave", "blur"]) row.addEventListener(off, () => { tip.hidden = true; });
+      $(id).append(row);
+    }
+  }
+
+  function table(id, head, rows) {
+    const t = make("table");
+    const line = (cells, tag) => {
+      const tr = make("tr");
+      tr.append(...cells.map((c) => make(tag, "", c)));
+      return tr;
+    };
+    t.append(line(head, "th"), ...rows.map((r) => line(r, "td")));
+    $(id).append(t);
+  }
+  addEventListener("scroll", () => { tip.hidden = true; }, { passive: true });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hidden = true; });
+
+  bars("kernels", KERNELS.map(([name, ms, calls]) => ({
+    name, value: ms, label: `${whole(ms)} ms`,
+    notes: calls === null ? [] : [`${whole(calls)} calls`],
+  })));
+  table("kernels-table", ["Kernel", "Milliseconds", "Calls"],
+    KERNELS.map(([name, ms, calls]) => [name, whole(ms), calls === null ? "not reported" : whole(calls)]));
+
+  try {
+    const d = await (await fetch("benchmarks.json")).json();
+    $("facts").textContent = `Prima ${d.prima} on ${d.machine.cpu}, ${d.machine.system}, measured ${d.date}.`;
+    $("solves").textContent = d.solve.solves;
+    const fastest = d.implementations[0].best_ms;
+    bars("implementations", d.implementations.map((r) => ({
+      name: r.name, value: r.best_ms, label: seconds(r.best_ms / 1000),
+      notes: [`median ${seconds(r.median_ms / 1000)}`, `${(r.best_ms / fastest).toFixed(1)} times the fastest`, r.toolchain],
+    })));
+    table("implementations-table", ["Implementation", "Best", "Median", "Of the fastest", "Toolchain"],
+      d.implementations.map((r) => [r.name, seconds(r.best_ms / 1000), seconds(r.median_ms / 1000),
+        `${(r.best_ms / fastest).toFixed(1)}×`, r.toolchain]));
+    bars("highs", d.highs.solvers.map((r) => ({
+      name: r.name, value: r.seconds, label: seconds(r.seconds),
+      notes: [`${whole(r.iterations)} iterations`, `objective ${r.objective.toFixed(3)}`],
+    })));
+    table("highs-table", ["Solver", "Time", "Iterations", "Objective"],
+      d.highs.solvers.map((r) => [r.name, seconds(r.seconds), whole(r.iterations), r.objective.toFixed(3)]));
+  } catch (e) {
+    $("facts").textContent = `The measurements could not be loaded: ${e.message}`;
+  }
+</script>
+</body>
+</html>

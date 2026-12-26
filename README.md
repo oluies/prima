@@ -22,6 +22,9 @@ are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching t
 Try it in the browser: the [Prima playground](https://oluies.github.io/prima/playground.html) solves LPs and
 MILPs in the page, from the same Scala sources compiled to JavaScript.
 
+The [benchmarks](https://oluies.github.io/prima/benchmarks.html) time the same solve in six
+implementations, compare Prima with HiGHS, and show where the time goes.
+
 ## Modules
 
 | Module | What it is | Published |

@@ -1,0 +1,44 @@
+/// `bench FILE.json ROUNDS` times the solve for `bench/run.py`, as `bench/rust` does.
+namespace prima.bench
+
+@derive(std.Json) struct Input {
+    rows: u64
+    cols: u64
+    num_equalities: u64
+    objective: Vec<f64>
+    objective_offset: f64
+    rhs: Vec<f64>
+    lower: Vec<Option<f64>>
+    upper: Vec<Option<f64>>
+    row_ptr: Vec<u64>
+    col_indices: Vec<u64>
+    values: Vec<f64>
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, prima.Invalid } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let d = std.json.decode<Input>(std.sys.Fs.read_text(args[0])?)?
+        let p = prima.Problem {
+            objective: d.objective.clone()
+            objective_offset: d.objective_offset
+            matrix: prima.Matrix {
+                rows: d.rows
+                cols: d.cols
+                row_ptr: d.row_ptr.clone()
+                col_indices: d.col_indices.clone()
+                values: d.values.clone()
+            }
+            rhs: d.rhs.clone()
+            num_equalities: d.num_equalities
+            lower: prima.conformance.bounds(d.lower, std.f64.NEG_INFINITY)
+            upper: prima.conformance.bounds(d.upper, std.f64.INFINITY)
+        }
+        for _ in 0..std.num.parse_u64(args[1])? {
+            let start = std.perf.now_ns()
+            let s = p.solve(prima.Params { max_iterations: 30000 })?
+            let ms = (std.perf.now_ns() - start).to_f64() / 1e6
+            std.sys.Stdio.write_out("${s.status.name()} ${s.iterations} ${s.restarts} ${s.objective.to_bits()} $ms\n")?
+        }
+    }
+}

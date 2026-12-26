@@ -517,6 +517,49 @@ TEST_CASE("an MPS number past the double range reads as infinity or zero", "[mps
 	}
 }
 
+TEST_CASE("which tokens are numbers is the same in the three readers", "[mps]") {
+	// As the Scala and Rust tests of the same name, with the same tokens.
+	const auto read = [](const std::string &bounds) {
+		return prima::ReadMps(Mps("    X    R1   1.0\n", "", bounds), "t");
+	};
+	for (const std::string token : {"inf", "Inf", "INF", "infinity", "Infinity", "INFINITY"}) {
+		for (const std::string &up : {token, "+" + token}) {
+			const auto p = read(" UP BND  X  5\n UP BND  X  " + up + "\n");
+			INFO(up << ": " << p.Message());
+			REQUIRE(p.HasValue());
+			CHECK(p.Value().problem.upper[0] == INF);
+		}
+		const auto p = read(" LO BND  X  -" + token + "\n");
+		INFO("-" << token << ": " << p.Message());
+		REQUIRE(p.HasValue());
+		CHECK(p.Value().problem.lower[0] == -INF);
+	}
+	const std::vector<std::pair<std::string, double>> decimals = {
+	    {"7", 7.0}, {"+7.", 7.0}, {".5", 0.5}, {"1E+2", 100.0}, {"-0.25e1", -2.5}};
+	for (const auto &d : decimals) {
+		const auto p = read(" UP BND  X  " + d.first + "\n");
+		INFO(d.first << ": " << p.Message());
+		REQUIRE(p.HasValue());
+		CHECK(p.Value().problem.upper[0] == d.second);
+	}
+	for (const std::string token : {"nan", "NaN", "NAN", "+nan", "-NaN"}) {
+		const auto e = read(" UP BND  X  " + token + "\n");
+		INFO(token << ": " << e.Message());
+		REQUIRE_FALSE(e.HasValue());
+		CHECK(Mentions(e.Message(), "not finite"));
+	}
+	// The last two are UTF-8: a dotless i, which Java's equalsIgnoreCase takes for an i, before
+	// "nf", and an Arabic-Indic one.
+	for (const std::string token :
+	     {"1D",     "1d", "2.5f", "2.5F", "0x10", "0x1p3", "infin", "infinite", "inf.",       "+-inf",   "--1",
+	      "nan(1)", ".",  "+",    "e5",   "1e",   "1e+",   "1_000", "1,5",      "\xC4\xB1nf", "\xD9\xA1"}) {
+		const auto e = read(" UP BND  X  " + token + "\n");
+		INFO(token << ": " << e.Message());
+		REQUIRE_FALSE(e.HasValue());
+		CHECK(Mentions(e.Message(), "'" + token + "' is not a number"));
+	}
+}
+
 TEST_CASE("an MPS value that is not finite where one is needed is an error", "[mps]") {
 	const std::string x = "    X    R1   1.0\n";
 	const std::vector<std::pair<std::string, std::string>> cases = {

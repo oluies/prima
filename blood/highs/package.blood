@@ -1,0 +1,14 @@
+// `prima.Problem` solved by HiGHS, through its C library. Unpack a static release of HiGHS into
+// `vendor/` first; README.md in the folder above says how.
+Package {
+    name: "prima_highs"
+    entry: "prima_highs.conformance.main"
+    deps: [Dep { name: "prima", source: .Path { path: ".." }, caps: [.Fs, .Env, .Stdio] }]
+    caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["Highs_*"]
+        common: Link { lib_dirs: ["vendor/lib"], libs: ["highs", "highs_extras", "z"] }
+        macos: Link { libs: ["c++"] }
+        linux: Link { libs: ["stdc++", "m"] }
+    }
+}

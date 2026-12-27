@@ -1,0 +1,149 @@
+/// HiGHS behind the same types: a `prima.Problem` in, a `prima.Solution` out.
+///
+/// A package of its own, so that the port stays free of C code. HiGHS is a simplex and
+/// interior-point solver: it ends at a vertex, exact but for rounding, and on small and medium
+/// problems it is far faster than PDHG. The bit-for-bit agreement between Prima's ports says
+/// nothing about this package: it calls another solver.
+namespace prima_highs
+
+@repr(transparent) @derive(Copy) struct Handle { priv raw: u64 }
+
+/// The part of `highs_c_api.h` used here, for a HiGHS built with 32-bit indices, as every release
+/// is.
+pub extern service Lib {
+    fn create() -> Option<Handle> = "Highs_create"
+    fn destroy(h: Handle) = "Highs_destroy"
+    fn set_bool(h: Handle, option: std.ffi.CStr, value: i32) -> i32 = "Highs_setBoolOptionValue"
+    fn set_string(h: Handle, option: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "Highs_setStringOptionValue"
+    fn pass_lp(
+        h: Handle, cols: i32, rows: i32, nonzeros: i32, format: i32, sense: i32, offset: f64
+        @ptr cost: [f64], @ptr col_lower: [f64], @ptr col_upper: [f64]
+        @ptr row_lower: [f64], @ptr row_upper: [f64]
+        @ptr starts: [i32], @ptr columns: [i32], @ptr values: [f64]
+    ) -> i32 = "Highs_passLp"
+    fn run(h: Handle) -> i32 = "Highs_run"
+    fn model_status(h: Handle) -> i32 = "Highs_getModelStatus"
+    fn int_info(h: Handle, name: std.ffi.CStr, @ptr mut value: [i32]) -> i32 = "Highs_getIntInfoValue"
+    fn solution(
+        h: Handle, @ptr mut col_value: [f64], @ptr mut col_dual: [f64]
+        @ptr mut row_value: [f64], @ptr mut row_dual: [f64]
+    ) -> i32 = "Highs_getSolution"
+}
+
+const ERROR: i32 = -1
+const ROW_WISE: i32 = 2
+const MINIMIZE: i32 = 1
+
+const MODEL_EMPTY: i32 = 6
+const OPTIMAL: i32 = 7
+const INFEASIBLE: i32 = 8
+const UNBOUNDED_OR_INFEASIBLE: i32 = 9
+const UNBOUNDED: i32 = 10
+const ITERATION_LIMIT: i32 = 14
+
+/// Solve `p`, whose parts are checked first as `prima.Problem.solve` checks them.
+///
+/// The vectors are empty and the numbers NaN unless the status is `Optimal`. The duals have
+/// Prima's sign, each the derivative of the objective with respect to its row's right-hand side,
+/// and `kkt` is computed here from the point and the duals. The restarts, the step size and the
+/// primal weight are zero.
+pub fn solve(p: prima.Problem, presolve: bool = true) -> prima.Solution needs { Lib } fails { prima.Invalid } {
+    p.check()?
+    let most: u64 = 2147483647
+    if p.num_variables() > most || p.num_constraints() > most || p.matrix.values.len() > most {
+        fail prima.Invalid { why: "the problem is too large for HiGHS's 32-bit indices" }
+    }
+    let (s, undecided) = solve_once(p, presolve)
+    // Presolve can prove "unbounded or infeasible" without learning which. The simplex tells.
+    if undecided && presolve { solve_once(p, false).0 } else { s }
+}
+
+fn solve_once(p: prima.Problem, presolve: bool) -> (prima.Solution, bool) needs { Lib } {
+    if Lib.create() is .Some(h) {
+        defer Lib.destroy(h)
+        if !ran(h, p, presolve) { return (without(prima.Status.NumericalError, 0), false) }
+        let steps = count(h, c"simplex_iteration_count") + count(h, c"ipm_iteration_count")
+        let model = Lib.model_status(h)
+        if model == MODEL_EMPTY {
+            // No columns. The rows then say `0 = q` or `0 >= q`, which HiGHS does not look at.
+            let holds = rows_hold_at_zero(p)
+            if !holds { return (without(prima.Status.PrimalInfeasible, 0), false) }
+            return (answer(p, [], zeros(p.num_constraints()), [], 0), false)
+        }
+        if model == OPTIMAL {
+            let x = zeros(p.num_variables())
+            let reduced = zeros(p.num_variables())
+            let activity = zeros(p.num_constraints())
+            let y = zeros(p.num_constraints())
+            if Lib.solution(h, mut x, mut reduced, mut activity, mut y) == ERROR {
+                return (without(prima.Status.NumericalError, steps), false)
+            }
+            return (answer(p, x, y, reduced, steps), false)
+        }
+        let status = if model == INFEASIBLE { prima.Status.PrimalInfeasible }
+            else if model == UNBOUNDED { prima.Status.DualInfeasible }
+            else if model == ITERATION_LIMIT { prima.Status.IterationLimit }
+            else { prima.Status.NumericalError }
+        (without(status, steps), model == UNBOUNDED_OR_INFEASIBLE)
+    } else {
+        (without(prima.Status.NumericalError, 0), false)
+    }
+}
+
+/// Give the problem to HiGHS and run it.
+fn ran(h: Handle, p: prima.Problem, presolve: bool) -> bool needs { Lib } {
+    // `a x = q` for the equalities, `a x >= q` for the rest.
+    let row_upper: Vec<f64> = []
+    for r in 0..p.num_constraints() {
+        row_upper.push(if r < p.num_equalities { p.rhs[r] } else { std.f64.INFINITY })
+    }
+    let starts = indices(p.matrix.row_ptr)
+    let columns = indices(p.matrix.col_indices)
+    Lib.set_bool(h, c"output_flag", 0) != ERROR
+        && (presolve || Lib.set_string(h, c"presolve", c"off") != ERROR)
+        && Lib.pass_lp(h, p.matrix.cols.to_i32(), p.matrix.rows.to_i32(), p.matrix.values.len().to_i32(),
+            ROW_WISE, MINIMIZE, p.objective_offset, p.objective, p.lower, p.upper, p.rhs, row_upper,
+            starts, columns, p.matrix.values) != ERROR
+        && Lib.run(h) != ERROR
+}
+
+fn indices(from: [u64]) -> Vec<i32> {
+    let to: Vec<i32> = []
+    for v in from { to.push(v.to_i32()) }
+    to
+}
+
+fn zeros(n: u64) -> Vec<f64> {
+    let v: Vec<f64> = []
+    for _ in 0..n { v.push(0.0) }
+    v
+}
+
+fn count(h: Handle, name: std.ffi.CStr) -> u64 needs { Lib } {
+    let value: Vec<i32> = [0]
+    if Lib.int_info(h, name, mut value) != ERROR && value[0] > 0 { value[0].to_u64() } else { 0 }
+}
+
+fn rows_hold_at_zero(p: prima.Problem) -> bool {
+    for r in 0..p.num_constraints() {
+        if p.rhs[r] > 0.0 || (r < p.num_equalities && p.rhs[r] != 0.0) { return false }
+    }
+    true
+}
+
+fn answer(p: prima.Problem, x: Vec<f64>, y: Vec<f64>, reduced: Vec<f64>, iterations: u64) -> prima.Solution {
+    let kkt = p.evaluate(x, y)
+    prima.Solution {
+        status: prima.Status.Optimal, primal: x.clone(), dual: y.clone(), reduced_costs: reduced.clone()
+        objective: kkt.primal_objective, iterations, restarts: 0, kkt, step_size: 0.0, primal_weight: 0.0
+    }
+}
+
+fn without(status: prima.Status, iterations: u64) -> prima.Solution {
+    let nan = std.f64.NAN
+    let kkt = prima.Kkt { primal_residual: nan, dual_residual: nan, primal_objective: nan, dual_objective: nan }
+    prima.Solution {
+        status, primal: [], dual: [], reduced_costs: [], objective: nan, iterations, restarts: 0, kkt
+        step_size: 0.0, primal_weight: 0.0
+    }
+}

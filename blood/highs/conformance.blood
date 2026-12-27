@@ -1,0 +1,80 @@
+/// The HiGHS package against Scala's recorded answers on `fixtures/lp`. HiGHS shares no code with
+/// either Prima, so this checks the translation to it. Within a tolerance: the bits are Prima's
+/// alone.
+///
+///     blood run --release prima_highs.conformance.main -- ../fixtures/lp
+namespace prima_highs.conformance
+
+struct Tally {
+    failures: Vec<str>
+    optima: u64
+    others: u64
+}
+
+fn Tally.expect(mut t: Tally, ok: bool, what: str) { if !ok { t.failures.push(what.clone()) } }
+
+fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-6 * larger(1.0, larger(a.abs(), b.abs())) }
+fn larger(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+fn Tally.check(mut t: Tally, f: prima.conformance.Fixture, presolve: bool) needs { prima_highs.Lib } fails { prima.Invalid } {
+    let p = prima.conformance.problem(f)
+    let s = prima_highs.solve(p, presolve)?
+    t.expect(s.status.name() == f.scala.status, "${f.name}: ${s.status.name()}, not ${f.scala.status}")
+    if s.status != prima.Status.Optimal {
+        t.others = t.others + 1
+        t.expect(s.primal.len() == 0 && s.objective.is_nan(), "${f.name}: numbers without an optimum")
+        return
+    }
+    t.optima = t.optima + 1
+    if f.scala.objective is .Some(want) {
+        t.expect(close(s.objective, want), "${f.name}: objective ${s.objective}, not $want")
+    } else { t.failures.push("${f.name}: the fixture has no objective") }
+    // The duals may be another optimal set than Scala's, so they are held to what makes them
+    // optimal: their signs, stationarity (the residual) and no gap.
+    t.expect(s.kkt.primal_residual < 1e-6, "${f.name}: primal residual ${s.kkt.primal_residual}")
+    t.expect(s.kkt.dual_residual < 1e-6, "${f.name}: dual residual ${s.kkt.dual_residual}")
+    t.expect(close(s.kkt.dual_objective, s.objective), "${f.name}: dual objective ${s.kkt.dual_objective}")
+    for r in p.num_equalities..p.num_constraints() {
+        t.expect(s.dual[r] >= -1e-9, "${f.name}: dual $r is ${s.dual[r]}")
+    }
+    let aty = p.matrix.transpose().multiply(s.dual)
+    for j in 0..p.num_variables() {
+        t.expect(close(s.reduced_costs[j], p.objective[j] - aty[j]), "${f.name}: reduced cost $j")
+    }
+}
+
+/// No columns, so the row says `0 >= q`, which HiGHS does not look at.
+fn Tally.without_columns(mut t: Tally, q: f64, want: prima.Status) needs { prima_highs.Lib } fails { prima.Invalid } {
+    let p = prima.Problem {
+        objective: [], objective_offset: 7.0
+        matrix: prima.Matrix { rows: 1, cols: 0, row_ptr: [0, 0], col_indices: [], values: [] }
+        rhs: [q], num_equalities: 0, lower: [], upper: []
+    }
+    t.expect(prima_highs.solve(p)?.status == want, "no columns, 0 >= $q")
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invalid } {
+    provide { std.sys.Host, prima_highs.Lib } {
+        let args = std.os.args()
+        let dir = if args.len() > 0 { args[0].clone() } else { "../fixtures/lp" }
+        let t = Tally { failures: [], optima: 0, others: 0 }
+        for e in std.sys.Fs.list(dir)? {
+            if e.name.ends_with(".json") {
+                let f = std.json.decode<prima.conformance.Fixture>(std.sys.Fs.read_text("$dir/${e.name}")?)?
+                t.check(f, true)?
+                t.check(f, false)?
+            }
+        }
+        t.without_columns(0.0, prima.Status.Optimal)?
+        t.without_columns(1.0, prima.Status.PrimalInfeasible)?
+        // Twenty-eight fixtures, each with and without presolve.
+        t.expect(t.optima >= 48 && t.others >= 8, "fewer comparisons than there are fixtures for")
+        for line in t.failures { std.sys.Stdio.write_out("FAIL $line\n")? }
+        std.sys.Stdio.write_out("HiGHS, with and without presolve: ${t.optima} optima, ${t.others} others\n")?
+        if t.failures.len() > 0 {
+            std.sys.Stdio.write_out("FAILED: ${t.failures.len()}\n")?
+            fail prima.Invalid { why: "HiGHS does not match the fixtures" }
+        }
+        std.sys.Stdio.write_out("PASSED\n")?
+    }
+}

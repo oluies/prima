@@ -51,6 +51,20 @@ blood test
 blood run --release -- ../fixtures/lp
 ```
 
+## HiGHS
+
+`highs/` is a second package, `prima_highs`, that solves the same `prima.Problem` with
+[HiGHS](https://highs.dev), a simplex solver, and returns the same `prima.Solution`, duals
+included: `prima_highs.solve(p)`. It calls HiGHS's C library, which `prima` itself never does.
+Checking and testing the port needs no HiGHS; running this does.
+
+Unpack the static build of a [HiGHS release](https://github.com/ERGO-Code/HiGHS/releases) into
+`highs/vendor`, so that `highs/vendor/lib/libhighs.a` exists, and from this directory:
+
+```bash
+blood run --release prima_highs.conformance.main -- ../fixtures/lp
+```
+
 ## Speed
 
 It is level with the Rust port: the [benchmark page](https://oluies.github.io/prima/benchmarks.html)

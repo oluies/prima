@@ -720,6 +720,20 @@ jobs:
           blood run --release -- ../fixtures/lp | tee conformance.log
           tail -n 5 conformance.log >> "$GITHUB_STEP_SUMMARY"
 
+      # The optional HiGHS package, last, so that everything above is seen to need no HiGHS. The
+      # program fails if it compared less than the fixtures hold.
+      - name: The HiGHS package against fixtures/lp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zlib1g-dev
+          .github/scripts/fetch_highs.sh blood/highs/vendor
+          cd blood
+          blood run --release prima_highs.conformance.main -- ../fixtures/lp | tee highs.log
+          tail -n 2 highs.log >> "$GITHUB_STEP_SUMMARY"
+
   # The SPARK port in `ada/`: built with warnings as errors, proved free of run-time errors by
   # gnatprove (SPARK Silver), and held to the same fixtures as the Rust port. Three steps, not
   # one, so a failure says which of the three it is.
@@ -839,6 +853,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zlib1g-dev
           .github/scripts/fetch_highs.sh "$RUNNER_TEMP/highs"
           cd ada/tests
           alr --non-interactive exec -- gprbuild -p -P prima_highs_tests.gpr "-XHIGHS_DIR=$RUNNER_TEMP/highs"

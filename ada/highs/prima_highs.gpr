@@ -1,0 +1,34 @@
+--  HiGHS behind Prima's types (prima-highs.ads). Apart from prima_spark.gpr, which gnatprove
+--  proves and which this uses.
+--
+--    -XHIGHS_DIR=DIR    where HiGHS is: DIR/lib/libhighs.a or the shared library. An unpacked
+--                       release from https://github.com/ERGO-Code/HiGHS/releases will do.
+--    -XCXX_RUNTIME=c++  on macOS, whose C++ library is libc++ and not libstdc++.
+
+with "../prima_spark.gpr";
+
+project Prima_Highs is
+
+   Highs_Dir   := external ("HIGHS_DIR", "/usr/local");
+   Cxx_Runtime := external ("CXX_RUNTIME", "stdc++");
+
+   for Library_Name use "prima_highs";
+   for Library_Kind use "static";
+   for Source_Dirs use (".");
+   for Object_Dir use "obj";
+   for Library_Dir use "lib";
+   for Create_Missing_Dirs use "True";
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-O2", "-gnat2022", "-gnatwa", "-gnatwe", "-gnatyM100", "-ffp-contract=off",
+         "-fno-fast-math");
+   end Compiler;
+
+   package Linker is
+      for Linker_Options use
+        ("-L" & Highs_Dir & "/lib", "-lhighs", "-lhighs_extras", "-lz", "-l" & Cxx_Runtime,
+         "-lpthread", "-lm");
+   end Linker;
+
+end Prima_Highs;

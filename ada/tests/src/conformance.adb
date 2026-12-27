@@ -32,7 +32,7 @@ with Ada.Strings.Fixed;
 with Ada.Text_IO; use Ada.Text_IO;
 with Interfaces; use Interfaces;
 
-with Ada.Strings.Unbounded;
+with Fixtures; use Fixtures;
 with GNATCOLL.JSON; use GNATCOLL.JSON;
 with Prima; use Prima;
 with Prima.Bits;
@@ -44,15 +44,6 @@ with Prima.Problems; use Prima.Problems;
 with Prima.Sparse; use Prima.Sparse;
 
 procedure Conformance is
-
-   subtype JV is JSON_Value;
-
-   --  A thin layer over GNATCOLL.JSON, whose Get is overloaded on its result type.
-   function F (V : JV; Key : String) return JV is (Get (V, Key));
-   function Item (V : JV; I : Positive) return JV is (Get (JSON_Array'(Get (V)), I));
-   function Len (V : JV) return Natural is (Length (JSON_Array'(Get (V))));
-   function Str (V : JV) return String is (UTF8_String'(Get (V)));
-   function Bool (V : JV) return Boolean is (Boolean'(Get (V)));
 
    package Name_Sets is new Ada.Containers.Indefinite_Ordered_Sets (String);
 
@@ -95,71 +86,6 @@ procedure Conformance is
 
    function Same_Bits (A, B : Long_Float) return Boolean is
      (Prima.Bits.To_Bits (A) = Prima.Bits.To_Bits (B));
-
-   --  GNATCOLL.JSON reads a number with Long_Float'Value, which GNAT rounds correctly, so
-   --  each number in a fixture reads as the binary64 value Scala wrote out.
-   function Num (V : JV) return Long_Float is
-     (case Kind (V) is
-         when JSON_Float_Type => Get_Long_Float (V),
-         when JSON_Int_Type   => Long_Float (Long_Long_Integer'(Get (V))),
-         when others          => raise Constraint_Error with "not a number");
-
-   function Int (V : JV) return Long_Integer is (Long_Integer'(Get (V)));
-   function Nat (V : JV) return Natural is (Natural (Int (V)));
-
-   function Floats (V : JV) return Real_Array is
-   begin
-      return A : Real_Array (1 .. Len (V)) do
-         for I in 1 .. Len (V) loop
-            A (I) := Num (Item (V, I));
-         end loop;
-      end return;
-   end Floats;
-
-   --  null is an infinite bound: minus infinity in lower, plus infinity in upper.
-   function Bounds (V : JV; Null_As : Ext) return Ext_Array is
-   begin
-      return A : Ext_Array (1 .. Len (V)) do
-         for I in 1 .. Len (V) loop
-            if Kind (Item (V, I)) = JSON_Null_Type then
-               A (I) := Null_As;
-            else
-               A (I) := Fin (Num (Item (V, I)));
-            end if;
-         end loop;
-      end return;
-   end Bounds;
-
-   function Load (D : JV) return LP is
-      Rows : constant Natural := Nat (F (D, "rows"));
-      Cols : constant Natural := Nat (F (D, "cols"));
-      Vals : constant JV := F (D, "values");
-      Nnz  : constant Natural := Len (Vals);
-   begin
-      return P : LP (Cols, Rows, Nnz) do
-         P.Objective := Floats (F (D, "objective"));
-         P.Offset := Num (F (D, "objective_offset"));
-         P.Rhs := Floats (F (D, "rhs"));
-         P.Num_Eq := Nat (F (D, "num_equalities"));
-         P.Lower := Bounds (F (D, "lower"), Minus_Infinity);
-         P.Upper := Bounds (F (D, "upper"), Plus_Infinity);
-         for R in 0 .. Rows loop
-            P.A.Row_Ptr (R) := Nat (Item (F (D, "row_ptr"), R + 1));
-         end loop;
-         for K in 1 .. Nnz loop
-            P.A.Col_Idx (K) := Nat (Item (F (D, "col_indices"), K)) + 1;
-         end loop;
-         P.A.Values := Floats (Vals);
-      end return;
-   end Load;
-
-   function Status_Name (S : Solve_Status) return String is
-     (case S is
-         when Optimal           => "Optimal",
-         when Primal_Infeasible => "PrimalInfeasible",
-         when Dual_Infeasible   => "DualInfeasible",
-         when Iteration_Limit   => "IterationLimit",
-         when Numerical_Error   => "NumericalError");
 
    procedure Check_Bits (Name, Field : String; Got, Want : Real_Array; Ok : in out Boolean) is
    begin
@@ -948,15 +874,8 @@ procedure Conformance is
    procedure Run_Parsed (Name : String; D : JV);
 
    procedure Run_Fixture (Path, Name : String) is
-      Text : Ada.Strings.Unbounded.Unbounded_String;
-      File : File_Type;
    begin
-      Open (File, In_File, Path);
-      while not End_Of_File (File) loop
-         Ada.Strings.Unbounded.Append (Text, Get_Line (File));
-      end loop;
-      Close (File);
-      Run_Parsed (Name, Read (Text, Path));
+      Run_Parsed (Name, Read_File (Path));
    end Run_Fixture;
 
    procedure Run_Parsed (Name : String; D : JV) is

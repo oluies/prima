@@ -24,6 +24,22 @@ Not ported: the MPS reader, float32 kernels, mixed precision, SIMD kernels, bran
 the modelling layer, warm starts, time limits and cancellation. `PresolveResult` does not keep a
 copy of the original problem; `Restore` and `Solve` take it as a parameter.
 
+## HiGHS
+
+`Prima.Highs`, in `highs/`, solves the same `LP` with [HiGHS](https://highs.dev), a simplex
+solver, and returns the same `Solution`, duals included. It calls a C library, so it is outside
+SPARK and **nothing about it is proved**. It has a project file of its own,
+`highs/prima_highs.gpr`; `prima_spark.gpr`, which gnatprove proves, does not include it.
+
+It needs an unpacked [HiGHS release](https://github.com/ERGO-Code/HiGHS/releases), the static
+build:
+
+```bash
+cd ada/tests
+alr exec -- gprbuild -p -P prima_highs_tests.gpr -XHIGHS_DIR=/path/to/highs   # macOS: -XCXX_RUNTIME=c++
+./bin/highs_conformance ../../fixtures/lp
+```
+
 ## Where it differs from Scala and Rust
 
 SPARK models only finite floating-point values, and gnatprove has to show that no operation

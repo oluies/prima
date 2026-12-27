@@ -4,7 +4,7 @@
 ///     blood run --release -- ../fixtures/lp
 namespace prima.conformance
 
-@derive(std.Json) struct WantReduced {
+@derive(std.Json) pub struct WantReduced {
     rows: u64
     cols: u64
     num_equalities: u64
@@ -18,7 +18,7 @@ namespace prima.conformance
     values: Vec<f64>
 }
 
-@derive(std.Json) struct WantKkt {
+@derive(std.Json) pub struct WantKkt {
     primal_residual_norm: f64
     dual_residual_norm: f64
     primal_objective: f64
@@ -26,7 +26,7 @@ namespace prima.conformance
 }
 
 /// Vectors are recorded for an optimum, and the certificate for an infeasible or unbounded one.
-@derive(std.Json) struct WantSolution {
+@derive(std.Json) pub struct WantSolution {
     status: str
     iterations: u64
     restarts: u64
@@ -38,14 +38,14 @@ namespace prima.conformance
     kkt: Option<WantKkt>
 }
 
-@derive(std.Json) struct WantStats {
+@derive(std.Json) pub struct WantStats {
     fixed_columns: u64
     empty_columns: u64
     empty_rows: u64
     singleton_rows: u64
 }
 
-@derive(std.Json) struct WantPresolve {
+@derive(std.Json) pub struct WantPresolve {
     stats: WantStats
     proven_infeasible: bool
     unbounded_if_feasible: bool
@@ -55,7 +55,7 @@ namespace prima.conformance
     solved: Option<WantSolution>
 }
 
-@derive(std.Json) struct Fixture {
+@derive(std.Json) pub struct Fixture {
     name: str
     rows: u64
     cols: u64
@@ -91,7 +91,7 @@ fn bounds(v: Vec<Option<f64>>, open: f64) -> Vec<f64> {
     out
 }
 
-fn problem(f: Fixture) -> prima.Problem {
+pub fn problem(f: Fixture) -> prima.Problem {
     prima.Problem {
         objective: f.objective.clone()
         objective_offset: f.objective_offset

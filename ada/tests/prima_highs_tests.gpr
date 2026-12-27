@@ -1,0 +1,19 @@
+--  The check of the HiGHS backend, apart from prima_spark_tests.gpr so that building the other
+--  tests does not need HiGHS. ada/highs/prima_highs.gpr says what the two externals are.
+--
+--    alr exec -- gprbuild -P prima_highs_tests.gpr -XHIGHS_DIR=DIR
+
+with "gnatcoll_core.gpr";
+with "../highs/prima_highs.gpr";
+with "../prima_spark.gpr";
+project Prima_Highs_Tests is
+   for Source_Dirs use ("highs", "common");
+   for Object_Dir use "obj/highs";
+   for Exec_Dir use "bin";
+   for Main use ("highs_conformance.adb");
+   for Create_Missing_Dirs use "True";
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-O2", "-gnat2022", "-gnatwa", "-gnatwe", "-gnata", "-ffp-contract=off");
+   end Compiler;
+end Prima_Highs_Tests;

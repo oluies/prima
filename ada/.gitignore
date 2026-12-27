@@ -7,3 +7,5 @@
 /tests/config/
 /tests/obj/
 /tests/bin/
+/highs/obj/
+/highs/lib/

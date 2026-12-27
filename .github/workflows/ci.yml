@@ -666,6 +666,26 @@ jobs:
           make tidy-check
           make cppcheck
 
+      # The optional HiGHS backend, last, so that everything above is seen to need no HiGHS.
+      # Release only: HiGHS is built without the sanitizers, and AddressSanitizer reports
+      # containers that cross between code with and without it.
+      - name: Build, tidy and test the HiGHS backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .github/scripts/fetch_highs.sh "$RUNNER_TEMP/highs"
+          cd cpp
+          rm -rf build/release build/tidy
+          vars="-DPRIMA_HIGHS=ON -DCMAKE_PREFIX_PATH=$RUNNER_TEMP/highs"
+          make release CMAKE_VARS="$vars"
+          build/release/test/run '[highs]' | tee highs.log
+          grep -qE 'All tests passed \([0-9]+ assertions in 5 test cases\)' highs.log || {
+            echo "::error::The HiGHS backend's 5 test cases did not all pass"
+            exit 1
+          }
+          make tidy-check CMAKE_VARS="$vars"
+
   # The Blood port in `blood/`, against the same fixtures. Blood is pre-alpha and changes between
   # releases, so the compiler is one release, fetched from GitHub and checked against the
   # checksum written here: a different file under the same name stops the job.
@@ -712,6 +732,20 @@ jobs:
           set -euo pipefail
           blood run --release -- ../fixtures/lp | tee conformance.log
           tail -n 5 conformance.log >> "$GITHUB_STEP_SUMMARY"
+
+      # The optional HiGHS package, last, so that everything above is seen to need no HiGHS. The
+      # program fails if it compared less than the fixtures hold.
+      - name: The HiGHS package against fixtures/lp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zlib1g-dev
+          .github/scripts/fetch_highs.sh blood/highs/vendor
+          cd blood
+          blood run --release prima_highs.conformance.main -- ../fixtures/lp | tee highs.log
+          tail -n 2 highs.log >> "$GITHUB_STEP_SUMMARY"
 
   # The SPARK port in `ada/`: built with warnings as errors, proved free of run-time errors by
   # gnatprove (SPARK Silver), and held to the same fixtures as the Rust port. Three steps, not
@@ -824,6 +858,21 @@ jobs:
           alr --non-interactive build -- -XPRIMA_SPARK_ASSERTIONS=on
           ./bin/conformance ../../fixtures/lp | tee conformance-assertions.log
           echo "with assertions executing: $(tail -n 1 conformance-assertions.log)" >> "$GITHUB_STEP_SUMMARY"
+
+      # The optional HiGHS backend, which is outside SPARK and in a project of its own. The
+      # program fails if it compared less than the fixtures hold.
+      - name: The HiGHS backend against fixtures/lp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zlib1g-dev
+          .github/scripts/fetch_highs.sh "$RUNNER_TEMP/highs"
+          cd ada/tests
+          alr --non-interactive exec -- gprbuild -p -P prima_highs_tests.gpr "-XHIGHS_DIR=$RUNNER_TEMP/highs"
+          ./bin/highs_conformance ../../fixtures/lp | tee highs.log
+          tail -n 2 highs.log >> "$GITHUB_STEP_SUMMARY"
 
   python:
     name: Python bindings (Python ${{ matrix.python }})

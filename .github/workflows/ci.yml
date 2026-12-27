@@ -368,13 +368,13 @@ jobs:
           #
           # Set at the module's whole count, not at a fraction of it. The
           # aggregate floor above can afford 3% of slack because it covers
-          # hundreds of cases across nine modules; here there are three suites,
+          # hundreds of cases across nine modules; here there are four suites,
           # and a floor with room for one of them to vanish would let
           # `SolverAgreementSuite` -- which is the only thing reaching across
-          # all four backends at once -- or `PdlpComparisonSuite`, which is the
+          # every backend at once -- or `PdlpComparisonSuite`, which is the
           # only check on Prima's iteration counts, stop reporting while the
           # step still went green. Raise it when the suite grows.
-          MINIMUM_ORTOOLS_TESTS=17
+          MINIMUM_ORTOOLS_TESTS=24
           if [ "$total" -lt "$MINIMUM_ORTOOLS_TESTS" ]; then
             echo "::error::Only $total OR-Tools tests ran, below the floor of $MINIMUM_ORTOOLS_TESTS -- either the suite shrank or something stopped running."
             exit 1

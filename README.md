@@ -34,7 +34,7 @@ implementations, compare Prima with HiGHS, and show where the time goes.
 | `prima-mps` | MPS reader for the standard LP corpora. | JVM and Scala.js |
 | `prima-zio` | ZIO effect boundary: solves on the blocking pool, cooperative interruption. | JVM |
 | `prima-ojalgo` | ojAlgo behind the same solver interface, as a CPU fallback and correctness oracle. | JVM |
-| `prima-ortools` | OR-Tools (GLOP and PDLP) behind the same interface, as a further oracle. | not published: its natives are per platform |
+| `prima-ortools` | OR-Tools (GLOP, PDLP and HiGHS) behind the same interface, as a further oracle. | not published: its natives are per platform |
 | `prima-validation` | Prima against ojAlgo over a ladder of instances, and the TIMES demo12 model. | no |
 | `prima-netlib` | The Netlib LP corpus, downloaded on first run. Not in the root build. | no |
 | `prima-playground` | The [browser playground](https://oluies.github.io/prima/playground.html): edit an MPS model, solve it in the page, see the solution, the duals, the convergence and, in two variables, the feasible region. Scala.js and Laminar over `prima-core` and `prima-mps`. | no: deployed to GitHub Pages |
@@ -193,7 +193,7 @@ many optimal points.
   to a relative 1e-6, and its mixed-integer solver on random MILPs. Branch-and-bound on a
   first-order method prunes with inexact bounds, so an exact solver is the check that no better
   answer was thrown away.
-- **OR-Tools** (`prima-ortools`): GLOP and PDLP.
+- **OR-Tools** (`prima-ortools`): GLOP, PDLP and HiGHS (`OrToolsSolver.highs()`, without duals).
 - **HiGHS**, through scipy, in the Python tests.
 - **Netlib** (`prima-netlib`): when Prima claims an optimum it has to be the published one, and
   it may never claim one for the infeasible problems. It does not solve them all; a named subset

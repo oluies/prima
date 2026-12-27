@@ -46,6 +46,13 @@ object KernelSpecs:
     require(0 <= r && r < ptr.length - 1 && monotone(ptr, r))
   }.ensuring(_ => ptr(r) <= ptr(r + 1) && monotone(ptr, r + 1))
 
+  /** What holds from the first pointer holds from a later one, which is no smaller. */
+  def monotoneFrom(ptr: Array[Int], from: Int, r: Int): Unit = {
+    require(0 <= from && from <= r && r < ptr.length && monotone(ptr, from))
+    decreases(r - from)
+    if from < r then monotoneFrom(ptr, from + 1, r)
+  }.ensuring(_ => monotone(ptr, r) && ptr(from) <= ptr(r))
+
   /** No pointer passes the last one. */
   def pointerBelowLast(ptr: Array[Int], r: Int): Unit = {
     require(0 <= r && r < ptr.length && monotone(ptr, r))
@@ -72,14 +79,14 @@ object KernelSpecs:
       !lower(j).isNaN && !upper(j).isNaN && lower(j) <= upper(j) && boxes(lower, upper, j)
   }
 
-  /** Every entry of `out` below `to` is NaN or lies in its box. */
-  def inBox(out: Array[Double], lower: Array[Double], upper: Array[Double], to: Int): Boolean = {
-    require(0 <= to && to <= out.length && lower.length == out.length && upper.length == out.length)
-    decreases(to)
-    if to == 0 then true
+  /** Every entry of `out` from `from` up to `to` is NaN or lies in its box. */
+  def inBox(out: Array[Double], lower: Array[Double], upper: Array[Double], from: Int, to: Int): Boolean = {
+    require(0 <= from && from <= to && to <= out.length && lower.length == out.length && upper.length == out.length)
+    decreases(to - from)
+    if to == from then true
     else
       val j = to - 1
-      (out(j).isNaN || (lower(j) <= out(j) && out(j) <= upper(j))) && inBox(out, lower, upper, j)
+      (out(j).isNaN || (lower(j) <= out(j) && out(j) <= upper(j))) && inBox(out, lower, upper, from, j)
   }
 
   /** The box at `k` is one. */
@@ -90,14 +97,22 @@ object KernelSpecs:
   }.ensuring(_ => !lower(k).isNaN && !upper(k).isNaN && lower(k) <= upper(k))
 
   /** Writing at or above `to` leaves `inBox` below `to` as it was. */
-  def inBoxFrame(out: Array[Double], lower: Array[Double], upper: Array[Double], to: Int, k: Int, v: Double): Unit = {
-    require(0 <= to && to <= k && k < out.length && lower.length == out.length && upper.length == out.length)
-    require(inBox(out, lower, upper, to))
-    decreases(to)
-    if to > 0 then inBoxFrame(out, lower, upper, to - 1, k, v)
-  }.ensuring(_ => inBox(out.updated(k, v), lower, upper, to))
+  def inBoxFrame(out: Array[Double], lower: Array[Double], upper: Array[Double], from: Int, to: Int, k: Int, v: Double): Unit = {
+    require(0 <= from && from <= to && to <= k && k < out.length && lower.length == out.length && upper.length == out.length)
+    require(inBox(out, lower, upper, from, to))
+    decreases(to - from)
+    if to > from then inBoxFrame(out, lower, upper, from, to - 1, k, v)
+  }.ensuring(_ => inBox(out.updated(k, v), lower, upper, from, to))
 
   // ---- the dual step ----
+
+  /** The first row from `from` up to `until` that is not an equality, or `until` if all are. */
+  def firstInequality(numEqualities: Int, from: Int, until: Int): Int = {
+    require(0 <= from && from <= until && 0 <= numEqualities)
+    if numEqualities <= from then from
+    else if numEqualities <= until then numEqualities
+    else until
+  }.ensuring(res => from <= res && res <= until)
 
   /** Every entry of `out` from `from` up to `to` is non-negative, and so not NaN. */
   def nonNegative(out: Array[Double], from: Int, to: Int): Boolean = {

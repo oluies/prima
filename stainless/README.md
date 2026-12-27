@@ -6,7 +6,8 @@ for the inputs it tries.
 
 Every loop of the reference kernels is proved. They are in
 `modules/prima-core/src/main/scala/io/github/oluies/prima/kernels/KernelLoops.scala`, which
-`ScalaKernels` and `SparseMatrix` call:
+`ScalaKernels` and `SparseMatrix` call. `ParallelKernels` calls the first three and `axpby` too,
+each thread over its own range, and they are proved for every range:
 
 | Loop | What is proved, for inputs of any size |
 | --- | --- |
@@ -17,7 +18,7 @@ Every loop of the reference kernels is proved. They are in
 | `squaredNormsAndDot`, the three sums in one pass | Its results are those of `squaredNorm(x)`, `squaredNorm(y)` and `dot(y, z)`, to the bit, for `x` of any length and `y` and `z` of any one length. |
 | `axpby`, `scale` | Bounds and termination only. |
 
-For all of them, also: no index out of bounds, and termination. That is 317 verification
+For all of them, also: no index out of bounds, and termination. That is 336 verification
 conditions, all proved, in about two minutes.
 
 "To the bit" is Stainless's `equiv`, `Double.compare(a, b) == 0`: it tells +0 from -0 and takes
@@ -32,7 +33,7 @@ so Prima takes no dependency on Stainless and compiles the same bytes with or wi
 therefore the file that runs, not a copy of it that could drift.
 
 `KernelSpecs.scala`, in this directory, holds the predicates and lemmas the contracts name. It
-is read by Stainless only. "For every index below `to`" is written there as a recursive
+is read by Stainless only. "For every index from `from` up to `to`" is written there as a recursive
 function, and each fact about a single index as a lemma proved by induction, because that is
 the form Stainless's solvers handle well.
 
@@ -61,7 +62,9 @@ would fail its bounds proof. The cache is off, so each run proves every conditio
 - **Only the kernels.** Nothing outside them is proved. Stainless rejects most of the rest of
   the core as written: it wants its own `Option` and `List` in place of Scala's, and no `var`
   fields in classes.
-- **Only `ScalaKernels`.** `Float32Kernels` and `VectorKernels` have their own loops.
+- **Only the loops of `ScalaKernels` and `ParallelKernels`.** `Float32Kernels` and `VectorKernels`
+  have their own. How `ParallelKernels` divides the work and hands it to threads is tested, not
+  proved.
 - **Arrays are taken to be distinct.** Stainless reasons about a function as if no two of its
   array arguments were the same array. The solver does pass `axpby` its output as an input.
   What is claimed of `axpby` is bounds and termination, which depend on the lengths alone, so

@@ -82,6 +82,18 @@ libraryDependencies ++= Seq(
 are opt-in: only a caller that constructs `VectorKernels` needs
 `--add-modules=jdk.incubator.vector` on the JVM.
 
+A large solve can use several threads, on the JVM, and gives the same answer to the last bit:
+
+```scala
+val kernels = ParallelKernels(4)   // io.github.oluies.prima.kernels
+try Pdhg.solveWith(problem, params, kernels)
+finally kernels.close()
+```
+
+Four threads made single solves 1.6 to 3 times as fast. They spin between operations and need
+cores to themselves: with several solves running at once this was up to twice as slow as the
+default, so there, run each solve on one thread.
+
 **Scala.js** needs **Scala.js 1.23.0 or later**, which the artifacts are built with; an older
 linker fails with missing classes. Name the platform artifact: `%%%` in sbt where the Scala.js
 plugin provides it, the explicit suffix where it does not, and `::` before the version in

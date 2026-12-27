@@ -43,7 +43,7 @@ final class ScalaKernels extends Kernels:
   // The loops from here on are in `KernelLoops`, where they are proved; each one's comment
   // there says what is proved of it.
   def axpby(alpha: Double, x: Array[Double], beta: Double, y: Array[Double], out: Array[Double]): Unit =
-    KernelLoops.axpby(alpha, x, beta, y, out)
+    KernelLoops.axpby(alpha, x, beta, y, out, 0, out.length)
 
   def scale(alpha: Double, x: Array[Double], out: Array[Double]): Unit =
     KernelLoops.scale(alpha, x, out)
@@ -66,7 +66,7 @@ final class ScalaKernels extends Kernels:
       upper: Array[Double],
       tau: Double,
       out: Array[Double],
-  ): Unit = KernelLoops.primalStep(x, ktY, cost, lower, upper, tau, out)
+  ): Unit = KernelLoops.primalStep(x, ktY, cost, lower, upper, tau, out, 0, out.length)
 
   def dualStep(
       y: Array[Double],
@@ -75,7 +75,7 @@ final class ScalaKernels extends Kernels:
       sigma: Double,
       numEqualities: Int,
       out: Array[Double],
-  ): Unit = KernelLoops.dualStep(y, kxBar, rhs, sigma, numEqualities, out)
+  ): Unit = KernelLoops.dualStep(y, kxBar, rhs, sigma, numEqualities, out, 0, out.length)
 
 end ScalaKernels
 

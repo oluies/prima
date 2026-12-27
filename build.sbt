@@ -123,14 +123,15 @@ lazy val primaCore = project
 // projects point `unmanagedSourceDirectories` at the existing sources, so there is
 // exactly one copy of the code and the JVM build is untouched.
 //
-// What has to be excluded, and it is one file: `kernels/VectorKernels.scala` uses
-// `jdk.incubator.vector`. It already sits behind the `Kernels` trait with `ScalaKernels`
-// as the fallback, and nothing inside `prima-core` constructs it -- a caller opts in -- so
-// the linker would drop it anyway. It is excluded explicitly so that a future reference to
-// it fails here rather than as a confusing link error.
+// What has to be excluded is two backends: `kernels/VectorKernels.scala` uses
+// `jdk.incubator.vector`, and `kernels/ParallelKernels.scala` uses threads. Both sit behind
+// the `Kernels` trait with `ScalaKernels` as the fallback, and nothing inside `prima-core`
+// constructs them -- a caller opts in -- so the linker would drop them anyway. They are
+// excluded explicitly so that a future reference to one fails here rather than as a
+// confusing link error.
 //
-// Nothing else needed changing. `Unsafe` is two `asInstanceOf` casts and there are no
-// threads and no `Future`.
+// Nothing else needed changing. `Unsafe` is two `asInstanceOf` casts, and outside
+// `ParallelKernels` there are no threads and no `Future`.
 lazy val scalaJsSettings = Seq(
   // `%%%` is not available in the sbt 2 build of sbt-scalajs, so the platform suffix is
   // written out. `_sjs1_3` is exactly what `%%%` would have produced: Scala.js 1.x,
@@ -156,7 +157,7 @@ lazy val primaCoreJs = project
       baseDirectory.value / "src" / "main" / "scala",
     ),
     Compile / unmanagedSources / excludeFilter :=
-      HiddenFileFilter || "VectorKernels.scala" || "PlatformPow.scala",
+      HiddenFileFilter || "VectorKernels.scala" || "ParallelKernels.scala" || "PlatformPow.scala",
     // The same suites, run again on JavaScript. Linking proves the code compiles and that
     // no JVM-only class survives the reachability analysis; it says nothing about whether
     // the answers agree. These say that, and they are the reason this is cross-compilation
@@ -168,7 +169,10 @@ lazy val primaCoreJs = project
     // path is the code most likely to differ on a platform where `Float` arithmetic goes
     // through `Math.fround`, so it is the last thing that should have been dropped from a
     // run whose stated purpose is whether the answers agree.
-    Test / unmanagedSources / excludeFilter := HiddenFileFilter || "VectorKernelsSuite.scala",
+    //
+    // `ParallelKernelsSuite` is out for the same reason: its backend is not in this build.
+    Test / unmanagedSources / excludeFilter :=
+      HiddenFileFilter || "VectorKernelsSuite.scala" || "ParallelKernelsSuite.scala",
   )
 
 

@@ -61,7 +61,8 @@ would fail its bounds proof. The cache is off, so each run proves every conditio
 - **Only the kernels.** Nothing outside them is proved. Stainless rejects most of the rest of
   the core as written: it wants its own `Option` and `List` in place of Scala's, and no `var`
   fields in classes.
-- **Only `ScalaKernels`.** `Float32Kernels` and `VectorKernels` have their own loops.
+- **Only `ScalaKernels`.** `Float32Kernels`, `VectorKernels` and `ParallelKernels` have their own
+  loops.
 - **Arrays are taken to be distinct.** Stainless reasons about a function as if no two of its
   array arguments were the same array. The solver does pass `axpby` its output as an input.
   What is claimed of `axpby` is bounds and termination, which depend on the lengths alone, so

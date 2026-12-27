@@ -111,20 +111,17 @@ def _bounds(bounds: Bound | Sequence[Bound] | None, n: int) -> tuple[np.ndarray,
 #: HiGHS takes no smaller feasibility tolerance.
 _HIGHS_MIN_TOL = 1e-10
 
-#: HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to. Just
-#: above its own limit of 1e-12, and the numbers below just under infinity, because SciPy 1.11
-#: refuses an option at the end of its range.
-_HIGHS_DROPPED = float(np.nextafter(1e-12, 1))
-_HUGE = float(np.finfo(np.float64).max)
+#: HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to.
+_HIGHS_DROPPED = 1e-12
 
 #: Options that stop HiGHS from changing the problem as it reads it. By default it drops
 #: coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, and then answers for
 #: the problem that is left.
 _HIGHS_AS_GIVEN = {
     "small_matrix_value": _HIGHS_DROPPED,
-    "large_matrix_value": _HUGE,
-    "infinite_bound": _HUGE,
-    "infinite_cost": _HUGE,
+    "large_matrix_value": np.inf,
+    "infinite_bound": np.inf,
+    "infinite_cost": np.inf,
 }
 
 
@@ -165,8 +162,10 @@ def _run_highs(
     """SciPy's result and the seconds it took."""
     start = time.perf_counter()
     with warnings.catch_warnings():
-        # SciPy passes on the options it does not know, and says that it does.
+        # SciPy passes on the options it does not know, and says that it does. SciPy 1.11 also
+        # says that it does not, for values it calls out of range, and passes them on too.
         warnings.filterwarnings("ignore", message="Unrecognized options detected")
+        warnings.filterwarnings("ignore", message='Option ".*" is ".*", but only values in')
         r = solve(options | _HIGHS_AS_GIVEN)
         if "unbounded or infeasible" in r.message and options["presolve"]:
             # Presolve can prove "one of the two" without learning which. Without it HiGHS does.

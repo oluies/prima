@@ -364,7 +364,7 @@ def test_highs_refuses_what_prima_refuses(kwargs, integrality):
 
 
 def test_highs_refuses_a_coefficient_it_would_drop():
-    with pytest.raises(ValueError, match="1e-12"):
+    with pytest.raises(ValueError, match="HiGHS would take for zero"):
         linprog([1], A_ub=[[-1e-12]], b_ub=[-1], method="highs")
 
 

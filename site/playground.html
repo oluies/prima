@@ -59,6 +59,8 @@
   .actions { display: flex; gap: 16px; align-items: center; margin: 16px 0; }
   .result { background: var(--panel); border-radius: 6px; padding: 10px 12px; font-variant-numeric: tabular-nums; margin-bottom: 16px; }
   .result h3 { font-size: 16px; }
+  .check-highs { margin-top: 10px; }
+  .check-highs p { margin: 4px 0; }
   .good { color: var(--good); }
   .warn { color: var(--warn); }
   dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 2px 16px; margin: 6px 0 0; }
@@ -112,12 +114,22 @@
     restarted PDHG, the first-order primal-dual method behind
     <a href="https://arxiv.org/abs/2106.04756">PDLP</a>, with presolve and branch-and-bound. Pick an example or paste
     a model in MPS, solve it, and read the solution, the duals and how the KKT error fell. A model in two variables
-    is drawn: its feasible region, each constraint's line, and the point the solver found.</p>
+    is drawn: its feasible region, each constraint's line, and the point the solver found. Any answer can be checked against
+    <a href="https://highs.dev">HiGHS</a>, a different kind of solver, also in the page.</p>
   <div id="app"><p class="status">Loading the solver…</p></div>
   <footer>Everything runs locally; no data leaves the page. Built with Scala.js and Laminar from the same
-    <code>prima-core</code> and <code>prima-mps</code> sources as the JVM library. <a href="benchmarks.html">Benchmarks</a>. Source:
+    <code>prima-core</code> and <code>prima-mps</code> sources as the JVM library; the check is <code>prima-lp/highs</code>. <a href="benchmarks.html">Benchmarks</a>. Source:
     <a href="https://github.com/oluies/prima">github.com/oluies/prima</a>.</footer>
 </main>
+<script type="importmap">{ "imports": { "highs": "./highs/highs.mjs" } }</script>
+<script>
+  // `prima-lp/highs`, and HiGHS itself, from this site and only once they are asked for.
+  globalThis.solveWithHighs = async (problem, options) => {
+    const { init, linprog } = await import("./highs/linprog.js");
+    await init();
+    return linprog(problem, options);
+  };
+</script>
 <script defer src="playground.js"></script>
 </body>
 </html>

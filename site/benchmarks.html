@@ -77,11 +77,23 @@
   <div class="chart" id="implementations"></div>
   <details><summary>As a table</summary><div class="scroll" id="implementations-table"></div></details>
 
+  <h2>More threads</h2>
+  <p>The same solve in Scala, which can divide the matrix product and the vector updates between threads and still end
+    on the same bits. The sums stay on one thread, and this model is small, so it gains less than a large one: on
+    scigrid-de, the model of the last chart, four threads took 3.12 s where one took 7.48 s, 2.4 times as fast, and
+    six took 3.06 s. The threads spin while they wait and need a core each: with several solves running at once, one thread per solve is
+    faster. It is off unless you ask for it, with <code>ParallelKernels(4)</code>.</p>
+  <p class="unit">Seconds, best of <span id="threads-solves"></span> solves. Shorter is faster.</p>
+  <div class="chart" id="threads"></div>
+  <details><summary>As a table</summary><div class="scroll" id="threads-table"></div></details>
+
   <h2>Against HiGHS</h2>
   <p>The same model solved to an optimum, through each solver's Python package. A model this small belongs to simplex
     and interior-point methods, and <a href="https://highs.dev">HiGHS</a> is far faster and more accurate. First-order
     methods earn their place on models too large to factorise, which this page does not measure. Demo12 is also a
     hard case for them: its objective is a single variable at the end of a chain of equalities.</p>
+  <p>Every implementation can also hand its problem to HiGHS and take the answer back in its own types:
+    <a href="https://github.com/oluies/prima#highs-instead-of-prima">the README says how</a>.</p>
   <p class="unit">Seconds to an optimum, best of 3. Prima's tolerance is relative and absolute.</p>
   <div class="chart" id="highs"></div>
   <details><summary>As a table, with the objectives</summary><div class="scroll" id="highs-table"></div></details>
@@ -96,7 +108,7 @@
   <details><summary>As a table</summary><div class="scroll" id="kernels-table"></div></details>
 
   <h2>Run it yourself</h2>
-  <p>One script builds every implementation, checks that they agree, and writes the numbers in the first two charts.
+  <p>One script builds every implementation, checks that they agree, and writes the numbers in every chart but the last.
     <a href="https://github.com/oluies/prima/blob/main/bench/README.md">Its README</a> says what it needs and how the
     times are taken.</p>
   <pre>uv run bench/run.py</pre>
@@ -185,6 +197,16 @@
     table("implementations-table", ["Implementation", "Best", "Median", "Of the fastest", "Toolchain"],
       d.implementations.map((r) => [r.name, seconds(r.best_ms / 1000), seconds(r.median_ms / 1000),
         `${(r.best_ms / fastest).toFixed(1)}×`, r.toolchain]));
+    $("threads-solves").textContent = d.solve.solves;
+    const count = (n) => `${n} ${n === 1 ? "thread" : "threads"}`;
+    const single = d.threads[0].best_ms;
+    bars("threads", d.threads.map((r) => ({
+      name: count(r.threads), value: r.best_ms, label: seconds(r.best_ms / 1000),
+      notes: [`median ${seconds(r.median_ms / 1000)}`, `${(single / r.best_ms).toFixed(1)} times as fast as one`],
+    })));
+    table("threads-table", ["Threads", "Best", "Median", "Speed"],
+      d.threads.map((r) => [count(r.threads), seconds(r.best_ms / 1000), seconds(r.median_ms / 1000),
+        `${(single / r.best_ms).toFixed(1)}×`]));
     bars("highs", d.highs.solvers.map((r) => ({
       name: r.name, value: r.seconds, label: seconds(r.seconds),
       notes: [`${whole(r.iterations)} iterations`, `objective ${r.objective.toFixed(3)}`],

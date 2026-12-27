@@ -78,7 +78,7 @@ final class SparseMatrix private (
     * bounds for any matrix this class can hold.
     */
   private[prima] def multiplyInto(x: Array[Double], out: Array[Double]): Unit =
-    kernels.KernelLoops.multiplyInto(rows, cols, rowPtrRaw, colIndicesRaw, valuesRaw, x, out)
+    kernels.KernelLoops.multiplyInto(rows, cols, rowPtrRaw, colIndicesRaw, valuesRaw, x, out, 0, rows)
 
   def multiply(x: IArray[Double]): IArray[Double] =
     require(x.length == cols, s"expected a vector of length $cols, got ${x.length}")

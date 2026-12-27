@@ -6,8 +6,9 @@ package kernels
 
 /** The loops of the reference kernels that are proved, on arrays alone.
   *
-  * [[ScalaKernels]] and [[SparseMatrix]] call these; they are here, apart from
-  * both, so that Stainless can read the file: it accepts primitive arrays and
+  * [[ScalaKernels]] and [[SparseMatrix]] call these over the whole of a vector or
+  * matrix, and [[ParallelKernels]] over the part that is a thread's. They are here,
+  * apart from those, so that Stainless can read the file: it accepts primitive arrays and
   * `while` loops but not most of what surrounds them elsewhere.
   *
   * The lines that begin `//@` are the contracts: preconditions, loop
@@ -20,10 +21,11 @@ package kernels
   */
 private[prima] object KernelLoops:
 
-  /** `out := A x` for the CSR matrix with these arrays.
+  /** `out := A x` in rows `from` up to `until`, for the CSR matrix with these
+    * arrays.
     *
-    * Proved: for any well-formed matrix, of any size, every read and write is
-    * in bounds and the loops end.
+    * Proved: for any well-formed matrix, of any size, and any range of its
+    * rows, every read and write is in bounds and the loops end.
     *
     * The arrays are read through locals and each row's end is the next row's
     * start, so a row costs one read of the pointer array and not two. The
@@ -39,11 +41,16 @@ private[prima] object KernelLoops:
       entries: Array[Double],
       x: Array[Double],
       out: Array[Double],
+      from: Int,
+      until: Int,
   ): Unit =
     //@ require(wellFormed(rows, cols, ptr, columns, entries) && x.length == cols && out.length == rows)
-    val n = rows
-    var r = 0
-    var p = ptr(0)
+    //@ require(0 <= from && from <= until && until <= rows)
+    //@ monotoneFrom(ptr, 0, from)
+    //@ pointerBelowLast(ptr, from)
+    val n = until
+    var r = from
+    var p = ptr(from)
     //@ (
     while r < n do
       //@ decreases(n - r)
@@ -60,9 +67,9 @@ private[prima] object KernelLoops:
       //@ ).invariant(0 <= p && p <= e && e <= entries.length)
       out(r) = acc
       r += 1
-    //@ ).invariant(0 <= r && r <= n && out.length == n && 0 <= p && p <= entries.length && (r == n || (p == ptr(r) && monotone(ptr, r))))
+    //@ ).invariant(from <= r && r <= n && out.length == rows && 0 <= p && p <= entries.length && (r == n || (p == ptr(r) && monotone(ptr, r))))
 
-  /** `out := clamp(x - tau (c - K'y), lower, upper)`.
+  /** `out := clamp(x - tau (c - K'y), lower, upper)` from `from` up to `until`.
     *
     * Proved: for vectors of any length and any numbers, the infinities and NaN
     * included, every entry written is inside its box or is NaN, wherever each
@@ -77,17 +84,20 @@ private[prima] object KernelLoops:
       upper: Array[Double],
       tau: Double,
       out: Array[Double],
+      from: Int,
+      until: Int,
   ): Unit =
     //@ {
     //@ require(x.length == out.length && ktY.length == out.length && cost.length == out.length && lower.length == out.length && upper.length == out.length)
     //@ require(boxes(lower, upper, lower.length))
-    var i = 0
-    val n = out.length
+    //@ require(0 <= from && from <= until && until <= out.length)
+    var i = from
+    val n = until
     //@ (
     while i < n do
       //@ decreases(n - i)
       val step = x(i) - tau * (cost(i) - ktY(i))
-      //@ boxAt(lower, upper, n, i)
+      //@ boxAt(lower, upper, lower.length, i)
       // Clamping written as two comparisons rather than min/max so that an
       // infinite bound passes the candidate through untouched even when the
       // candidate is itself infinite. Both bounds are read before either
@@ -98,14 +108,15 @@ private[prima] object KernelLoops:
       val hi      = upper(i)
       val capped  = if step > hi then hi else step
       val clamped = if step < lo then lo else capped
-      //@ inBoxFrame(out, lower, upper, i, i, clamped)
+      //@ inBoxFrame(out, lower, upper, from, i, i, clamped)
       out(i) = clamped
       i += 1
-    //@ ).invariant(0 <= i && i <= n && out.length == n && inBox(out, lower, upper, i))
-    //@ }.ensuring(_ => inBox(out, lower, upper, out.length))
+    //@ ).invariant(from <= i && i <= n && out.length == lower.length && inBox(out, lower, upper, from, i))
+    //@ }.ensuring(_ => inBox(out, lower, upper, from, until))
 
   /** `out := y + sigma (q - K xBar)`, projected onto the non-negative numbers
-    * for the inequality rows, which follow the `numEqualities` equality rows.
+    * for the inequality rows, which follow the `numEqualities` equality rows;
+    * from row `from` up to `until`.
     *
     * Proved: for vectors of any length and any numbers, the multiplier written
     * for every inequality row is non-negative and is not NaN.
@@ -117,45 +128,59 @@ private[prima] object KernelLoops:
       sigma: Double,
       numEqualities: Int,
       out: Array[Double],
+      from: Int,
+      until: Int,
   ): Unit =
     //@ {
     //@ require(y.length == out.length && kxBar.length == out.length && rhs.length == out.length)
     //@ require(0 <= numEqualities && numEqualities <= out.length)
-    val n = out.length
-    var i = 0
+    //@ require(0 <= from && from <= until && until <= out.length)
+    //@ val first = firstInequality(numEqualities, from, until)
+    val n    = until
+    val free = if until < numEqualities then until else numEqualities
+    var i    = from
     // Equality rows: the dual is free, so no projection.
     //@ (
-    while i < numEqualities do
-      //@ decreases(numEqualities - i)
+    while i < free do
+      //@ decreases(free - i)
       out(i) = y(i) + sigma * (rhs(i) - kxBar(i))
       i += 1
-    //@ ).invariant(0 <= i && i <= numEqualities && out.length == n)
+    //@ ).invariant(from <= i && (i <= free || i == from) && out.length == y.length)
     // Inequality rows (`K x >= q`): the dual is non-negative.
     //@ (
     while i < n do
       //@ decreases(n - i)
       val step = y(i) + sigma * (rhs(i) - kxBar(i))
       val projected = if step > 0.0 then step else 0.0
-      //@ nonNegativeFrame(out, numEqualities, i, i, projected)
+      //@ nonNegativeFrame(out, first, i, i, projected)
       out(i) = projected
       i += 1
-    //@ ).invariant(numEqualities <= i && i <= n && out.length == n && nonNegative(out, numEqualities, i))
-    //@ }.ensuring(_ => nonNegative(out, numEqualities, out.length))
+    //@ ).invariant(first <= i && i <= n && out.length == y.length && nonNegative(out, first, i))
+    //@ }.ensuring(_ => nonNegative(out, firstInequality(numEqualities, from, until), until))
 
-  /** `out := alpha x + beta y`. `out` may be `x` or `y`.
+  /** `out := alpha x + beta y` from `from` up to `until`. `out` may be `x` or `y`.
     *
     * Proved: every read and write is in bounds and the loop ends.
     */
-  def axpby(alpha: Double, x: Array[Double], beta: Double, y: Array[Double], out: Array[Double]): Unit =
+  def axpby(
+      alpha: Double,
+      x: Array[Double],
+      beta: Double,
+      y: Array[Double],
+      out: Array[Double],
+      from: Int,
+      until: Int,
+  ): Unit =
     //@ require(x.length == out.length && y.length == out.length)
-    var i = 0
-    val n = out.length
+    //@ require(0 <= from && from <= until && until <= out.length)
+    var i = from
+    val n = until
     //@ (
     while i < n do
       //@ decreases(n - i)
       out(i) = alpha * x(i) + beta * y(i)
       i += 1
-    //@ ).invariant(0 <= i && i <= n && out.length == n)
+    //@ ).invariant(from <= i && i <= n && out.length == x.length)
 
   /** `out := alpha x`. `out` may be `x`.
     *

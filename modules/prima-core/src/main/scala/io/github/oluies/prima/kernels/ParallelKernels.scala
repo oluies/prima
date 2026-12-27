@@ -80,10 +80,14 @@ final class ParallelKernels private[prima] (val threads: Int, minWork: Int) exte
       m.multiplyInto(x, out)
     else
       val cuts = a.cuts
-      crew.run(t => multiplyRows(m.rowPtrRaw, m.colIndicesRaw, m.valuesRaw, x, out, cuts(t), cuts(t + 1)))
+      crew.run { t =>
+        KernelLoops.multiplyInto(
+          m.rows, m.cols, m.rowPtrRaw, m.colIndicesRaw, m.valuesRaw, x, out, cuts(t), cuts(t + 1),
+        )
+      }
 
   def axpby(alpha: Double, x: Array[Double], beta: Double, y: Array[Double], out: Array[Double]): Unit =
-    divide(out.length)((from, until) => axpbyRange(alpha, x, beta, y, out, from, until))
+    divide(out.length)((from, until) => KernelLoops.axpby(alpha, x, beta, y, out, from, until))
 
   def primalStep(
       x: Array[Double],
@@ -94,7 +98,7 @@ final class ParallelKernels private[prima] (val threads: Int, minWork: Int) exte
       tau: Double,
       out: Array[Double],
   ): Unit =
-    divide(out.length)((from, until) => primalRange(x, ktY, cost, lower, upper, tau, out, from, until))
+    divide(out.length)((from, until) => KernelLoops.primalStep(x, ktY, cost, lower, upper, tau, out, from, until))
 
   def dualStep(
       y: Array[Double],
@@ -104,7 +108,7 @@ final class ParallelKernels private[prima] (val threads: Int, minWork: Int) exte
       numEqualities: Int,
       out: Array[Double],
   ): Unit =
-    divide(out.length)((from, until) => dualRange(y, kxBar, rhs, sigma, numEqualities, out, from, until))
+    divide(out.length)((from, until) => KernelLoops.dualStep(y, kxBar, rhs, sigma, numEqualities, out, from, until))
 
   /** Run `body` over `[0, n)`, in one piece or in one piece per thread. */
   private inline def divide(n: Int)(inline body: (Int, Int) => Unit): Unit =
@@ -172,83 +176,6 @@ object ParallelKernels:
     * little cause to write to the same one. It cannot be exact: the JVM does not align arrays.
     */
   private def wholeLines(i: Int): Int = i & ~7
-
-  // `KernelLoops`' loops over a range. Those are proved and take whole arrays; that these agree
-  // with them to the bit is what `ParallelKernelsSuite` checks.
-
-  private def multiplyRows(
-      ptr: Array[Int],
-      columns: Array[Int],
-      entries: Array[Double],
-      x: Array[Double],
-      out: Array[Double],
-      from: Int,
-      until: Int,
-  ): Unit =
-    var r = from
-    var p = ptr(from)
-    while r < until do
-      val e   = ptr(r + 1)
-      var acc = 0.0
-      while p < e do
-        acc += entries(p) * x(columns(p))
-        p += 1
-      out(r) = acc
-      r += 1
-
-  private def axpbyRange(
-      alpha: Double,
-      x: Array[Double],
-      beta: Double,
-      y: Array[Double],
-      out: Array[Double],
-      from: Int,
-      until: Int,
-  ): Unit =
-    var i = from
-    while i < until do
-      out(i) = alpha * x(i) + beta * y(i)
-      i += 1
-
-  private def primalRange(
-      x: Array[Double],
-      ktY: Array[Double],
-      cost: Array[Double],
-      lower: Array[Double],
-      upper: Array[Double],
-      tau: Double,
-      out: Array[Double],
-      from: Int,
-      until: Int,
-  ): Unit =
-    var i = from
-    while i < until do
-      val step   = x(i) - tau * (cost(i) - ktY(i))
-      val lo     = lower(i)
-      val hi     = upper(i)
-      val capped = if step > hi then hi else step
-      out(i) = if step < lo then lo else capped
-      i += 1
-
-  private def dualRange(
-      y: Array[Double],
-      kxBar: Array[Double],
-      rhs: Array[Double],
-      sigma: Double,
-      numEqualities: Int,
-      out: Array[Double],
-      from: Int,
-      until: Int,
-  ): Unit =
-    var i    = from
-    val free = math.min(until, numEqualities)
-    while i < free do
-      out(i) = y(i) + sigma * (rhs(i) - kxBar(i))
-      i += 1
-    while i < until do
-      val step = y(i) + sigma * (rhs(i) - kxBar(i))
-      out(i) = if step > 0.0 then step else 0.0
-      i += 1
 
   /** `threads - 1` worker threads that do one job at a time with the thread that calls [[run]].
     *

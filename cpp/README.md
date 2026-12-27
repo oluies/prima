@@ -75,6 +75,25 @@ prima::Expected<prima::LpSolution> s = prima::Solve(built.Value().problem, prima
 solve at its next checkpoint with `SolveStatus::INTERRUPTED`; `PdhgParams::time_limit_millis`
 stops it with `TIME_LIMIT`.
 
+### HiGHS
+
+`prima/highs.hpp` solves the same `LpProblem` with [HiGHS](https://highs.dev), a simplex solver,
+and returns the same `LpSolution`, duals included. It is the faster choice for small and medium
+problems, and a check on Prima's answer.
+
+```cpp
+prima::Expected<prima::LpSolution> s = prima::SolveWithHighs(problem, prima::HighsParams());
+```
+
+It is a library of its own, `prima_highs`, off by default, and takes the HiGHS that is
+installed: Homebrew's `highs`, or an unpacked
+[release](https://github.com/ERGO-Code/HiGHS/releases) that `CMAKE_PREFIX_PATH` names.
+
+```bash
+make release CMAKE_VARS="-DPRIMA_HIGHS=ON -DCMAKE_PREFIX_PATH=/path/to/highs"
+build/release/test/run "[highs]"
+```
+
 ## Build, test, format, tidy
 
 The tooling is DuckDB 2.0's (checked against duckdb v2.0.1):

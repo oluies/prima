@@ -15,6 +15,8 @@ What this is not:
   amplification, rationale and exceptions are in the standard. The numbering and categories here
   follow the published guideline headings and should be checked against a licensed copy before
   this record is relied on.
+- **Not about HiGHS.** The optional backend, `src/highs.cpp`, passes the same tools, but it calls a
+  C library that is not written to MISRA, through the `void *` handles of its interface.
 - **Not about the tests.** `test/` and `third_party/` (Catch2, nlohmann/json) are outside the
   scope. The test code uses exceptions, C I/O for zlib, `memcpy` and Catch2's macros freely.
 

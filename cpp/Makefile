@@ -102,7 +102,7 @@ $(TIDY_BIN):
 tidy-check: $(if $(filter $(TIDY_BIN),$(CLANG_TIDY)),$(TIDY_BIN))
 	mkdir -p ./build/tidy && \
 	cd build/tidy && \
-	cmake $(GENERATOR) -DCLANG_TIDY=1 -DCMAKE_BUILD_TYPE=Debug $(if $(TIDY_CXX),-DCMAKE_CXX_COMPILER=$(TIDY_CXX)) ../.. && \
+	cmake $(GENERATOR) ${CMAKE_VARS} -DCLANG_TIDY=1 -DCMAKE_BUILD_TYPE=Debug $(if $(TIDY_CXX),-DCMAKE_CXX_COMPILER=$(TIDY_CXX)) ../.. && \
 	cd ../.. && \
 	$(PYTHON) scripts/tidy.py --build build/tidy --clang-tidy $(CLANG_TIDY) -j $(CI_CPU_COUNT)
 

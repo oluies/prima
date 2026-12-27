@@ -653,6 +653,26 @@ jobs:
           make tidy-check
           make cppcheck
 
+      # The optional HiGHS backend, last, so that everything above is seen to need no HiGHS.
+      # Release only: HiGHS is built without the sanitizers, and AddressSanitizer reports
+      # containers that cross between code with and without it.
+      - name: Build, tidy and test the HiGHS backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .github/scripts/fetch_highs.sh "$RUNNER_TEMP/highs"
+          cd cpp
+          rm -rf build/release build/tidy
+          vars="-DPRIMA_HIGHS=ON -DCMAKE_PREFIX_PATH=$RUNNER_TEMP/highs"
+          make release CMAKE_VARS="$vars"
+          build/release/test/run '[highs]' | tee highs.log
+          grep -qE 'All tests passed \([0-9]+ assertions in 4 test cases\)' highs.log || {
+            echo "::error::The HiGHS backend's 4 test cases did not all pass"
+            exit 1
+          }
+          make tidy-check CMAKE_VARS="$vars"
+
   # The Blood port in `blood/`, against the same fixtures. Blood is pre-alpha and changes between
   # releases, so the compiler is one release, fetched from GitHub and checked against the
   # checksum written here: a different file under the same name stops the job.

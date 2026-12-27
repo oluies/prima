@@ -3,6 +3,10 @@ find_package(ZLIB REQUIRED)
 # The test binary is build/<type>/test/run, as DuckDB's runner is.
 add_executable(run main.cpp fixtures.cpp test_conformance.cpp test_unit.cpp)
 target_link_libraries(run PRIVATE prima ZLIB::ZLIB)
+if(PRIMA_HIGHS)
+  target_sources(run PRIVATE test_highs.cpp)
+  target_link_libraries(run PRIVATE prima_highs)
+endif()
 target_include_directories(
   run SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/catch
                      ${PROJECT_SOURCE_DIR}/third_party/nlohmann)

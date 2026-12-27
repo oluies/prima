@@ -29,6 +29,7 @@ option(RELEASE_SANITIZER "Enable address sanitizer in release mode." FALSE)
 option(FORCE_ASSERT "Enable checking of assertions, even in release mode" FALSE)
 # On by default here, unlike DuckDB: the port is small enough to hold to zero warnings always.
 option(TREAT_WARNINGS_AS_ERRORS "Treat warnings as errors" TRUE)
+option(PRIMA_HIGHS "Build prima_highs, the HiGHS backend. Needs HiGHS installed." FALSE)
 option(
   CLANG_TIDY
   "Configure for clang-tidy: export compile commands for the library alone, no tests."
@@ -96,23 +97,36 @@ target_include_directories(prima PRIVATE src)
 # The library itself has no exceptions at all (MISRA.md): failures are returned as Status or
 # Expected. It is held to stricter conversion warnings than the tests, which include
 # third-party headers.
-target_compile_options(
-  prima
-  PRIVATE ${PRIMA_WARNINGS}
-          -fno-exceptions
-          -Wconversion
-          -Wsign-conversion
-          -Wshadow
-          -Wold-style-cast
-          -Wcast-qual
-          -Wundef
-          -Wdouble-promotion
-          -Wimplicit-fallthrough
-          -Wnon-virtual-dtor
-          -Woverloaded-virtual
-          -Wzero-as-null-pointer-constant
-          -Wmissing-declarations
-          -Wunreachable-code)
+set(PRIMA_LIBRARY_OPTIONS
+    ${PRIMA_WARNINGS}
+    -fno-exceptions
+    -Wconversion
+    -Wsign-conversion
+    -Wshadow
+    -Wold-style-cast
+    -Wcast-qual
+    -Wundef
+    -Wdouble-promotion
+    -Wimplicit-fallthrough
+    -Wnon-virtual-dtor
+    -Woverloaded-virtual
+    -Wzero-as-null-pointer-constant
+    -Wmissing-declarations
+    -Wunreachable-code)
+target_compile_options(prima PRIVATE ${PRIMA_LIBRARY_OPTIONS})
+
+# HiGHS behind Prima's types (prima/highs.hpp), in a library of its own so that `prima` never
+# depends on it. It takes the HiGHS that is installed: Homebrew's `highs`, or a release from
+# https://github.com/ERGO-Code/HiGHS/releases with CMAKE_PREFIX_PATH naming where it is.
+if(PRIMA_HIGHS)
+  find_package(highs REQUIRED CONFIG)
+  add_library(prima_highs STATIC src/highs.cpp)
+  target_link_libraries(
+    prima_highs
+    PUBLIC prima
+    PRIVATE highs::highs)
+  target_compile_options(prima_highs PRIVATE ${PRIMA_LIBRARY_OPTIONS})
+endif()
 
 if(NOT CLANG_TIDY)
   add_subdirectory(test)

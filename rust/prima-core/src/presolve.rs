@@ -226,14 +226,15 @@ impl PresolveResult {
                         0.0
                     };
                     let in_cone = index < original.num_equalities || price >= 0.0;
-                    // A `>=` row its column's own bound beats never held the column: pricing
+                    // A `>=` row whose bound was beaten, by the column's own or by another
+                    // row's, never held the column: pricing
                     // it would put the dual on a right-hand side other than the binding one.
                     // Left unpriced, the cost stays on the column's reduced cost.
                     let dominated = index >= original.num_equalities
                         && if coefficient > 0.0 {
-                            bound < original.lower[column]
+                            bound < bound_below[column]
                         } else {
-                            bound > original.upper[column]
+                            bound > bound_above[column]
                         };
                     if on_bound
                         && !dominated

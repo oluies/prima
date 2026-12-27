@@ -665,14 +665,15 @@ package body Prima.Presolve with SPARK_Mode => On is
                         end if;
                      end if;
                      In_Cone := U.Index <= P.Num_Eq or else Price >= 0.0;
-                     --  A >= row its column's own bound beats never held the column: pricing
+                     --  A >= row whose bound was beaten, by the column's own or by another
+                     --  row's, never held the column: pricing
                      --  it would put the dual on a right-hand side other than the binding one.
                      Dominated := U.Index > P.Num_Eq
                        and then (if Coefficient > 0.0
-                                 then P.Lower (U.Column).Kind = Finite
-                                      and then U.Bound < P.Lower (U.Column).V
-                                 else P.Upper (U.Column).Kind = Finite
-                                      and then U.Bound > P.Upper (U.Column).V);
+                                 then Below (U.Column).Kind = Finite
+                                      and then U.Bound < Below (U.Column).V
+                                 else Above (U.Column).Kind = Finite
+                                      and then U.Bound > Above (U.Column).V);
                      if On_Bound and then not Dominated and then Coefficient /= 0.0
                        and then Rc /= 0.0 and then In_Cone
                      then

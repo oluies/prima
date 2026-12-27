@@ -679,3 +679,27 @@ fn a_singleton_row_is_priced_by_the_bound_its_columns_cost_leans_on() {
     assert_eq!(high.reduced_costs, vec![0.0, 0.0]);
     assert_eq!(high.kkt.dual_residual_norm, 0.0);
 }
+
+#[test]
+fn of_two_singleton_rows_with_nearly_one_bound_the_one_that_supplied_it_takes_the_cost() {
+    // x >= 0 and then x >= -5e-8, which is slack at 0 and within the 1e-7 that counts as the same
+    // bound. Newest first, the slack row is seen first; with a cost of 1e9 on it the dual
+    // objective was -50 against a primal of 0.
+    let mut b = LpBuilder::new(2);
+    b.objective_coefficient(0, 1e9 + 1.0)
+        .objective_coefficient(1, 1.0);
+    b.bounds(0, f64::NEG_INFINITY, f64::INFINITY)
+        .bounds(1, 0.0, 10.0);
+    b.greater_than(vec![(0, 1.0)], 0.0);
+    b.greater_than(vec![(0, 1.0)], -5e-8);
+    b.greater_than(vec![(0, 1.0), (1, 1.0)], 4.0);
+    let pre = presolve(&b.build().0);
+    let mut reduced = prima_lp::solve(pre.reduced(), &params());
+    reduced.status = SolveStatus::Optimal;
+    reduced.primal = vec![0.0, 4.0];
+    reduced.dual = vec![1.0];
+    reduced.reduced_costs = vec![1e9, 0.0];
+    let s = pre.restore(&reduced);
+    assert_eq!(s.dual, vec![1e9, 0.0, 1.0]);
+    assert_eq!(s.dual_objective_value, 4.0);
+}

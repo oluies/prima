@@ -624,3 +624,26 @@ class PresolveSuite extends munit.FunSuite:
     assertEquals(high.reducedCosts.toSeq, Seq(0.0, 0.0))
     assertEquals(high.kkt.dualResidualNorm, 0.0)
   }
+
+  test("of two singleton rows with nearly one bound, the one that supplied it takes the cost") {
+    // x >= 0 and then x >= -5e-8, which is slack at 0 and within the 1e-7 that counts as the same
+    // bound. Newest first, the slack row is seen first; with a cost of 1e9 on it the dual
+    // objective was -50 against a primal of 0.
+    val b = LpProblem.builder(2)
+    b.objectiveCoefficient(0, 1e9 + 1.0).objectiveCoefficient(1, 1.0)
+    b.bounds(0, Double.NegativeInfinity, Double.PositiveInfinity).bounds(1, 0.0, 10.0)
+    b.greaterThan(Seq(0 -> 1.0), 0.0)
+    b.greaterThan(Seq(0 -> 1.0), -5e-8)
+    b.greaterThan(Seq(0 -> 1.0, 1 -> 1.0), 4.0)
+    val pre = Presolve(b.build()._1)
+    val s = pre.restore(
+      Pdhg.solve(pre.reduced, params).copy(
+        status = SolveStatus.Optimal,
+        primal = IArray(0.0, 4.0),
+        dual = IArray(1.0),
+        reducedCosts = IArray(1e9, 0.0),
+      )
+    )
+    assertEquals(s.dual.toSeq, Seq(1e9, 0.0, 1.0))
+    assertEquals(s.dualObjectiveValue, 4.0)
+  }

@@ -307,9 +307,10 @@ pub fn Reduced.restore(q: Reduced, p: Problem, solution: Solution) -> Solution {
                 let on_bound = (held - bound).abs() <= 1e-7 * prima.reproducible.max(1.0, bound.abs())
                 let price = if coefficient != 0.0 { rc / coefficient } else { 0.0 }
                 let in_cone = index < p.num_equalities || price >= 0.0
-                // A row its column's own bound beats never held the column.
+                // A row whose bound was beaten, by the column's own or by another row's, never held
+                // the column.
                 let dominated = index >= p.num_equalities
-                    && (if coefficient > 0.0 { bound < p.lower[column] } else { bound > p.upper[column] })
+                    && (if coefficient > 0.0 { bound < below[column] } else { bound > above[column] })
                 if on_bound && !dominated && coefficient != 0.0 && !rc.is_nan() && rc != 0.0 && in_cone {
                     dual[index] = price
                     // The cost moves to the row and is not counted twice.

@@ -39,6 +39,10 @@ answer.dual(load);   // 60.0: the price the load sets, gas being the marginal un
 - `model`: variables, expressions with `+ - * /`, constraints, and duals in your own rows.
 - `kernels`: the vector operations behind one trait, in float64, float32 and an opt-in SIMD
   form; `mps` reads MPS files.
+- `highs`, behind the feature of that name: the same `LpProblem` solved by
+  [HiGHS](https://highs.dev), a simplex solver, with the same `LpSolution` back. It is the faster
+  choice for small and medium problems. The feature compiles HiGHS, so it needs CMake, a C++
+  compiler and libclang.
 
 ## What to expect from a first-order method
 

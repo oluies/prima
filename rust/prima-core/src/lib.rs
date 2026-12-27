@@ -8,6 +8,8 @@
 
 pub mod certificates;
 mod clock;
+#[cfg(feature = "highs")]
+pub mod highs;
 pub mod kernels;
 pub mod kkt;
 pub mod milp;

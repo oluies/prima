@@ -954,3 +954,123 @@ fn simd_kernels_reach_scalas_answers() {
     simd_solves_every_fixture(&prima_lp::kernels::SimdKernels::<4>);
     simd_solves_every_fixture(&prima_lp::kernels::SimdKernels::<8>);
 }
+
+/// HiGHS shares no code with either Prima, so this checks the translation to it and Scala's
+/// recorded answers at once. Within a tolerance: the bits are Prima's alone.
+#[cfg(feature = "highs")]
+mod highs {
+    use super::*;
+    use prima_lp::highs::{HighsParams, solve};
+    use prima_lp::{LpBuilder, SolveStatus};
+
+    #[test]
+    fn highs_agrees_with_scala_on_every_fixture() {
+        for (name, d) in lp_fixtures() {
+            let p = problem(&d);
+            let s = solve(&p, &HighsParams::default());
+            let want = &d["scala"];
+            assert_eq!(
+                s.status.name(),
+                want["status"].as_str().unwrap(),
+                "{name}: status"
+            );
+            let Some(obj) = want["objective"].as_f64() else {
+                assert!(s.primal.iter().chain(&s.dual).all(|v| v.is_nan()), "{name}");
+                assert!(s.objective_value.is_nan(), "{name}");
+                continue;
+            };
+            assert!(
+                close(s.objective_value, obj, 1e-6),
+                "{name}: {} scala {obj}",
+                s.objective_value
+            );
+            // The duals may be another optimal set than Scala's, so they are held to what makes
+            // them optimal: signs and stationarity (the residual), and no gap.
+            assert!(s.kkt.primal_residual_norm < 1e-6, "{name}: {:?}", s.kkt);
+            assert!(s.kkt.dual_residual_norm < 1e-6, "{name}: {:?}", s.kkt);
+            assert!(
+                close(s.dual_objective_value, obj, 1e-6),
+                "{name}: {:?}",
+                s.kkt
+            );
+            assert!(
+                s.dual[p.num_equalities..].iter().all(|y| *y >= -1e-9),
+                "{name}: {:?}",
+                s.dual
+            );
+            let aty = p.constraint_matrix.transpose().multiply(&s.dual);
+            for (j, r) in s.reduced_costs.iter().enumerate() {
+                assert!(
+                    close(*r, p.objective[j] - aty[j], 1e-6),
+                    "{name}: reduced cost {j}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn highs_settles_a_problem_without_columns_by_its_rows() {
+        for (rhs, status) in [
+            (0.0, SolveStatus::Optimal),
+            (1.0, SolveStatus::PrimalInfeasible),
+        ] {
+            let p = LpProblem {
+                objective: vec![],
+                objective_offset: 7.0,
+                constraint_matrix: SparseMatrix::from_triplets(1, 0, vec![]),
+                rhs: vec![rhs],
+                num_equalities: 0,
+                lower: vec![],
+                upper: vec![],
+            };
+            assert_eq!(
+                solve(&p, &HighsParams::default()).status,
+                status,
+                "0 >= {rhs}"
+            );
+        }
+    }
+
+    #[test]
+    fn highs_reports_unbounded_and_infeasible_apart_with_and_without_presolve() {
+        for presolve in [true, false] {
+            let params = HighsParams {
+                presolve,
+                ..Default::default()
+            };
+            let mut unbounded = LpBuilder::new(2);
+            unbounded.objective_coefficient(0, -1.0);
+            unbounded
+                .bounds(0, 0.0, f64::INFINITY)
+                .bounds(1, 0.0, f64::INFINITY);
+            unbounded.less_than(vec![(0, -1.0), (1, 1.0)], 4.0);
+            assert_eq!(
+                solve(&unbounded.build().0, &params).status,
+                SolveStatus::DualInfeasible
+            );
+            // Both unbounded in `x0` and impossible in `x1`: infeasible is the answer.
+            unbounded
+                .greater_than(vec![(1, 1.0)], 2.0)
+                .less_than(vec![(1, 1.0)], 1.0);
+            assert_eq!(
+                solve(&unbounded.build().0, &params).status,
+                SolveStatus::PrimalInfeasible
+            );
+        }
+    }
+
+    #[test]
+    fn highs_stops_at_its_time_limit() {
+        let params = HighsParams {
+            time_limit_millis: Some(0),
+            ..Default::default()
+        };
+        let (_, d) = lp_fixtures()
+            .into_iter()
+            .find(|(n, _)| n == "random-feasible-8")
+            .unwrap();
+        let s = solve(&problem(&d), &params);
+        assert_eq!(s.status, SolveStatus::TimeLimit);
+        assert!(s.objective_value.is_nan());
+    }
+}

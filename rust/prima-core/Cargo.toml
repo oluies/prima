@@ -20,6 +20,16 @@ include = ["src/**/*.rs", "examples/**/*.rs", "Cargo.toml", "README.md"]
 # JSON and gzip are only for reading the shared fixtures in tests.
 [dependencies]
 libm = "0.2"
+# Only with the `highs` feature. Its build script compiles HiGHS itself.
+highs = { version = "2.4", optional = true }
+
+[features]
+# `prima_lp::highs`: solve the same problems with HiGHS. Off by default: it compiles HiGHS, which
+# needs CMake, a C++ compiler and libclang, and has no wasm32 build.
+highs = ["dep:highs"]
+
+[package.metadata.docs.rs]
+features = ["highs"]
 
 # `std::time::Instant::now` panics on `wasm32-unknown-unknown`, where there is no clock but the
 # host's. `web-time` is the same type over `performance.now()` there, and is not compiled for any

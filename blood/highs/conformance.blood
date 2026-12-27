@@ -50,7 +50,25 @@ fn Tally.without_columns(mut t: Tally, q: f64, want: prima.Status) needs { prima
         matrix: prima.Matrix { rows: 1, cols: 0, row_ptr: [0, 0], col_indices: [], values: [] }
         rhs: [q], num_equalities: 0, lower: [], upper: []
     }
-    t.expect(prima_highs.solve(p)?.status == want, "no columns, 0 >= $q")
+    let s = prima_highs.solve(p)?
+    t.expect(s.status == want, "no columns, 0 >= $q")
+    t.expect(want != prima.Status.Optimal || s.objective == 7.0, "no columns: objective ${s.objective}")
+}
+
+/// `min x + 7` with `a x >= q` and `x >= lower`. HiGHS's defaults drop a small `a` and take a large
+/// finite bound for infinite.
+fn one_row(a: f64, q: f64, lower: f64) -> prima.Problem {
+    prima.Problem {
+        objective: [1.0], objective_offset: 7.0
+        matrix: prima.Matrix { rows: 1, cols: 1, row_ptr: [0, 1], col_indices: [0], values: [a] }
+        rhs: [q], num_equalities: 0, lower: [lower], upper: [std.f64.INFINITY]
+    }
+}
+
+fn Tally.one_row(mut t: Tally, a: f64, q: f64, lower: f64, x: f64) needs { prima_highs.Lib } fails { prima.Invalid } {
+    let s = prima_highs.solve(one_row(a, q, lower))?
+    let ok = s.status == prima.Status.Optimal && close(s.primal[0], x) && close(s.objective, x + 7.0)
+    t.expect(ok, "$a x >= $q: ${s.status.name()}, objective ${s.objective}")
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invalid } {
@@ -67,6 +85,13 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invali
         }
         t.without_columns(0.0, prima.Status.Optimal)?
         t.without_columns(1.0, prima.Status.PrimalInfeasible)?
+        t.one_row(1e-10, 1.0, 0.0, 1e10)?
+        t.one_row(1.0, -1e21, -1e20, -1e20)?
+        t.one_row(1.0, -1e20, std.f64.NEG_INFINITY, -1e20)?
+        t.one_row(1e16, 1e16, 0.0, 1.0)?
+        t.one_row(1.0, 3.0, 0.0, 3.0)?
+        let refused = try { let _ = prima_highs.solve(one_row(1e-12, 1.0, 0.0))?; false } catch { prima.Invalid { .. } => true }
+        t.expect(refused, "a coefficient HiGHS would drop was not refused")
         // Twenty-eight fixtures, each with and without presolve.
         t.expect(t.optima >= 48 && t.others >= 8, "fewer comparisons than there are fixtures for")
         for line in t.failures { std.sys.Stdio.write_out("FAIL $line\n")? }

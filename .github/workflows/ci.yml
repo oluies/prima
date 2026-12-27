@@ -667,8 +667,8 @@ jobs:
           vars="-DPRIMA_HIGHS=ON -DCMAKE_PREFIX_PATH=$RUNNER_TEMP/highs"
           make release CMAKE_VARS="$vars"
           build/release/test/run '[highs]' | tee highs.log
-          grep -qE 'All tests passed \([0-9]+ assertions in 4 test cases\)' highs.log || {
-            echo "::error::The HiGHS backend's 4 test cases did not all pass"
+          grep -qE 'All tests passed \([0-9]+ assertions in 5 test cases\)' highs.log || {
+            echo "::error::The HiGHS backend's 5 test cases did not all pass"
             exit 1
           }
           make tidy-check CMAKE_VARS="$vars"

@@ -34,8 +34,9 @@ struct HighsParams {
 //! row's right-hand side, and `kkt` is computed here from the point and the duals. `restarts`
 //! is zero, and the final step size and primal weight are NaN: they mean nothing to a simplex.
 //!
-//! Fails on a problem whose parts do not fit together, and on one too large for HiGHS's
-//! 32-bit indices.
+//! Fails on a problem whose parts do not fit together, on one too large for HiGHS's 32-bit
+//! indices, and on one with a coefficient other than zero of 1e-12 or less, which HiGHS would
+//! drop.
 Expected<LpSolution> SolveWithHighs(const LpProblem &problem, const HighsParams &params);
 
 } // namespace prima

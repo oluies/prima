@@ -17,7 +17,8 @@ package Prima.Highs with SPARK_Mode => Off is
    --  its row's right-hand side, and Kkt is computed here from the point and the duals. The
    --  restarts, the final step size and the final primal weight are zero.
    --
-   --  An answer with a number that is not a Real is a Numerical_Error, as it is from Pdhg.
+   --  An answer with a number that is not a Real is a Numerical_Error, as it is from Pdhg. So is
+   --  a problem with a coefficient other than zero of 1.0e-12 or less, which HiGHS would drop.
    procedure Solve (P : LP; S : out Prima.Pdhg.Solution; Presolve : Boolean := True)
      with Pre => Valid (P) and then S.N = P.N and then S.M = P.M;
 

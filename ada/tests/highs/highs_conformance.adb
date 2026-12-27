@@ -72,6 +72,24 @@ procedure Highs_Conformance is
       Check (S.Status /= Optimal or else S.Objective_Value = 7.0, "no columns", "the objective");
    end Check_Empty;
 
+   --  min X + 7 with A * X >= Q and X >= Lower. HiGHS's defaults drop a small A and take a large
+   --  finite bound for infinite.
+   procedure Check_One_Row (A, Q : Real; Lower : Ext; Want : Solve_Status; X : Real := 0.0) is
+      P : constant LP (1, 1, 1) :=
+        (N => 1, M => 1, Nnz => 1, Objective => [1.0], Offset => 7.0,
+         A => (Rows => 1, Cols => 1, Nnz => 1, Row_Ptr => [0, 1], Col_Idx => [1], Values => [A]),
+         Rhs => [Q], Num_Eq => 0, Lower => [Lower], Upper => [Plus_Infinity]);
+      S    : Solution (1, 1);
+      Name : constant String := A'Image & " X >=" & Q'Image;
+   begin
+      Prima.Highs.Solve (P, S);
+      Check (S.Status = Want, Name, S.Status'Image);
+      if S.Status = Optimal then
+         Check (Close (S.Primal (1), X), Name, "X is" & S.Primal (1)'Image);
+         Check (Close (S.Objective_Value, X + 7.0), Name, "objective" & S.Objective_Value'Image);
+      end if;
+   end Check_One_Row;
+
    Dir : constant String :=
      (if Ada.Command_Line.Argument_Count >= 1 then Ada.Command_Line.Argument (1)
       else "../../fixtures/lp");
@@ -90,6 +108,12 @@ begin
    End_Search (Search);
    Check_Empty (0.0, Optimal);
    Check_Empty (1.0, Primal_Infeasible);
+   Check_One_Row (1.0e-10, 1.0, Fin (0.0), Optimal, X => 1.0e10);
+   Check_One_Row (1.0, -1.0e21, Fin (-1.0e20), Optimal, X => -1.0e20);
+   Check_One_Row (1.0, -1.0e20, Minus_Infinity, Optimal, X => -1.0e20);
+   Check_One_Row (1.0e16, 1.0e16, Fin (0.0), Optimal, X => 1.0);
+   Check_One_Row (1.0, 3.0, Fin (0.0), Optimal, X => 3.0);
+   Check_One_Row (1.0e-12, 1.0, Fin (0.0), Numerical_Error);
 
    Put_Line ("HiGHS:" & Seen'Image & " fixtures, each with and without presolve:"
              & Optima'Image & " optima and" & Others_Seen'Image & " others");

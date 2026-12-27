@@ -14,6 +14,7 @@ pub extern service Lib {
     fn create() -> Option<Handle> = "Highs_create"
     fn destroy(h: Handle) = "Highs_destroy"
     fn set_bool(h: Handle, option: std.ffi.CStr, value: i32) -> i32 = "Highs_setBoolOptionValue"
+    fn set_double(h: Handle, option: std.ffi.CStr, value: f64) -> i32 = "Highs_setDoubleOptionValue"
     fn set_string(h: Handle, option: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "Highs_setStringOptionValue"
     fn pass_lp(
         h: Handle, cols: i32, rows: i32, nonzeros: i32, format: i32, sense: i32, offset: f64
@@ -30,6 +31,9 @@ pub extern service Lib {
     ) -> i32 = "Highs_getSolution"
 }
 
+/// HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to.
+const DROPPED: f64 = 1e-12
+
 const ERROR: i32 = -1
 const ROW_WISE: i32 = 2
 const MINIMIZE: i32 = 1
@@ -37,11 +41,11 @@ const MINIMIZE: i32 = 1
 const MODEL_EMPTY: i32 = 6
 const OPTIMAL: i32 = 7
 const INFEASIBLE: i32 = 8
-const UNBOUNDED_OR_INFEASIBLE: i32 = 9
 const UNBOUNDED: i32 = 10
 const ITERATION_LIMIT: i32 = 14
 
-/// Solve `p`, whose parts are checked first as `prima.Problem.solve` checks them.
+/// Solve `p`, whose parts are checked first as `prima.Problem.solve` checks them. A coefficient
+/// other than zero of 1e-12 or less is refused too, since HiGHS would drop it.
 ///
 /// The vectors are empty and the numbers NaN unless the status is `Optimal`. The duals have
 /// Prima's sign, each the derivative of the objective with respect to its row's right-hand side,
@@ -53,22 +57,20 @@ pub fn solve(p: prima.Problem, presolve: bool = true) -> prima.Solution needs { 
     if p.num_variables() > most || p.num_constraints() > most || p.matrix.values.len() > most {
         fail prima.Invalid { why: "the problem is too large for HiGHS's 32-bit indices" }
     }
-    let (s, undecided) = solve_once(p, presolve)
-    // Presolve can prove "unbounded or infeasible" without learning which. The simplex tells.
-    if undecided && presolve { solve_once(p, false).0 } else { s }
-}
-
-fn solve_once(p: prima.Problem, presolve: bool) -> (prima.Solution, bool) needs { Lib } {
+    for v in p.matrix.values {
+        if v != 0.0 && v.abs() <= DROPPED {
+            fail prima.Invalid { why: "a coefficient is under 1e-12, which HiGHS would take for zero" }
+        }
+    }
     if Lib.create() is .Some(h) {
         defer Lib.destroy(h)
-        if !ran(h, p, presolve) { return (without(prima.Status.NumericalError, 0), false) }
+        if !ran(h, p, presolve) { return without(prima.Status.NumericalError, 0) }
         let steps = count(h, c"simplex_iteration_count") + count(h, c"ipm_iteration_count")
         let model = Lib.model_status(h)
         if model == MODEL_EMPTY {
             // No columns. The rows then say `0 = q` or `0 >= q`, which HiGHS does not look at.
-            let holds = rows_hold_at_zero(p)
-            if !holds { return (without(prima.Status.PrimalInfeasible, 0), false) }
-            return (answer(p, [], zeros(p.num_constraints()), [], 0), false)
+            if !rows_hold_at_zero(p) { return without(prima.Status.PrimalInfeasible, 0) }
+            return answer(p, [], zeros(p.num_constraints()), [], 0)
         }
         if model == OPTIMAL {
             let x = zeros(p.num_variables())
@@ -76,18 +78,28 @@ fn solve_once(p: prima.Problem, presolve: bool) -> (prima.Solution, bool) needs 
             let activity = zeros(p.num_constraints())
             let y = zeros(p.num_constraints())
             if Lib.solution(h, mut x, mut reduced, mut activity, mut y) == ERROR {
-                return (without(prima.Status.NumericalError, steps), false)
+                return without(prima.Status.NumericalError, steps)
             }
-            return (answer(p, x, y, reduced, steps), false)
+            return answer(p, x, y, reduced, steps)
         }
-        let status = if model == INFEASIBLE { prima.Status.PrimalInfeasible }
+        without(
+            if model == INFEASIBLE { prima.Status.PrimalInfeasible }
             else if model == UNBOUNDED { prima.Status.DualInfeasible }
             else if model == ITERATION_LIMIT { prima.Status.IterationLimit }
-            else { prima.Status.NumericalError }
-        (without(status, steps), model == UNBOUNDED_OR_INFEASIBLE)
+            else { prima.Status.NumericalError }, steps)
     } else {
-        (without(prima.Status.NumericalError, 0), false)
+        without(prima.Status.NumericalError, 0)
     }
+}
+
+/// Options that stop HiGHS from changing the problem as it reads it. By default it drops
+/// coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, saying so in the log at
+/// most, and then answers for the problem that is left.
+fn take_as_given(h: Handle) -> bool needs { Lib } {
+    Lib.set_double(h, c"small_matrix_value", DROPPED) != ERROR
+        && Lib.set_double(h, c"large_matrix_value", std.f64.INFINITY) != ERROR
+        && Lib.set_double(h, c"infinite_bound", std.f64.INFINITY) != ERROR
+        && Lib.set_double(h, c"infinite_cost", std.f64.INFINITY) != ERROR
 }
 
 /// Give the problem to HiGHS and run it.
@@ -99,7 +111,9 @@ fn ran(h: Handle, p: prima.Problem, presolve: bool) -> bool needs { Lib } {
     }
     let starts = indices(p.matrix.row_ptr)
     let columns = indices(p.matrix.col_indices)
+    // The options first: HiGHS applies them as it takes the problem.
     Lib.set_bool(h, c"output_flag", 0) != ERROR
+        && take_as_given(h)
         && (presolve || Lib.set_string(h, c"presolve", c"off") != ERROR)
         && Lib.pass_lp(h, p.matrix.cols.to_i32(), p.matrix.rows.to_i32(), p.matrix.values.len().to_i32(),
             ROW_WISE, MINIMIZE, p.objective_offset, p.objective, p.lower, p.upper, p.rhs, row_upper,

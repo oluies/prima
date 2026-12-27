@@ -86,6 +86,39 @@ TEST_CASE("HiGHS: a problem without columns is settled by its rows", "[highs]") 
 	CHECK(Solved(p).status == SolveStatus::PRIMAL_INFEASIBLE);
 }
 
+TEST_CASE("HiGHS answers for the problem it was given", "[highs]") {
+	const double inf = std::numeric_limits<double>::infinity();
+	const auto one_row = [](double coefficient, double rhs, double lower) {
+		LpProblem p;
+		p.objective = {1.0};
+		p.objective_offset = 7.0;
+		p.constraint_matrix = prima::SparseMatrix::FromTriplets(1U, 1U, {{0U, 0U, coefficient}}).Value();
+		p.rhs = {rhs};
+		p.lower = {lower};
+		p.upper = {std::numeric_limits<double>::infinity()};
+		return p;
+	};
+	// HiGHS's defaults drop the first coefficient, take the next two bounds for infinite and
+	// refuse the last problem.
+	for (const auto &[problem, x] : {std::pair {one_row(1e-10, 1.0, 0.0), 1e10},
+	                                 {one_row(1.0, -1e21, -1e20), -1e20},
+	                                 {one_row(1.0, -1e20, -inf), -1e20},
+	                                 {one_row(1e16, 1e16, 0.0), 1.0}}) {
+		const LpSolution s = Solved(problem);
+		REQUIRE(s.status == SolveStatus::OPTIMAL);
+		CHECK(Close(s.primal[0], x, 1e-6));
+		CHECK(Close(s.objective_value, x + 7.0, 1e-6));
+		CHECK(Close(s.dual_objective_value, x + 7.0, 1e-6));
+	}
+	CHECK_FALSE(prima::SolveWithHighs(one_row(1e-12, 1.0, 0.0), HighsParams()).HasValue());
+
+	LpProblem p = one_row(1.0, 1.0, 0.0);
+	p.objective = {std::numeric_limits<double>::quiet_NaN()};
+	const LpSolution s = Solved(p);
+	CHECK(s.status == SolveStatus::NUMERICAL_ERROR);
+	CHECK(std::isnan(s.primal[0]));
+}
+
 TEST_CASE("HiGHS: the time limit, and a malformed problem", "[highs]") {
 	for (const auto &[name, d] : prima_test::LpFixtures()) {
 		if (name == "random-feasible-8") {

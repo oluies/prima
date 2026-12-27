@@ -16,7 +16,6 @@ package body Prima.Highs with SPARK_Mode => Off is
    Model_Empty     : constant int := 6;
    Model_Optimal   : constant int := 7;
    Model_Infeasible : constant int := 8;
-   Model_Unbounded_Or_Infeasible : constant int := 9;
    Model_Unbounded : constant int := 10;
    Model_Iteration_Limit : constant int := 14;
 
@@ -28,6 +27,8 @@ package body Prima.Highs with SPARK_Mode => Off is
      with Import, Convention => C, External_Name => "Highs_setBoolOptionValue";
    function Set_String_Option (Highs : Address; Option, Value : char_array) return int
      with Import, Convention => C, External_Name => "Highs_setStringOptionValue";
+   function Set_Double_Option (Highs : Address; Option : char_array; Value : double) return int
+     with Import, Convention => C, External_Name => "Highs_setDoubleOptionValue";
    function Pass_LP
      (Highs : Address; Num_Col, Num_Row, Num_Nz, Format, Sense : int; Offset : double;
       Col_Cost, Col_Lower, Col_Upper, Row_Lower, Row_Upper : Double_Array;
@@ -45,8 +46,20 @@ package body Prima.Highs with SPARK_Mode => Off is
       Col_Value, Col_Dual, Row_Value, Row_Dual : in out Double_Array) return int
      with Import, Convention => C, External_Name => "Highs_getSolution";
 
-   --  HiGHS reads any bound of 1e20 or more as no bound.
+   --  No bound. Take_As_Given has HiGHS read this, and no Real, as infinite.
    Unbounded : constant double := 1.0e300;
+
+   --  HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to.
+   Dropped : constant := 1.0e-12;
+
+   --  Options that stop HiGHS from changing the problem as it reads it. By default it drops
+   --  coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, saying so in the
+   --  log at most, and then answers for the problem that is left.
+   function Take_As_Given (Highs : Address) return Boolean is
+     (Set_Double_Option (Highs, To_C ("small_matrix_value"), Dropped) /= Status_Error
+      and then Set_Double_Option (Highs, To_C ("large_matrix_value"), Unbounded) /= Status_Error
+      and then Set_Double_Option (Highs, To_C ("infinite_bound"), Unbounded) /= Status_Error
+      and then Set_Double_Option (Highs, To_C ("infinite_cost"), Unbounded) /= Status_Error);
 
    function To_C (E : Ext) return double is
      (case E.Kind is
@@ -84,7 +97,9 @@ package body Prima.Highs with SPARK_Mode => Off is
       for K in Columns'Range loop
          Columns (K) := int (P.A.Col_Idx (K) - 1);
       end loop;
+      --  The options first: HiGHS applies them as it takes the problem.
       return Set_Bool_Option (Highs, To_C ("output_flag"), 0) /= Status_Error
+        and then Take_As_Given (Highs)
         and then (Presolve
                   or else Set_String_Option (Highs, To_C ("presolve"), To_C ("off"))
                           /= Status_Error)
@@ -145,15 +160,15 @@ package body Prima.Highs with SPARK_Mode => Off is
               then Natural (Value) else 0);
    end Count;
 
-   --  One run on an instance of its own. Undecided if presolve proved the problem unbounded or
-   --  infeasible without learning which.
-   procedure Solve_Once
-     (P : LP; S : in out Prima.Pdhg.Solution; Presolve : Boolean; Undecided : out Boolean)
-   is
-      Highs : constant Address := Highs_Create;
+   procedure Solve (P : LP; S : out Prima.Pdhg.Solution; Presolve : Boolean := True) is
+      Highs : Address := Null_Address;
       Model : int;
    begin
-      Undecided := False;
+      S := (N => P.N, M => P.M, others => <>);
+      if (for some V of P.A.Values => V /= 0.0 and then abs V <= Dropped) then
+         return;
+      end if;
+      Highs := Highs_Create;
       if Highs = Null_Address then
          return;
       end if;
@@ -171,26 +186,14 @@ package body Prima.Highs with SPARK_Mode => Off is
             S.Status := Dual_Infeasible;
          elsif Model = Model_Iteration_Limit then
             S.Status := Iteration_Limit;
-         else
-            Undecided := Model = Model_Unbounded_Or_Infeasible;
          end if;
       end if;
       Highs_Destroy (Highs);
    exception
       when others =>
+         --  Destroying the null handle does nothing.
          Highs_Destroy (Highs);
          raise;
-   end Solve_Once;
-
-   procedure Solve (P : LP; S : out Prima.Pdhg.Solution; Presolve : Boolean := True) is
-      Undecided : Boolean;
-   begin
-      S := (N => P.N, M => P.M, others => <>);
-      Solve_Once (P, S, Presolve, Undecided);
-      if Undecided and then Presolve then
-         --  The simplex tells.
-         Solve_Once (P, S, False, Undecided);
-      end if;
    end Solve;
 
 end Prima.Highs;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -38,9 +39,22 @@ bool Fits(std::size_t count) {
 	return count <= static_cast<std::size_t>(std::numeric_limits<HighsInt>::max());
 }
 
-//! One run of HiGHS, or null if it failed to take the problem or to run. The time limit is
-//! what is left of it since `start`.
-Highs Run(const LpProblem &problem, const HighsParams &params, bool presolve, Clock::time_point start) {
+//! HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to.
+const double DROPPED = 1e-12;
+
+//! Options that stop HiGHS from changing the problem as it reads it. By default it drops
+//! coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, saying so in the log
+//! at most, and then answers for the problem that is left.
+bool TakeAsGiven(void *highs) {
+	const double inf = std::numeric_limits<double>::infinity();
+	return (Highs_setDoubleOptionValue(highs, "small_matrix_value", DROPPED) != kHighsStatusError) &&
+	       (Highs_setDoubleOptionValue(highs, "large_matrix_value", inf) != kHighsStatusError) &&
+	       (Highs_setDoubleOptionValue(highs, "infinite_bound", inf) != kHighsStatusError) &&
+	       (Highs_setDoubleOptionValue(highs, "infinite_cost", inf) != kHighsStatusError);
+}
+
+//! HiGHS after running on the problem, or null if it failed to take the problem or to run.
+Highs Run(const LpProblem &problem, const HighsParams &params) {
 	const SparseMatrix &a = problem.constraint_matrix;
 	const std::vector<HighsInt> starts = Indices(a.row_ptr);
 	const std::vector<HighsInt> columns = Indices(a.col_indices);
@@ -51,16 +65,15 @@ Highs Run(const LpProblem &problem, const HighsParams &params, bool presolve, Cl
 	}
 
 	Highs highs(Highs_create());
-	bool ok = Highs_setBoolOptionValue(highs.get(), "output_flag", 0) != kHighsStatusError;
-	if (!presolve) {
-		ok = (Highs_setStringOptionValue(highs.get(), "presolve", "off") != kHighsStatusError) && ok;
+	// The options first: HiGHS applies them as it takes the problem.
+	bool ok =
+	    (Highs_setBoolOptionValue(highs.get(), "output_flag", 0) != kHighsStatusError) && TakeAsGiven(highs.get());
+	if (!params.presolve) {
+		ok = ok && (Highs_setStringOptionValue(highs.get(), "presolve", "off") != kHighsStatusError);
 	}
 	if (params.time_limit_millis.has_value()) {
 		const double limit = static_cast<double>(params.time_limit_millis.value()) / 1000.0;
-		const double spent = std::chrono::duration<double>(Clock::now() - start).count();
-		ok = (Highs_setDoubleOptionValue(highs.get(), "time_limit", std::max(0.0, limit - spent)) !=
-		      kHighsStatusError) &&
-		     ok;
+		ok = ok && (Highs_setDoubleOptionValue(highs.get(), "time_limit", limit) != kHighsStatusError);
 	}
 	ok = ok && (Highs_passLp(highs.get(), static_cast<HighsInt>(a.cols), static_cast<HighsInt>(a.rows),
 	                         static_cast<HighsInt>(a.Nnz()), kHighsMatrixFormatRowwise, kHighsObjSenseMinimize,
@@ -97,6 +110,16 @@ SolveStatus StatusOf(const LpProblem &problem, HighsInt status) {
 	return result;
 }
 
+void SetToNan(LpSolution &solution) {
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	std::fill(solution.primal.begin(), solution.primal.end(), nan);
+	std::fill(solution.dual.begin(), solution.dual.end(), nan);
+	std::fill(solution.reduced_costs.begin(), solution.reduced_costs.end(), nan);
+	solution.kkt = KktError {nan, nan, nan, nan};
+	solution.final_step_size = nan;
+	solution.final_primal_weight = nan;
+}
+
 std::size_t Count(const Highs &highs, const char *name) {
 	HighsInt value = 0;
 	const bool known = Highs_getIntInfoValue(highs.get(), name, &value) == kHighsStatusOk;
@@ -116,22 +139,20 @@ Expected<LpSolution> SolveWithHighs(const LpProblem &problem, const HighsParams 
 		return Expected<LpSolution>::Failure("the problem is too large for HiGHS's 32-bit indices");
 	}
 
-	const Clock::time_point start = Clock::now();
-	Highs highs = Run(problem, params, params.presolve, start);
-	if (params.presolve && (highs != nullptr) &&
-	    (Highs_getModelStatus(highs.get()) == kHighsModelStatusUnboundedOrInfeasible)) {
-		// Presolve can prove "one of the two" without learning which. The simplex tells.
-		highs = Run(problem, params, false, start);
+	for (const double v : problem.constraint_matrix.values) {
+		if ((v != 0.0) && (std::abs(v) <= DROPPED)) {
+			return Expected<LpSolution>::Failure("a coefficient is under 1e-12, which HiGHS would take for zero");
+		}
 	}
 
-	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const Clock::time_point start = Clock::now();
+	const Highs highs = Run(problem, params);
+
 	LpSolution solution;
-	solution.primal.assign(n, nan);
-	solution.dual.assign(m, nan);
-	solution.reduced_costs.assign(n, nan);
-	solution.kkt = KktError {nan, nan, nan, nan};
-	solution.final_step_size = nan;
-	solution.final_primal_weight = nan;
+	solution.primal.resize(n);
+	solution.dual.resize(m);
+	solution.reduced_costs.resize(n);
+	SetToNan(solution);
 	if (highs != nullptr) {
 		solution.status = StatusOf(problem, Highs_getModelStatus(highs.get()));
 		solution.iterations = Count(highs, "simplex_iteration_count") + Count(highs, "ipm_iteration_count");
@@ -152,6 +173,11 @@ Expected<LpSolution> SolveWithHighs(const LpProblem &problem, const HighsParams 
 			return Expected<LpSolution>::Failure(kkt.Message());
 		}
 		solution.kkt = kkt.Value();
+		if (!solution.kkt.IsFinite()) {
+			// A NaN in the problem, which HiGHS lets through in the objective.
+			solution.status = SolveStatus::NUMERICAL_ERROR;
+			SetToNan(solution);
+		}
 	}
 	solution.objective_value = solution.kkt.primal_objective;
 	solution.dual_objective_value = solution.kkt.dual_objective;

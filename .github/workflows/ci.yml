@@ -430,8 +430,8 @@ jobs:
           set -euo pipefail
           cargo clippy -p prima-lp --features highs --all-targets -- -D warnings
           cargo test -p prima-lp --features highs --test conformance highs:: 2>&1 | tee highs.log
-          grep -qE 'test result: ok\. 4 passed' highs.log || {
-            echo "::error::The HiGHS backend's 4 tests did not all run"
+          grep -qE 'test result: ok\. 6 passed' highs.log || {
+            echo "::error::The HiGHS backend's 6 tests did not all run"
             exit 1
           }
 

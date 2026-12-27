@@ -1059,6 +1059,70 @@ mod highs {
         }
     }
 
+    /// `min x + 7` with `a x >= q` and `x >= lower`.
+    fn one_row(a: f64, q: f64, lower: f64) -> LpProblem {
+        LpProblem {
+            objective: vec![1.0],
+            objective_offset: 7.0,
+            constraint_matrix: SparseMatrix {
+                rows: 1,
+                cols: 1,
+                row_ptr: vec![0, 1],
+                col_indices: vec![0],
+                values: vec![a],
+            },
+            rhs: vec![q],
+            num_equalities: 0,
+            lower: vec![lower],
+            upper: vec![f64::INFINITY],
+        }
+    }
+
+    #[test]
+    fn highs_answers_for_the_problem_it_was_given() {
+        // HiGHS's defaults drop the first coefficient, take the next two bounds for infinite and
+        // refuse the last problem.
+        for (p, x) in [
+            (one_row(1e-10, 1.0, 0.0), 1e10),
+            (one_row(1.0, -1e21, -1e20), -1e20),
+            (one_row(1.0, -1e20, f64::NEG_INFINITY), -1e20),
+            (one_row(1e16, 1e16, 0.0), 1.0),
+        ] {
+            let s = solve(&p, &HighsParams::default());
+            assert_eq!(s.status, SolveStatus::Optimal, "{p:?}");
+            assert!(close(s.primal[0], x, 1e-6), "{p:?}: {}", s.primal[0]);
+            assert!(
+                close(s.objective_value, x + 7.0, 1e-6),
+                "{p:?}: {}",
+                s.objective_value
+            );
+        }
+    }
+
+    #[test]
+    fn highs_gives_no_answer_for_a_problem_it_cannot_be_given() {
+        let nan_cost = LpProblem {
+            objective: vec![f64::NAN],
+            ..one_row(1.0, 1.0, 0.0)
+        };
+        let short = LpProblem {
+            upper: vec![],
+            ..one_row(1.0, 1.0, 0.0)
+        };
+        for p in [
+            one_row(1e-12, 1.0, 0.0),
+            one_row(1.0, f64::INFINITY, 0.0),
+            one_row(1.0, f64::NAN, 0.0),
+            one_row(1.0, 1.0, f64::NAN),
+            nan_cost,
+            short,
+        ] {
+            let s = solve(&p, &HighsParams::default());
+            assert_eq!(s.status, SolveStatus::NumericalError, "{p:?}");
+            assert!(s.objective_value.is_nan(), "{p:?}");
+        }
+    }
+
     #[test]
     fn highs_stops_at_its_time_limit() {
         let params = HighsParams {

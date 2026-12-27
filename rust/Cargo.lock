@@ -385,6 +385,7 @@ version = "0.3.3"
 dependencies = [
  "flate2",
  "highs",
+ "highs-sys",
  "libm",
  "serde_json",
  "web-time",

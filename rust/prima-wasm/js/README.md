@@ -44,6 +44,24 @@ The problem has the same fields as `scipy.optimize.linprog` and the Python `prim
 - **Same answers as Scala:** on Prima's shared fixtures, the WebAssembly build takes the same
   iterations and reaches the same bits as the Scala and native Rust ones. The tests check this.
 
+## HiGHS
+
+`prima-lp/highs` has the same `init` and `linprog`, solved by [HiGHS](https://highs.dev), a
+simplex solver. It is the faster choice for small and medium problems, and a check on Prima's
+answer. It needs the npm package [`highs`](https://www.npmjs.com/package/highs), whose module
+is 4 MB; nothing else in `prima-lp` imports it.
+
+```bash
+npm install prima-lp highs
+```
+
+```js
+import { init, linprog } from "prima-lp/highs";
+
+await init();
+linprog({ c: [30, 60], A_eq: [[1, 1]], b_eq: [120], bounds: [[0, 100], [0, 50]] });
+```
+
 ## Loading
 
 `init()` loads the module once. In Node it reads the `.wasm` file next to `index.js`. In a
@@ -58,6 +76,7 @@ You need Rust with the `wasm32-unknown-unknown` target, and `wasm-pack`.
 ```bash
 cd rust/prima-wasm/js
 npm run build    # wasm-pack: ../src -> pkg/
+npm install      # `highs`, for the tests of prima-lp/highs
 npm test         # node --test
 ```
 

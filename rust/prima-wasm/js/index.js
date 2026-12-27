@@ -11,6 +11,7 @@
 //   res.eqlinMarginals;   // Float64Array [60]: gas is the marginal unit
 
 import wasmInit, { solveLp, solveMilp } from "./pkg/prima_wasm.js";
+import { EMPTY, parse } from "./problem.js";
 
 let ready = null;
 
@@ -30,63 +31,12 @@ export function init(input) {
   return ready;
 }
 
-const EMPTY = new Float64Array(0);
-
-/** A CSR matrix with `cols` columns from a dense array of rows or a `{ indptr, indices, data,
- * shape }` object, as scipy's `csr_array` holds it. */
-function csr(a, cols, name) {
-  if (a == null) return { rows: 0, indptr: [0], indices: [], data: [] };
-  if (Array.isArray(a)) {
-    const indptr = [0];
-    const indices = [];
-    const data = [];
-    a.forEach((row, r) => {
-      if (row.length !== cols) {
-        throw new RangeError(`${name} row ${r} has ${row.length} entries, expected ${cols}`);
-      }
-      row.forEach((v, c) => {
-        if (v !== 0) {
-          indices.push(c);
-          data.push(v);
-        }
-      });
-      indptr.push(indices.length);
-    });
-    return { rows: a.length, indptr, indices, data };
-  }
-  const { indptr, indices, data, shape } = a;
-  if (!shape || shape[1] !== cols) {
-    throw new RangeError(`${name} has shape ${shape}, expected [rows, ${cols}]`);
-  }
-  return { rows: shape[0], indptr: [...indptr], indices: [...indices], data: [...data] };
-}
-
-function vector(b, rows, name) {
-  const v = b == null ? [] : [...b];
-  if (v.length !== rows) throw new RangeError(`${name} has ${v.length} entries for ${rows} rows`);
-  return v;
-}
-
-/** `[lo, hi]` for every column, or one pair per column; `null` for no bound. */
-function boxes(bounds, n) {
-  const isPair = (b) =>
-    Array.isArray(b) && b.length === 2 && b.every((v) => v === null || typeof v === "number");
-  const pairs =
-    bounds === undefined ? Array(n).fill([0, null]) : isPair(bounds) ? Array(n).fill(bounds) : [...bounds];
-  if (pairs.length !== n) throw new RangeError(`${pairs.length} bounds for ${n} variables`);
-  return [
-    Float64Array.from(pairs, ([lo]) => (lo === null ? -Infinity : lo)),
-    Float64Array.from(pairs, ([, hi]) => (hi === null ? Infinity : hi)),
-  ];
-}
-
 /**
  * Minimise `c . x` subject to `A_ub x <= b_ub`, `A_eq x = b_eq` and `bounds`; see index.d.ts.
  * Throws a `RangeError` for a malformed problem and an `Error` for one the solver rejects.
  */
 export function linprog(problem, options = {}) {
   if (ready === null) throw new Error("call `await init()` before `linprog`");
-  const { c, A_ub, b_ub, A_eq, b_eq, bounds, integrality } = problem;
   const {
     tol = 1e-8,
     maxIterations = 100_000,
@@ -95,13 +45,7 @@ export function linprog(problem, options = {}) {
     maxNodes = 100_000,
     gap = 1e-6,
   } = options;
-  const cost = Float64Array.from(c);
-  const n = cost.length;
-  const eq = csr(A_eq, n, "A_eq");
-  const ub = csr(A_ub, n, "A_ub");
-  const rhsEq = vector(b_eq, eq.rows, "b_eq");
-  const rhsUb = vector(b_ub, ub.rows, "b_ub");
-  const [lower, upper] = boxes(bounds, n);
+  const { cost, eq, ub, rhsEq, rhsUb, lower, upper, integers } = parse(problem);
 
   // Equalities first, then the `<=` rows negated into `>=`.
   const shift = eq.indptr[eq.rows];
@@ -116,14 +60,6 @@ export function linprog(problem, options = {}) {
     lower,
     upper,
   ];
-  const integers =
-    integrality == null
-      ? []
-      : typeof integrality === "number"
-        ? integrality
-          ? [...Array(n).keys()]
-          : []
-        : [...integrality].flatMap((v, j) => (v ? [j] : []));
 
   if (integers.length > 0) {
     const r = solveMilp(...args, Uint32Array.from(integers), tol, tol, maxIterations, timeLimit, maxNodes, gap, gap);

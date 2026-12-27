@@ -27,27 +27,45 @@ export function init(options) {
 /** HiGHS takes no smaller feasibility tolerance. */
 const MIN_TOL = 1e-10;
 
+/** HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to. */
+const DROPPED = 1e-12;
+
+/**
+ * Options that stop HiGHS from changing the problem as it reads it. By default it drops
+ * coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, and then answers for the
+ * problem that is left. The package takes only finite options.
+ */
+const AS_GIVEN = {
+  small_matrix_value: DROPPED,
+  large_matrix_value: Number.MAX_VALUE,
+  infinite_bound: Number.MAX_VALUE,
+  infinite_cost: Number.MAX_VALUE,
+};
+
 /** `prima-lp`'s `linprog`, with the same arguments, checks and result; see highs.d.ts. */
 export function linprog(problem, options = {}) {
   if (highs === null) throw new Error("call `await init()` before `linprog`");
-  const { cost, eq, ub, rhsEq, rhsUb, lower, upper, integers } = parse(problem);
-  check(cost, eq, ub, rhsEq, rhsUb, lower, upper);
+  const { cost, rhsEq, rhsUb, lower, upper, integers, ...given } = parse(problem);
+  const eq = canonical(given.eq);
+  const ub = canonical(given.ub);
   const {
     tol = 1e-8,
     maxIterations = 100_000,
-    timeLimit = Infinity,
+    timeLimit = undefined,
     presolve = true,
     maxNodes = 100_000,
     gap = 1e-6,
   } = options;
+  check({ cost, eq, ub, rhsEq, rhsUb, lower, upper, tol, maxIterations, timeLimit });
   const n = cost.length;
+  if (n === 0) return withoutColumns(rhsEq, rhsUb);
   const milp = integers.length > 0;
   const { variableType, modelStatus } = highs.constants;
 
-  const shift = eq.indptr[eq.rows];
+  const shift = eq.data.length;
   const integrality = new Int32Array(n).fill(variableType.continuous);
   for (const j of integers) integrality[j] = variableType.integer;
-  const model = highs.createModel({
+  const data = {
     numCols: n,
     numRows: eq.rows + ub.rows,
     colCost: cost,
@@ -64,27 +82,32 @@ export function linprog(problem, options = {}) {
       values: [...eq.data, ...ub.data],
     },
     ...(milp ? { integrality } : {}),
-  });
+  };
 
   const start = performance.now();
   const seconds = () => (performance.now() - start) / 1000;
+  const model = highs.createModel();
   try {
     const feasibility = Math.max(tol, MIN_TOL);
+    // The options first: HiGHS applies them as it takes the problem.
     model.options.set({
+      ...AS_GIVEN,
       output_flag: false,
       presolve: presolve ? "choose" : "off",
-      // The package takes only finite options.
-      time_limit: Math.min(timeLimit, Number.MAX_VALUE),
       primal_feasibility_tolerance: feasibility,
       dual_feasibility_tolerance: feasibility,
       simplex_iteration_limit: maxIterations,
       ipm_iteration_limit: maxIterations,
-      ...(milp ? { mip_max_nodes: maxNodes, mip_rel_gap: gap, mip_abs_gap: gap } : {}),
+      ...(timeLimit === undefined ? {} : { time_limit: timeLimit }),
+      ...(milp
+        ? { mip_max_nodes: maxNodes, mip_rel_gap: gap, mip_abs_gap: gap, mip_feasibility_tolerance: feasibility }
+        : {}),
     });
+    model.passModel(data);
     let status = model.run().modelStatus;
-    if (!milp && presolve && status === modelStatus.unboundedOrInfeasible) {
-      // Presolve can prove "one of the two" without learning which. The simplex tells. The time
-      // limit stays as it is: HiGHS counts the runs of one model together.
+    if (presolve && status === modelStatus.unboundedOrInfeasible) {
+      // Presolve can prove "one of the two" of a MILP without learning which. Without it HiGHS
+      // does. The time limit stays as it is: HiGHS counts the runs of one model together.
       model.options.set({ presolve: "off" });
       model.clearSolver();
       status = model.run().modelStatus;
@@ -96,21 +119,65 @@ export function linprog(problem, options = {}) {
   }
 }
 
+/** The matrix with the entries of each row that name one column summed, as Prima takes them.
+ * HiGHS refuses a matrix that has any. */
+function canonical({ rows, indptr, indices, data }) {
+  const out = { rows, indptr: [0], indices: [], data: [] };
+  for (let r = 0; r < rows; r++) {
+    const row = new Map();
+    for (let k = indptr[r]; k < indptr[r + 1]; k++) row.set(indices[k], (row.get(indices[k]) ?? 0) + data[k]);
+    for (const [column, value] of row) {
+      out.indices.push(column);
+      out.data.push(value);
+    }
+    out.indptr.push(out.data.length);
+  }
+  return out;
+}
+
 /** What Prima refuses, refused here too, where HiGHS would answer in its own way. */
-function check(cost, eq, ub, rhsEq, rhsUb, lower, upper) {
+function check({ cost, eq, ub, rhsEq, rhsUb, lower, upper, tol, maxIterations, timeLimit }) {
+  const refuse = (message) => {
+    throw new Error(message);
+  };
+  if (!(tol >= 0)) refuse(`tol must be non-negative, got ${tol}`);
+  if (!(maxIterations > 0)) refuse(`maxIterations must be positive, got ${maxIterations}`);
+  if (timeLimit !== undefined && !(timeLimit >= 0 && timeLimit < Infinity)) {
+    refuse(`timeLimit must be non-negative, got ${timeLimit}`);
+  }
   const finite = (values, name) => {
-    if (!values.every(Number.isFinite)) throw new Error(`${name} is not finite`);
+    if (!values.every(Number.isFinite)) refuse(`${name} is not finite`);
   };
   finite(cost, "objective");
-  finite(eq.data, "a coefficient of A_eq");
-  finite(ub.data, "a coefficient of A_ub");
   finite(rhsEq, "b_eq");
   finite(rhsUb, "b_ub");
+  for (const [matrix, name] of [[eq, "A_eq"], [ub, "A_ub"]]) {
+    finite(matrix.data, `a coefficient of ${name}`);
+    if (matrix.data.some((v) => v !== 0 && Math.abs(v) <= DROPPED)) {
+      refuse(`a coefficient of ${name} is ${DROPPED} or less, which HiGHS would take for zero`);
+    }
+  }
   lower.forEach((lo, j) => {
     if (!(lo <= upper[j]) || lo === Infinity || upper[j] === -Infinity) {
-      throw new Error(`variable ${j} has an empty or invalid box [${lo}, ${upper[j]}]`);
+      refuse(`variable ${j} has an empty or invalid box [${lo}, ${upper[j]}]`);
     }
   });
+}
+
+/** Nothing to solve: the rows say `0 = b` and `0 <= b`. HiGHS would not look at them. */
+function withoutColumns(rhsEq, rhsUb) {
+  const feasible = rhsEq.every((b) => b === 0) && rhsUb.every((b) => b >= 0);
+  return {
+    status: feasible ? "Optimal" : "PrimalInfeasible",
+    success: feasible,
+    x: EMPTY,
+    fun: feasible ? 0 : NaN,
+    eqlinMarginals: feasible ? new Float64Array(rhsEq.length) : EMPTY,
+    ineqlinMarginals: feasible ? new Float64Array(rhsUb.length) : EMPTY,
+    reducedCosts: EMPTY,
+    iterations: 0,
+    solveTime: 0,
+  };
 }
 
 function lpResult(model, code, equalities, solveTime) {
@@ -168,7 +235,8 @@ function milpResult(model, code, solveTime) {
     reducedCosts: EMPTY,
     iterations: 0,
     solveTime,
-    bestBound: Number(model.info.get("mip_dual_bound")),
+    // As from Prima: once the search has ended without a solution, nothing is better than none.
+    bestBound: found || status === "NoSolutionFound" ? Number(model.info.get("mip_dual_bound")) : Infinity,
     nodes: Math.max(0, Number(model.info.get("mip_node_count"))),
   };
 }

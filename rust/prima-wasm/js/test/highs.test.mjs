@@ -39,11 +39,18 @@ describe("prima-lp/highs", () => {
       { c: [-1, 0], A_ub: [[0, 1], [0, -1]], b_ub: [1, -2] },
       { c: [1], bounds: [0.2, 0.8], integrality: 1 },
       { c: [-1], integrality: 1 },
+      { c: [], A_eq: { indptr: [0, 0], indices: [], data: [], shape: [1, 0] }, b_eq: [1] },
+      // HiGHS's presolve proves this one "unbounded or infeasible".
+      {
+        c: [-4, -1, 5, 1], A_eq: [[3, 0, -4, 2], [3, 0, -4, 3]], b_eq: [-6, -2],
+        bounds: [[-2, null], [1, null], [-1, 4], [-2, 2]], integrality: 1,
+      },
     ]) {
       const [want, got] = [prima.linprog(problem), highs.linprog(problem)];
       assert.equal(got.status, want.status, JSON.stringify(problem));
       assert.equal(got.x.length, 0);
-      assert.ok(!Number.isFinite(got.fun));
+      assert.ok(Object.is(got.fun, want.fun), `${got.fun} vs ${want.fun}`);
+      assert.equal(got.bestBound, want.bestBound);
       assert.ok(!got.success);
     }
   });
@@ -55,6 +62,32 @@ describe("prima-lp/highs", () => {
     assert.equal(got.status, "Optimal");
     allClose(got.x, [4, 0], "x");
     assert.ok(close(got.fun, -20) && close(got.bestBound, -20));
+  });
+
+  test("the problem that was given, and not one HiGHS made of it", () => {
+    // HiGHS's defaults drop the first coefficient, take the next two bounds for infinite and refuse
+    // the fourth problem.
+    for (const [problem, x] of [
+      [{ A_ub: [[-1e-10]], b_ub: [-1] }, 1e10],
+      [{ bounds: [-1e20, null] }, -1e20],
+      [{ A_ub: [[-1]], b_ub: [1e20], bounds: [null, null] }, -1e20],
+      [{ A_ub: [[-1e16]], b_ub: [-1e16] }, 1],
+      // Two entries for one column, which are summed.
+      [{ A_ub: { indptr: [0, 2], indices: [0, 0], data: [-1, -1], shape: [1, 1] }, b_ub: [-4] }, 2],
+    ]) {
+      const r = highs.linprog({ c: [1], ...problem });
+      assert.equal(r.status, "Optimal", JSON.stringify(problem));
+      assert.ok(close(r.x[0], x), `${r.x} for ${JSON.stringify(problem)}`);
+    }
+    assert.throws(() => highs.linprog({ c: [1], A_ub: [[-1e-12]], b_ub: [-1] }), /HiGHS would take for zero/);
+  });
+
+  test("no columns", () => {
+    const problem = { c: [], A_ub: { indptr: [0, 0], indices: [], data: [], shape: [1, 0] }, b_ub: [1] };
+    const [want, got] = [prima.linprog(problem), highs.linprog(problem)];
+    assert.equal(got.status, "Optimal");
+    assert.equal(got.fun, want.fun);
+    assert.equal(got.ineqlinMarginals.length, want.ineqlinMarginals.length);
   });
 
   test("the limits", () => {
@@ -85,16 +118,18 @@ describe("prima-lp/highs", () => {
     assert.equal(highs.linprog(pack, { timeLimit: 0 }).status, "NoSolutionFound");
   });
 
-  for (const [name, problem] of [
+  for (const [name, problem, options] of [
     ["a row of the wrong width", { c: [1, 1], A_ub: [[1, 1, 1]], b_ub: [1] }],
     ["an empty box", { c: [1], bounds: [[2, 1]] }],
     ["a NaN cost", { c: [NaN] }],
     ["an infinite coefficient", { c: [1], A_ub: [[Infinity]], b_ub: [1] }],
     ["a NaN right-hand side", { c: [1], A_ub: [[1]], b_ub: [NaN] }],
+    ["a NaN tolerance", { c: [1] }, { tol: NaN }],
+    ["a negative time limit", { c: [1] }, { timeLimit: -1 }],
   ]) {
     test(`refuses what prima-lp refuses: ${name}`, () => {
-      assert.throws(() => prima.linprog(problem));
-      assert.throws(() => highs.linprog(problem));
+      assert.throws(() => prima.linprog(problem, options));
+      assert.throws(() => highs.linprog(problem, options));
       assert.equal(highs.linprog({ c: [1], bounds: [0, 1] }).status, "Optimal");
     });
   }

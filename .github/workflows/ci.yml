@@ -888,7 +888,7 @@ jobs:
           node --test --test-reporter=spec test/*.test.mjs 2>&1 | tee node-test.log
           # As for the other jobs: a run that tested nothing must not pass.
           passed=$(grep -oE 'pass [0-9]+' node-test.log | tail -1 | grep -oE '[0-9]+' || echo 0)
-          MINIMUM_JS_TESTS=60
+          MINIMUM_JS_TESTS=64
           if [ "$passed" -lt "$MINIMUM_JS_TESTS" ]; then
             echo "::error::Only $passed JavaScript tests passed, below the floor of $MINIMUM_JS_TESTS"
             exit 1

@@ -9,7 +9,7 @@ readme = "README.md"
 license = "Apache-2.0"
 # 3.10, where PyPSA's floor is; the extension is built against the stable ABI from there on.
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "scipy>=1.10"]
+dependencies = ["numpy>=1.24", "scipy>=1.11"]
 dynamic = ["version"]
 classifiers = [
     "Programming Language :: Rust",

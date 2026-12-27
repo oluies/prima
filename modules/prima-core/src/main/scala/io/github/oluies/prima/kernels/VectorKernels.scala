@@ -82,6 +82,10 @@ import jdk.incubator.vector.{DoubleVector, VectorOperators, VectorSpecies}
   * tolerance rather than exactly. This backend is the first CPU one to exercise
   * that, and `supportsFloat64` is true, so it is held to the tight tolerance.
   *
+  * The order does not change from one call to the next: the partial sums are added
+  * first lane to last, by [[inOrder]]. The iteration counts and times above were
+  * taken when the JDK chose that order.
+  *
   * ==This class cannot be loaded without a JVM flag==
   *
   * `jdk.incubator.vector` is an incubator module. Scala compiles against it with
@@ -169,6 +173,22 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
 
   def copy(src: Array[Double], dst: Array[Double]): Unit = scalar.copy(src, dst)
 
+  /** The lanes added first to last.
+    *
+    * Not `reduceLanes(ADD)`. The JDK leaves the order of that one undefined for floating point,
+    * "for this reason, the result of such an operation may vary for the same input values": the
+    * interpreter adds in order and compiled code need not. From four lanes on it did vary, once in
+    * CI, between two kernels that promise each other's bits, and a solve could take another path
+    * from one run to the next. This is one short loop at the end of a reduction.
+    */
+  private def inOrder(acc: DoubleVector): Double =
+    var sum  = 0.0
+    var lane = 0
+    while lane < species.length do
+      sum += acc.lane(lane)
+      lane += 1
+    sum
+
   // The loop shape every dense operation below shares: whole vectors while a
   // whole vector remains, then a scalar tail. `loopBound` is the largest
   // multiple of the lane count that fits, so the tail is under one vector and is
@@ -225,7 +245,7 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       // a separate multiply and add, and the contract suite compares against it.
       acc = acc.add(vx.mul(vy))
       i += species.length
-    var sum = acc.reduceLanes(VectorOperators.ADD)
+    var sum = inOrder(acc)
     while i < n do
       sum += x(i) * y(i)
       i += 1
@@ -240,7 +260,7 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       val vx = DoubleVector.fromArray(species, x, i)
       acc = acc.add(vx.mul(vx))
       i += species.length
-    var sum = acc.reduceLanes(VectorOperators.ADD)
+    var sum = inOrder(acc)
     while i < n do
       sum += x(i) * x(i)
       i += 1
@@ -265,8 +285,8 @@ final class VectorKernels(alsoWidenAutoVectorised: Boolean = false) extends Kern
       accYy = accYy.add(vy.mul(vy))
       accYz = accYz.add(vy.mul(vz))
       i += species.length
-    var yy = accYy.reduceLanes(VectorOperators.ADD)
-    var yz = accYz.reduceLanes(VectorOperators.ADD)
+    var yy = inOrder(accYy)
+    var yz = inOrder(accYz)
     while i < n do
       yy += y(i) * y(i)
       yz += y(i) * z(i)

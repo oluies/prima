@@ -66,7 +66,9 @@ final class ParallelKernels private[prima] (val threads: Int, minWork: Int) exte
 
   export reference.{allocate, copy, dot, download, length, scale, squaredNorm, squaredNormsAndDot, upload}
 
-  /** Stop the workers and wait for them to end. Idempotent. */
+  /** Stop the workers and wait for them to end. Idempotent, and safe while another thread is
+    * solving on this backend: that solve then ends with an `IllegalStateException`.
+    */
   def close(): Unit = crew.close()
 
   def uploadMatrix(m: SparseMatrix): DividedMatrix = DividedMatrix(m, rowCuts(m, threads))
@@ -287,7 +289,7 @@ object ParallelKernels:
       * Returns when all have finished, even if one throws, because the others are still writing
       * to the caller's arrays. The exception is then thrown here; if several were, one of them.
       */
-    def run(f: Int => Unit): Unit =
+    def run(f: Int => Unit): Unit = synchronized {
       requireOpen()
       job = f
       pending.set(threads - 1)
@@ -308,11 +310,16 @@ object ParallelKernels:
           Thread.onSpinWait()
         else Thread.`yield`()
       if failure.get() != null then throw failure.getAndSet(null)
+    }
 
     /** Stop the workers and wait for them to end, also when this thread has been interrupted, as
       * it has when a cancelled solve is being cleaned up. The interruption is kept.
+      *
+      * That solve may still be running on another thread, which polls for its cancellation only now
+      * and then. So this and `run` exclude each other: this waits for the job in hand, which lasts
+      * microseconds, and the next `run` throws.
       */
-    def close(): Unit =
+    def close(): Unit = synchronized {
       stopping = true
       workers.foreach(LockSupport.unpark)
       var interrupted = false
@@ -322,6 +329,7 @@ object ParallelKernels:
           catch case _: InterruptedException => interrupted = true
       }
       if interrupted then Thread.currentThread().interrupt()
+    }
 
     /** Everything is caught, the errors too: a worker that died would leave `run` waiting for it. */
     @nowarn("id=E235")
@@ -336,7 +344,9 @@ object ParallelKernels:
         attempt(id)
         pending.decrementAndGet()
 
-    /** Wait until `epoch` is not `seen`. False if the crew is stopping instead. */
+    /** Wait until `epoch` is not `seen`. False if the crew is stopping instead; a job that has been
+      * given out is done first, since `run` waits for it.
+      */
     private def awaitJob(id: Int, seen: Int): Boolean =
       var since = System.nanoTime()
       var spins = 0
@@ -349,7 +359,7 @@ object ParallelKernels:
           if epoch == seen && !stopping then LockSupport.park(this)
           asleep.set(id, 0)
           since = System.nanoTime()
-      !stopping
+      epoch != seen
 
   end Crew
 

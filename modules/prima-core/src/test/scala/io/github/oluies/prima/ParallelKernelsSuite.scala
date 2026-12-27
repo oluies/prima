@@ -176,6 +176,36 @@ class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
     assert(stillInterrupted.get)
   }
 
+  test("closing from another thread ends a run in progress with an error, and never hangs it") {
+    // A spin of zero, so that the workers are often asleep, or on their way, when the two meet.
+    for spin <- Seq(0L, 1_000_000L); round <- 1 to 300 do
+      val crew  = new ParallelKernels.Crew(3, spin)
+      val ended = AtomicBoolean(false)
+      val runs  = AtomicInteger(0)
+      val runner = Thread { () =>
+        try while true do { crew.run(_ => ()); runs.incrementAndGet() }
+        catch case _: IllegalStateException => ended.set(true)
+      }
+      runner.setDaemon(true)
+      runner.start()
+      while runs.get < round % 7 do Thread.onSpinWait()
+      crew.close()
+      runner.join(10_000)
+      assert(ended.get, s"round $round with a spin of $spin ns: the run neither finished nor failed")
+      assertEquals(crew.workers.count(_.isAlive), 0)
+  }
+
+  test("a job that closes its own backend still finishes") {
+    val crew = new ParallelKernels.Crew(3, 1_000_000L)
+    val done = AtomicInteger(0)
+    crew.run { t =>
+      if t == 0 then crew.close()
+      done.incrementAndGet()
+    }
+    assertEquals(done.get, 3)
+    intercept[IllegalStateException](crew.run(_ => ()))
+  }
+
   test("the number of threads is at least one and at most the processors") {
     intercept[IllegalArgumentException](ParallelKernels(0))
     val k = ParallelKernels(Int.MaxValue)

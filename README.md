@@ -20,10 +20,11 @@ moved here with its git history. Its packages, `org.noaidi.prima` and `org.noaid
 are `io.github.oluies.prima` and `io.github.oluies.prima.model` here, matching the Maven group.
 
 Try it in the browser: the [Prima playground](https://oluies.github.io/prima/playground.html) solves LPs and
-MILPs in the page, from the same Scala sources compiled to JavaScript.
+MILPs in the page, from the same Scala sources compiled to JavaScript, and can check each answer
+against HiGHS there.
 
 The [benchmarks](https://oluies.github.io/prima/benchmarks.html) time the same solve in six
-implementations, compare Prima with HiGHS, and show where the time goes.
+implementations and on several threads, compare Prima with HiGHS, and show where the time goes.
 
 ## Modules
 
@@ -37,21 +38,21 @@ implementations, compare Prima with HiGHS, and show where the time goes.
 | `prima-ortools` | OR-Tools (GLOP, PDLP and HiGHS) behind the same interface, as a further oracle. | not published: its natives are per platform |
 | `prima-validation` | Prima against ojAlgo over a ladder of instances, and the TIMES demo12 model. | no |
 | `prima-netlib` | The Netlib LP corpus, downloaded on first run. Not in the root build. | no |
-| `prima-playground` | The [browser playground](https://oluies.github.io/prima/playground.html): edit an MPS model, solve it in the page, see the solution, the duals, the convergence and, in two variables, the feasible region. Scala.js and Laminar over `prima-core` and `prima-mps`. | no: deployed to GitHub Pages |
+| `prima-playground` | The [browser playground](https://oluies.github.io/prima/playground.html): edit an MPS model, solve it in the page, see the solution, the duals, the convergence and, in two variables, the feasible region, and check the answer against HiGHS. Scala.js and Laminar over `prima-core` and `prima-mps`. | no: deployed to GitHub Pages |
 | `prima-cyfra` | GPU spike: the `Kernels` operations on Vulkan through Cyfra. Correct, and far too slow. Not in the root build. | no |
 | `prima-examples` | Runnable examples, each with a test that asserts its answer. | no |
 
 ## Installing
 
-The latest release is **0.3.3** (2026-12-27), published from one tag to all four registries.
+The latest release is **0.4.0** (2026-12-27), published from one tag to all four registries.
 
 | For | Package | Coordinates |
 | --- | --- | --- |
-| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.3.3` |
-| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.3.3` |
-| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.3.3` |
-| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.3.3` |
-| Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.3"` |
+| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.4.0` |
+| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.4.0` |
+| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.4.0` |
+| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.4.0` |
+| Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.4"` |
 
 ### Scala, from Maven Central
 
@@ -61,13 +62,13 @@ cannot read it, and **JDK 21 or later**.
 ```scala
 // sbt
 libraryDependencies ++= Seq(
-  "io.github.oluies" %% "prima-core"  % "0.3.3",
-  "io.github.oluies" %% "prima-model" % "0.3.3",   // the modelling layer, optional
+  "io.github.oluies" %% "prima-core"  % "0.4.0",
+  "io.github.oluies" %% "prima-model" % "0.4.0",   // the modelling layer, optional
 )
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core:0.3.3   // scala-cli
+//> using dep io.github.oluies::prima-core:0.4.0   // scala-cli
 ```
 
 | Module | What it adds | JVM | Scala.js |
@@ -90,9 +91,10 @@ try Pdhg.solveWith(problem, params, kernels)
 finally kernels.close()
 ```
 
-Four threads made single solves 1.6 to 3 times as fast. They spin between operations and need
-cores to themselves: with several solves running at once this was up to twice as slow as the
-default, so there, run each solve on one thread.
+Four threads made a solve of scigrid-de, a power-system model of 60,552 columns, 2.4 times as fast,
+and one of TIMES demo12, which has 4,485, 1.8 times. More threads added little. They spin between
+operations and need cores to themselves: with several solves running at once this was up to twice
+as slow as the default, so there, run each solve on one thread.
 
 **Scala.js** needs **Scala.js 1.23.0 or later**, which the artifacts are built with; an older
 linker fails with missing classes. Name the platform artifact: `%%%` in sbt where the Scala.js
@@ -100,12 +102,12 @@ plugin provides it, the explicit suffix where it does not, and `::` before the v
 scala-cli.
 
 ```scala
-libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.3.3"           // sbt with %%%
-libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.3.3"    // sbt without it
+libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.4.0"           // sbt with %%%
+libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.4.0"    // sbt without it
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core::0.3.3   // scala-cli, with --js
+//> using dep io.github.oluies::prima-core::0.4.0   // scala-cli, with --js
 //> using jsVersion 1.23.0
 ```
 
@@ -131,7 +133,7 @@ See [JavaScript](#javascript).
 
 ```toml
 [dependencies]
-prima-lp = "0.3"     # or: cargo add prima-lp
+prima-lp = "0.4"     # or: cargo add prima-lp
 ```
 
 It imports as `prima_lp`. One dependency, `libm`, and it builds for `wasm32-unknown-unknown`
@@ -163,6 +165,28 @@ error against the original problem. Run one with:
 ```bash
 sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"
 ```
+
+### HiGHS instead of Prima
+
+[HiGHS](https://highs.dev) is a simplex and interior-point solver. On small and medium problems it
+is far faster than a first-order method, and it is a check on Prima's answer. Every
+implementation can hand it the same problem and take the answer back in the same types. It is
+always optional: nothing is installed or compiled for it unless you ask.
+
+| Language | Call | Where HiGHS comes from |
+| --- | --- | --- |
+| Scala | `OrToolsSolver.highs()`, in `prima-ortools`, which is not published | inside OR-Tools |
+| Python | `linprog(..., method="highs")` | SciPy, already a dependency |
+| JavaScript | `linprog` from `prima-lp/highs` | the npm package `highs` |
+| Rust | `prima_lp::highs::solve`, with the feature `highs` | compiled from source |
+| C++ | `prima::SolveWithHighs`, with `-DPRIMA_HIGHS=ON` | an installed HiGHS |
+| SPARK Ada | `Prima.Highs.Solve`, outside the proved code | an unpacked HiGHS release |
+| Blood | `prima_highs.solve` | an unpacked HiGHS release |
+
+All report duals except Scala: OR-Tools 9.15 returns wrong ones for HiGHS, so they are `NaN`.
+Python and JavaScript also take integer variables. HiGHS drops any coefficient of 1e-12 or less, so
+a problem with one is refused; through OR-Tools the limits are tighter, and the scaladoc of
+`OrToolsSolver.highs` gives them. The published packages have had this since 0.4.0.
 
 ## Building and testing
 
@@ -205,8 +229,9 @@ many optimal points.
   to a relative 1e-6, and its mixed-integer solver on random MILPs. Branch-and-bound on a
   first-order method prunes with inexact bounds, so an exact solver is the check that no better
   answer was thrown away.
-- **OR-Tools** (`prima-ortools`): GLOP, PDLP and HiGHS (`OrToolsSolver.highs()`, without duals).
-- **HiGHS**, through scipy, in the Python tests.
+- **OR-Tools** (`prima-ortools`): GLOP and PDLP.
+- **HiGHS**, in every language: on random problems and Prima's own in Scala and Python, and on all
+  28 shared LP fixtures in the others.
 - **Netlib** (`prima-netlib`): when Prima claims an optimum it has to be the published one, and
   it may never claim one for the infeasible problems. It does not solve them all; a named subset
   has to be solved. The corpus is a download, so this is run by hand and not in CI.

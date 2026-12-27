@@ -134,6 +134,47 @@ class PlaygroundSuite extends munit.FunSuite:
     assertEquals(trace.last.iterations, s.iterations)
   }
 
+  test("HiGHS is given the same model: equalities, the other rows negated, open bounds as null") {
+    // min 2x - y + 5, x + y = 4, x >= 1 as a row, x free, y integer in [0, 3]
+    val mps =
+      """NAME T
+        |ROWS
+        | N COST
+        | E SUM
+        | G LOW
+        |COLUMNS
+        | X COST 2 SUM 1
+        | X LOW 1
+        | MARKER MARKER 'MARKER' 'INTORG'
+        | Y COST -1 SUM 1
+        | MARKER MARKER 'MARKER' 'INTEND'
+        |RHS
+        | RHS SUM 4 LOW 1
+        | RHS COST -5
+        |BOUNDS
+        | FR BND X
+        | UP BND Y 3
+        |ENDATA
+        |""".stripMargin
+    val instance = Run.parse(mps).fold(fail(_), identity)
+    def json(integer: Boolean) = scala.scalajs.js.JSON.stringify(Highs.problem(instance, integer))
+    val lp =
+      """{"c":[2,-1],"A_eq":{"indptr":[0,2],"indices":[0,1],"data":[1,1],"shape":[1,2]},"b_eq":[4],""" +
+        """"A_ub":{"indptr":[0,1],"indices":[0],"data":[-1],"shape":[1,2]},"b_ub":[-1],""" +
+        """"bounds":[[null,null],[0,3]],"integrality":"""
+    assertEquals(json(integer = true), lp + "[0,1]}")
+    assertEquals(json(integer = false), lp + "[0,0]}")
+    assertClose(instance.problem.objectiveOffset, 5.0)
+  }
+
+  test("HiGHS's answer is held against Prima's") {
+    val o = run(Examples.productMix)
+    def highs(status: String, objective: Option[Double]) = HighsAnswer(status, objective, Some(1), 1.0)
+    assert(Highs.verdict(o, highs("Optimal", Some(-36.0)))._1)
+    assert(!Highs.verdict(o, highs("Optimal", Some(-35.9)))._1)
+    assert(!Highs.verdict(o, highs("PrimalInfeasible", None))._1)
+  }
+
   test("a parse error is returned, not thrown") {
     val r = Run.parse("ROWS\n N COST\n Q BAD\nENDATA\n")
     assert(r.isLeft)

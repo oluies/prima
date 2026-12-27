@@ -4,7 +4,7 @@
 writes them to `site/benchmarks.json`:
 
 ```bash
-uv run bench/run.py              # about ten minutes on a fast laptop
+uv run bench/run.py              # about ten minutes on a fast laptop with nothing else running
 uv run bench/run.py --rounds 1 --out /tmp/trial.json
 ```
 
@@ -16,9 +16,11 @@ makes every implementation do the same arithmetic. The script compares the statu
 restarts and the bits of the objective, and stops if one differs, so a time is never that of a
 different computation. Only the solve is timed, not reading the model.
 
+**The Scala solve on more threads**, 2, 4 and 6, with `ParallelKernels`. It is held to the same bits.
+
 **Prima and HiGHS to an optimum**, through their Python packages, each with its own presolve.
 
-The third chart on the page, kernel by kernel on scigrid-de, is not from here. It was measured in
+The last chart on the page, kernel by kernel on scigrid-de, is not from here. It was measured in
 noaidi, which has that model, and its numbers are in the page.
 
 ## How

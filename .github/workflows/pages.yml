@@ -1,7 +1,8 @@
 name: Pages
 
 # The playground at https://oluies.github.io/prima/playground.html: `site/` as it stands,
-# plus `playground.js` linked from `modules/prima-playground` by Scala.js.
+# plus `playground.js` linked from `modules/prima-playground` by Scala.js, and HiGHS for the
+# playground to check against.
 #
 # Needs the repository's Pages source set to "GitHub Actions" (Settings -> Pages); without
 # it `deploy-pages` fails with a 404 and nothing is published.
@@ -16,7 +17,10 @@ on:
       - "modules/prima-mps/src/main/**"
       - "build.sbt"
       - "project/**"
+      - "rust/prima-wasm/js/highs.js"
+      - "rust/prima-wasm/js/problem.js"
       - ".github/workflows/pages.yml"
+      - ".github/scripts/assemble_site.sh"
   workflow_dispatch:
 
 permissions:
@@ -64,15 +68,8 @@ jobs:
       - name: Assemble the site
         run: |
           set -euo pipefail
-          js=$(find target/out -path '*prima-playground-opt/main.js' | head -n 1)
-          if [ -z "$js" ]; then
-            echo "::error::fullLinkJS left no main.js under target/out"
-            exit 1
-          fi
-          mkdir -p _site
-          cp site/* _site/
-          cp "$js" _site/playground.js
-          ls -l _site
+          .github/scripts/assemble_site.sh _site
+          ls -lR _site
           echo "playground.js: $(stat -c %s _site/playground.js) bytes" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-pages-artifact@v5

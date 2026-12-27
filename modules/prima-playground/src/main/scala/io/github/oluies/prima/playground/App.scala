@@ -154,7 +154,7 @@ object App:
       child <-- result.signal.map {
         case None              => emptyNode
         case Some(Left(error)) => pre(cls := "error", error)
-        case Some(Right(o))    => outcome(o)
+        case Some(Right(o))    => outcome(o, settings.now())
       },
     )
 
@@ -165,7 +165,7 @@ object App:
       text,
     )
 
-  private def outcome(o: Outcome): HtmlElement =
+  private def outcome(o: Outcome, settings: Settings): HtmlElement =
     div(
       div(
         cls := "result",
@@ -180,6 +180,7 @@ object App:
             ("constraints" -> o.instance.rowNames.size.toString) +:
             o.facts flatMap { case (k, v) => Seq(dt(k), dd(v)) },
         ),
+        highsCheck(o, settings),
       ),
       div(
         cls := "plots",
@@ -206,6 +207,42 @@ object App:
           tr(td(c.name), td(Run.num(c.lower)), td(Run.num(c.upper)), td(Run.num(c.activity)), td(c.dual.fold("")(Run.num)))
         }),
       ),
+    )
+
+  /** A button that has HiGHS solve the same model, and then the two answers side by side. */
+  private def highsCheck(o: Outcome, settings: Settings): HtmlElement =
+    val answer = Var(Option.empty[Either[String, HighsAnswer]])
+    val asked  = Var(false)
+    def ask(): Unit =
+      asked.set(true)
+      Highs.solve(o.instance, o.milp, settings)(a => answer.set(Some(a)))
+    div(
+      cls := "check-highs",
+      aria.live := "polite",
+      child <-- asked.signal.combineWith(answer.signal).map {
+        case (false, _)              => button("Check with HiGHS", onClick --> (_ => ask()))
+        case (true, None)            => p(cls := "readout", "Loading HiGHS and solving…")
+        case (true, Some(Left(why))) => p(cls := "warn", why)
+        case (true, Some(Right(h)))  =>
+          val (agree, verdict) = Highs.verdict(o, h)
+          def row(name: String, status: String, objective: Option[Double], time: String) =
+            tr(td(name), td(status), td(objective.fold("-")(Run.num)), td(time))
+          div(
+            p(cls := (if agree then "good" else "warn"), verdict),
+            table(
+              thead(tr(th("solver"), th("status"), th("objective"), th("time"))),
+              tbody(
+                row("Prima", o.status, o.objective, s"${o.millis} ms"),
+                row("HiGHS", h.status, h.objective, f"${h.millis}%.1f ms"),
+              ),
+            ),
+            p(
+              cls := "readout",
+              "HiGHS is a simplex solver in WebAssembly, made for models this size; Prima is a first-order " +
+                "method, here in JavaScript. A model can have several solutions with one objective.",
+            ),
+          )
+      },
     )
 
   // ---- The feasible region, for two-variable models ----

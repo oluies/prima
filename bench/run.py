@@ -25,6 +25,8 @@ DEMO12 = ROOT / "modules/prima-validation/src/test/resources/times/demo12/demo12
 PRIMA = json.loads((ROOT / "rust/prima-wasm/js/package.json").read_text())["version"]
 # In one process; the first two of the JVM's are its warm-up and are dropped.
 SOLVES, WARM_UP = 5, 2
+# The Scala solve again on `ParallelKernels`, beside the one-threaded one.
+SCALA, THREADS = "Scala 3 (JVM)", (2, 4, 6)
 LINE = re.compile(r"^(IterationLimit \d+ \d+ -?\d+) ([\d.]+)$")
 
 
@@ -63,6 +65,10 @@ def class_path(export: str) -> list[str]:
     return jars
 
 
+def threaded(threads: int) -> str:
+    return f"{SCALA}, {threads} threads"
+
+
 def build(work: Path) -> dict[str, dict]:
     """Build each implementation; for each, its toolchain and the command that times it."""
     mps, problem = work / "demo12.mps", work / "demo12.json"
@@ -88,11 +94,13 @@ def build(work: Path) -> dict[str, dict]:
     jars = os.pathsep.join(class_path(export))
 
     main = "io.github.oluies.prima.validation.SolveBench"
+    scala = ["--add-modules=jdk.incubator.vector", "-cp", jars, main, mps]
+    jdk = f"JDK {version('java', '-version')}"
     return {
         "C++17": {"toolchain": sh(cxx, "--version", quiet=True).splitlines()[0].split(" (")[0], "command": [cpp, mps]},
         "Rust": {"toolchain": f"rustc {version('rustc', '--version')}", "command": [rust, mps]},
-        "Scala 3 (JVM)": {"toolchain": f"JDK {version('java', '-version')}",
-                          "command": ["java", "--add-modules=jdk.incubator.vector", "-cp", jars, main, mps]},
+        SCALA: {"toolchain": jdk, "command": ["java", *scala]},
+        **{threaded(n): {"toolchain": jdk, "command": ["java", f"-Dprima.threads={n}", *scala]} for n in THREADS},
         "JavaScript (WebAssembly)": {"toolchain": f"Node {version('node', '--version')}",
                                      "command": ["node", script, problem]},
         "Blood": {"toolchain": f"Blood {version('blood', '--version')}", "command": [blood, problem]},
@@ -131,6 +139,11 @@ def main() -> None:
                               "bench/highs.py", work / "demo12.json", 3, quiet=True).splitlines()[-1])
     _, iterations, restarts, bits = answer.split()
     system = "macOS " + platform.mac_ver()[0] if platform.system() == "Darwin" else platform.system()
+
+    def summary(name: str) -> dict[str, float]:
+        return {"best_ms": round(min(times[name]), 1), "median_ms": round(statistics.median(times[name]), 1)}
+
+    parallel = {threaded(n): n for n in THREADS}
     result = {
         "date": datetime.date.today().isoformat(),
         "machine": {"cpu": cpu(), "system": system},
@@ -139,9 +152,11 @@ def main() -> None:
         "solve": {"iterations": int(iterations), "restarts": int(restarts), "objective_bits": bits,
                   "solves": args.rounds * (SOLVES - WARM_UP)},
         "implementations": sorted(
-            ({"name": name, "toolchain": programs[name]["toolchain"], "best_ms": round(min(ms), 1),
-              "median_ms": round(statistics.median(ms), 1)} for name, ms in times.items()),
+            ({"name": name, "toolchain": programs[name]["toolchain"], **summary(name)}
+             for name in times if name not in parallel),
             key=lambda row: row["best_ms"]),
+        "threads": [{"threads": 1, **summary(SCALA)},
+                    *({"threads": n, **summary(name)} for name, n in parallel.items())],
         "highs": highs,
     }
     args.out.write_text(json.dumps(result, indent=2) + "\n")

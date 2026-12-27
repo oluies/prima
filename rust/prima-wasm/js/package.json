@@ -13,18 +13,36 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./highs": {
+      "types": "./highs.d.ts",
+      "default": "./highs.js"
     }
   },
   "types": "./index.d.ts",
   "files": [
     "index.js",
     "index.d.ts",
+    "highs.js",
+    "highs.d.ts",
+    "problem.js",
     "pkg/prima_wasm.js",
     "pkg/prima_wasm_bg.wasm",
     "README.md"
   ],
   "engines": {
     "node": ">=20"
+  },
+  "peerDependencies": {
+    "highs": ">=1.15.3 <2"
+  },
+  "peerDependenciesMeta": {
+    "highs": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "highs": "^1.16.1"
   },
   "sideEffects": false,
   "scripts": {

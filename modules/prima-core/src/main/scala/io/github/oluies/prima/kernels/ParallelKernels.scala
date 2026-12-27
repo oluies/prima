@@ -149,7 +149,9 @@ object ParallelKernels:
 
   private def work(m: SparseMatrix, row: Int): Long = m.rowPtrRaw(row) + RowCost.toLong * row
 
-  /** Rows in shares of about equal work. A share may be empty. */
+  /** Rows in shares of about equal work. A share may be empty. With few rows, rounding to whole
+    * lines would cost more balance than it saves.
+    */
   private[prima] def rowCuts(m: SparseMatrix, threads: Int): Array[Int] =
     val total = work(m, m.rows)
     val cuts  = new Array[Int](threads + 1)
@@ -157,7 +159,7 @@ object ParallelKernels:
     var t     = 1
     while t < threads do
       while row < m.rows && work(m, row) < total * t / threads do row += 1
-      cuts(t) = wholeLines(row)
+      cuts(t) = if m.rows < 64 * threads then row else wholeLines(row)
       t += 1
     cuts(threads) = m.rows
     cuts
@@ -256,7 +258,7 @@ object ParallelKernels:
   private[prima] final class Crew(threads: Int, spinNanos: Long):
 
     // `job` is a plain field: it is written before `epoch` and read after it, and `epoch` is volatile.
-    private var job: Int => Unit    = _ => ()
+    private var job: Int => Unit    = Idle
     @volatile private var epoch     = 0
     @volatile private var stopping  = false
     private val pending             = AtomicInteger(0)
@@ -309,6 +311,8 @@ object ParallelKernels:
           spins += 1
           Thread.onSpinWait()
         else Thread.`yield`()
+      // It holds the caller's arrays, and an idle backend should not.
+      job = Idle
       if failure.get() != null then throw failure.getAndSet(null)
     }
 
@@ -362,6 +366,8 @@ object ParallelKernels:
       epoch != seen
 
   end Crew
+
+  private val Idle: Int => Unit = _ => ()
 
   private val SpinsBeforeYield = 10_000
 

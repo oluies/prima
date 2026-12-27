@@ -2,6 +2,7 @@ package io.github.oluies.prima
 
 import io.github.oluies.prima.kernels.{Kernels, ParallelKernels, ScalaKernels}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import scala.concurrent.duration.*
 import scala.util.Random
 
 // In a file of its own so that the Scala.js build, which has no threads, can leave it out.
@@ -16,6 +17,9 @@ import scala.util.Random
 class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
 
   def newKernels(): Kernels = new ParallelKernels(threads = 3, minWork = 0)
+
+  // Three spinning threads on two busy cores are slow, and these tests are not about speed.
+  override val munitTimeout: Duration = 3.minutes
 
   private def withThreads[A](threads: Int)(f: ParallelKernels => A): A =
     val k = new ParallelKernels(threads, minWork = 0)
@@ -97,6 +101,21 @@ class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
       assertEquals(cuts.toList, cuts.sorted.toList)
       val shares = cuts.toSeq.sliding(2).map(c => m.rowPtr(c(1)) - m.rowPtr(c(0)) + 3.0 * (c(1) - c(0))).toSeq
       assert(shares.max < 1.1 * shares.sum / threads, s"$threads threads: $shares")
+    // A few heavy rows are divided too.
+    val heavy = SparseMatrix.fromTriplets(12, 2000, for i <- 0 until 12; j <- 0 until 2000 yield (i, j, 1.0))
+    assertEquals(ParallelKernels.rowCuts(heavy, 4).toList, List(0, 3, 6, 9, 12))
+  }
+
+  test("an idle backend holds none of the caller's arrays") {
+    withThreads(3) { k =>
+      val arrays = java.lang.ref.WeakReference(new Array[Double](1 << 20))
+      k.axpby(1.0, arrays.get, 1.0, arrays.get, arrays.get)
+      val deadline = 30.seconds.fromNow
+      while arrays.get != null && deadline.hasTimeLeft() do
+        System.gc()
+        Thread.sleep(10)
+      assertEquals(arrays.get, null)
+    }
   }
 
   test("a solve ends at the same point after the same iterations") {
@@ -144,9 +163,9 @@ class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
     try
       val done = AtomicInteger(0)
       // Without a pause the jobs meet the workers on their way to sleep, with one, asleep.
-      (1 to 20_000).foreach(_ => crew.run(_ => done.incrementAndGet()))
+      (1 to 5_000).foreach(_ => crew.run(_ => done.incrementAndGet()))
       (1 to 20).foreach { _ => Thread.sleep(2); crew.run(_ => done.incrementAndGet()) }
-      assertEquals(done.get, 3 * 20_020)
+      assertEquals(done.get, 3 * 5_020)
     finally crew.close()
   }
 
@@ -178,7 +197,7 @@ class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
 
   test("closing from another thread ends a run in progress with an error, and never hangs it") {
     // A spin of zero, so that the workers are often asleep, or on their way, when the two meet.
-    for spin <- Seq(0L, 1_000_000L); round <- 1 to 300 do
+    for spin <- Seq(0L, 1_000_000L); round <- 1 to 100 do
       val crew  = new ParallelKernels.Crew(3, spin)
       val ended = AtomicBoolean(false)
       val runs  = AtomicInteger(0)

@@ -15,11 +15,14 @@ import com.google.ortools.linearsolver.{MPConstraint, MPSolver, MPVariable}
   * '''Duals are reported.''' GLOP supplies them for a linear program, so unlike
   * `OjAlgoSolver` this backend does not have to return `NaN` — which matters
   * for the modeling layer, where a model's prices are usually the reason it was
-  * written.
+  * written. [[OrToolsSolver.highs]] is the exception, and says why.
   */
 final class OrToolsSolver(options: OrToolsSolver.Options = OrToolsSolver.Options()) extends LpSolver:
 
-  val name: String = s"ortools-${options.backend.toLowerCase}"
+  /** OR-Tools has several names for HiGHS; the caveats of [[OrToolsSolver.highs]] go for all. */
+  private val isHighs = options.backend.toUpperCase.startsWith("HIGHS")
+
+  val name: String = if isHighs then "ortools-highs" else s"ortools-${options.backend.toLowerCase}"
 
   /** Is the problem feasible at all, with the objective thrown away?
     *
@@ -143,7 +146,12 @@ final class OrToolsSolver(options: OrToolsSolver.Options = OrToolsSolver.Options
     // large problem, which is the conclusive-sounding-status-on-no-evidence
     // this predicate exists to prevent, in a quieter form.
     val solveStarted = System.nanoTime()
-    val resultStatus = solver.solve()
+    val resultStatus =
+      try solver.solve()
+      catch
+        // HiGHS stopped without a feasible point, at a time limit for one. OR-Tools then leaves
+        // the status at a value its Java enum lacks, and the lookup throws.
+        case _: IllegalArgumentException if isHighs => MPSolver.ResultStatus.NOT_SOLVED
     val solveMillis  = (System.nanoTime() - solveStarted) / 1000000L
     val elapsed      = (System.nanoTime() - started) / 1000000L
     val status =
@@ -160,19 +168,24 @@ final class OrToolsSolver(options: OrToolsSolver.Options = OrToolsSolver.Options
         options.timeLimitMillis.exists(solveMillis >= _),
       )
 
-    val primal = Array.tabulate(problem.numVariables)(j => variables(j).solutionValue())
-
     // Duals and reduced costs are only defined where a solution exists. Asking
     // for them after an infeasible or aborted solve is an error inside
     // OR-Tools, not a number, so this reports the same `NaN` the interface
     // already uses for a backend that cannot vouch for a dual.
+    //
+    // From HiGHS, OR-Tools copies the point only when it is optimal, and never a right dual.
     val hasSolution =
-      resultStatus == MPSolver.ResultStatus.OPTIMAL || resultStatus == MPSolver.ResultStatus.FEASIBLE
+      resultStatus == MPSolver.ResultStatus.OPTIMAL ||
+        (resultStatus == MPSolver.ResultStatus.FEASIBLE && !isHighs)
+    val hasDuals = hasSolution && !isHighs
+    val primal =
+      if hasSolution || !isHighs then Array.tabulate(problem.numVariables)(j => variables(j).solutionValue())
+      else Array.fill(problem.numVariables)(Double.NaN)
     val duals =
-      if hasSolution then Array.tabulate(problem.numConstraints)(r => rows(r).dualValue())
+      if hasDuals then Array.tabulate(problem.numConstraints)(r => rows(r).dualValue())
       else Array.fill(problem.numConstraints)(Double.NaN)
     val reduced =
-      if hasSolution then Array.tabulate(problem.numVariables)(j => variables(j).reducedCost())
+      if hasDuals then Array.tabulate(problem.numVariables)(j => variables(j).reducedCost())
       else Array.fill(problem.numVariables)(Double.NaN)
 
     val objectiveValue =
@@ -183,7 +196,14 @@ final class OrToolsSolver(options: OrToolsSolver.Options = OrToolsSolver.Options
     // residual a first-order method reports has no counterpart. Computing it
     // against the original problem is what makes the two comparable at all.
     val kkt =
-      if hasSolution then Kkt.evaluate(problem, primal.clone(), duals.clone())
+      if hasDuals then Kkt.evaluate(problem, primal.clone(), duals.clone())
+      else if hasSolution then
+        KktError(
+          primalResidualNorm = Kkt.primalResidualNorm(problem, primal),
+          dualResidualNorm = Double.NaN,
+          primalObjective = objectiveValue,
+          dualObjective = Double.NaN,
+        )
       else KktError(Double.NaN, Double.NaN, Double.NaN, Double.NaN)
 
     LpSolution(
@@ -239,6 +259,21 @@ object OrToolsSolver:
   ):
     require(backend.nonEmpty, "backend must be named")
     require(timeLimitMillis.forall(_ > 0), "a time limit must be positive")
+
+  /** HiGHS, the open-source simplex and interior-point solver behind SciPy's `linprog`. OR-Tools'
+    * natives include it.
+    *
+    * '''No duals: `dual` and `reducedCosts` are `NaN`.''' OR-Tools 9.15 returns each row's activity
+    * where its dual belongs and leaves the reduced costs at zero, both of which look like prices.
+    * Its main branch has had the duals right since 26 November 2026, after 10.0-rc1;
+    * `HighsSolverSuite` fails when the version used here does too. Until then GLOP, the default
+    * of [[OrToolsSolver]], is the one to ask for prices.
+    *
+    * `iterations` is 0, as OR-Tools does not pass the count on, and it accepts no
+    * [[Options.parameters]] for HiGHS.
+    */
+  def highs(timeLimitMillis: Option[Long] = None): OrToolsSolver =
+    OrToolsSolver(Options(backend = "HIGHS_LP", timeLimitMillis = timeLimitMillis))
 
   /** PDLP, held to a stated tolerance.
     *

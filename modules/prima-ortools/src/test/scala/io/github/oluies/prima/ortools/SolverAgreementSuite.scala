@@ -4,12 +4,12 @@ package ortools
 import io.github.oluies.prima.model.{ConstraintRef, Linear, Model, Variable}
 import io.github.oluies.prima.ojalgo.OjAlgoSolver
 
-/** One model, four solvers that share no code.
+/** One model, five solvers that share no code.
   *
   * This is the claim the modeling layer exists to make and the only place every
   * backend is in the same JVM: a model is written once and never names the
-  * solver that will run it. Two first-order methods, a pure-JVM simplex and
-  * Google's revised simplex agreeing on a model none of them was written
+  * solver that will run it. Two first-order methods, a pure-JVM simplex,
+  * Google's revised simplex and HiGHS agreeing on a model none of them was written
   * against is what makes the compilation trustworthy — one solver agreeing with
   * itself would only say the layer is self-consistent.
   *
@@ -32,6 +32,7 @@ class SolverAgreementSuite extends munit.FunSuite:
     // than this suite's assertions, so a default-configured PDLP would fail
     // them for a reason that has nothing to do with the modeling layer.
     OrToolsSolver.pdlp(tolerance),
+    OrToolsSolver.highs(),
   )
 
   /** A small transport problem: two plants, three markets, a shipping cost per
@@ -65,7 +66,7 @@ class SolverAgreementSuite extends munit.FunSuite:
     m.minimise(Linear.sum(supply.indices.flatMap(p => demand.indices.map(k => ship(p)(k) * cost(p)(k)))))
     (m, ship, (supplyRows ++ demandRows).toSeq)
 
-  test("four solvers, one model, one answer") {
+  test("five solvers, one model, one answer") {
     val (m, ship, _) = transport()
     val compiled     = m.compile()
 
@@ -90,8 +91,8 @@ class SolverAgreementSuite extends munit.FunSuite:
   }
 
   test("every solver that reports prices reports the same ones") {
-    // ojAlgo is left out on purpose: it returns NaN rather than multipliers it
-    // cannot vouch for, and that is the behaviour rather than a gap to work
+    // ojAlgo and HiGHS are left out on purpose: they return NaN rather than
+    // multipliers they cannot vouch for, and that is the behaviour rather than a gap to work
     // around. The other three report, and a price is the reason most of these
     // models get written, so they have to agree on more than the cost.
     val (m, _, rows) = transport()

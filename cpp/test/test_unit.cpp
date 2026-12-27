@@ -910,3 +910,70 @@ TEST_CASE("supplied norms certify what is infeasible or unbounded and nothing el
 	}
 	CHECK(seen == 3U);
 }
+
+TEST_CASE("a singleton row is priced by the bound its column's cost leans on", "[presolve]") {
+	// #80. x is free but for two rows, 0 <= x and x <= 1045, which presolve folds into its box. The
+	// reduced answers are written out as a solve at a loose tolerance leaves them: x near its bound
+	// and not on it, with the cost the bound holds in its reduced cost.
+	const auto restored = [](double cost, double x, double y, double reduced_cost) {
+		prima::LpBuilder b(2U);
+		REQUIRE(b.ObjectiveCoefficient(0U, cost).IsOk());
+		REQUIRE(b.ObjectiveCoefficient(1U, 1.0).IsOk());
+		REQUIRE(b.Bounds(0U, -INF, INF).IsOk());
+		REQUIRE(b.Bounds(1U, 0.0, 10.0).IsOk());
+		REQUIRE(b.GreaterThan({{0U, 1.0}}, 0.0).IsOk());
+		REQUIRE(b.GreaterThan({{0U, -1.0}}, -1045.0).IsOk());
+		REQUIRE(b.GreaterThan({{0U, 1.0}, {1U, 1.0}}, 4.0).IsOk());
+		const auto built = b.Build();
+		REQUIRE(built.HasValue());
+		const auto pre = prima::Presolve(built.Value().problem);
+		REQUIRE(pre.HasValue());
+		const auto solved = prima::Solve(*pre.Value().Reduced(), prima_test::FixtureParams());
+		REQUIRE(solved.HasValue());
+		prima::LpSolution reduced = solved.Value();
+		reduced.status = prima::SolveStatus::OPTIMAL;
+		reduced.primal = {x, y};
+		reduced.dual = {1.0};
+		reduced.reduced_costs = {reduced_cost, 0.0};
+		auto s = pre.Value().Restore(reduced);
+		REQUIRE(s.HasValue());
+		return std::move(s).Value();
+	};
+	const prima::LpSolution low = restored(3.0, 3e-4, 3.9997, 2.0);
+	CHECK(low.dual == std::vector<double> {2.0, 0.0, 1.0});
+	CHECK(low.reduced_costs == std::vector<double> {0.0, 0.0});
+	CHECK(low.kkt.dual_residual_norm == 0.0);
+	const prima::LpSolution high = restored(-3.0, 1044.7, 0.0, -4.0);
+	CHECK(high.dual == std::vector<double> {0.0, 4.0, 1.0});
+	CHECK(high.reduced_costs == std::vector<double> {0.0, 0.0});
+	CHECK(high.kkt.dual_residual_norm == 0.0);
+}
+
+TEST_CASE("of two singleton rows with nearly one bound, the one that supplied it takes the cost", "[presolve]") {
+	// x >= 0 and then x >= -5e-8, which is slack at 0 and within the 1e-7 that counts as the same
+	// bound. Newest first, the slack row is seen first; with a cost of 1e9 on it the dual objective
+	// was -50 against a primal of 0.
+	prima::LpBuilder b(2U);
+	REQUIRE(b.ObjectiveCoefficient(0U, 1e9 + 1.0).IsOk());
+	REQUIRE(b.ObjectiveCoefficient(1U, 1.0).IsOk());
+	REQUIRE(b.Bounds(0U, -INF, INF).IsOk());
+	REQUIRE(b.Bounds(1U, 0.0, 10.0).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}}, 0.0).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}}, -5e-8).IsOk());
+	REQUIRE(b.GreaterThan({{0U, 1.0}, {1U, 1.0}}, 4.0).IsOk());
+	const auto built = b.Build();
+	REQUIRE(built.HasValue());
+	const auto pre = prima::Presolve(built.Value().problem);
+	REQUIRE(pre.HasValue());
+	const auto solved = prima::Solve(*pre.Value().Reduced(), prima_test::FixtureParams());
+	REQUIRE(solved.HasValue());
+	prima::LpSolution reduced = solved.Value();
+	reduced.status = prima::SolveStatus::OPTIMAL;
+	reduced.primal = {0.0, 4.0};
+	reduced.dual = {1.0};
+	reduced.reduced_costs = {1e9, 0.0};
+	const auto s = pre.Value().Restore(reduced);
+	REQUIRE(s.HasValue());
+	CHECK(s.Value().dual == std::vector<double> {1e9, 0.0, 1.0});
+	CHECK(s.Value().dual_objective_value == 4.0);
+}

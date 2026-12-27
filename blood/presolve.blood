@@ -260,8 +260,10 @@ pub fn Reduced.restore(q: Reduced, p: Problem, solution: Solution) -> Solution {
     let dual = Vec.filled<f64>(m, 0.0)
     let reduced_costs = Vec.filled<f64>(n, 0.0)
     // A dual that proves infeasibility is a ray, and has to stay one against `p`: a singleton
-    // row is priced from the ray alone, against the bound the reduced proof used.
+    // row is priced from the ray alone.
     let ray = solution.status == Status.PrimalInfeasible
+    // The bounds each column had in the problem the reduced solve saw, and on both sides the value
+    // of a column that was removed.
     let below = p.lower.clone()
     let above = p.upper.clone()
     for j in 0..q.column_map.len() {
@@ -273,9 +275,12 @@ pub fn Reduced.restore(q: Reduced, p: Problem, solution: Solution) -> Solution {
     }
     for i in 0..q.row_map.len() { dual[q.row_map[i]] = solution.dual[i] }
     for u in q.undo {
-        if u is .FixedColumn { index, value } {
-            below[index] = value
-            above[index] = value
+        match u {
+            .FixedColumn { index, value } | .EmptyColumn { index, value, .. } => {
+                below[index] = value
+                above[index] = value
+            }
+            _ => {}
         }
     }
 
@@ -295,13 +300,17 @@ pub fn Reduced.restore(q: Reduced, p: Problem, solution: Solution) -> Solution {
             .EmptyRow { index } => { dual[index] = 0.0 }
             .SingletonRow { index, column, coefficient, bound } => {
                 let rc = if ray { priced(t, 0.0, column, dual) } else { reduced_costs[column] }
-                let x = if !ray { primal[column] } else if rc > 0.0 { below[column] } else { above[column] }
-                let on_bound = (x - bound).abs() <= 1e-7 * prima.reproducible.max(1.0, bound.abs())
+                // The bound that holds the column's cost, which `evaluate` charges to the lower one
+                // when positive and to the upper when negative. Not how near the point is to a
+                // bound, which is only as near as the solve's tolerance (#80).
+                let held = if rc > 0.0 { below[column] } else { above[column] }
+                let on_bound = (held - bound).abs() <= 1e-7 * prima.reproducible.max(1.0, bound.abs())
                 let price = if coefficient != 0.0 { rc / coefficient } else { 0.0 }
                 let in_cone = index < p.num_equalities || price >= 0.0
-                // A row its column's own bound beats never held the column.
+                // A row whose bound was beaten, by the column's own or by another row's, never held
+                // the column.
                 let dominated = index >= p.num_equalities
-                    && (if coefficient > 0.0 { bound < p.lower[column] } else { bound > p.upper[column] })
+                    && (if coefficient > 0.0 { bound < below[column] } else { bound > above[column] })
                 if on_bound && !dominated && coefficient != 0.0 && !rc.is_nan() && rc != 0.0 && in_cone {
                     dual[index] = price
                     // The cost moves to the row and is not counted twice.

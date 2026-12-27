@@ -57,8 +57,8 @@ double Priced(double cost, const SparseMatrix &transpose, std::size_t column, co
 }
 
 //! For each original column, the bounds it had in the problem the reduced solve saw: the
-//! reduced problem's for a column that survived, the value on both sides for a fixed one, its
-//! own otherwise.
+//! reduced problem's for a column that survived, and on both sides the value of one that was
+//! removed.
 struct SeenBounds {
 	std::vector<double> below;
 	std::vector<double> above;
@@ -75,7 +75,7 @@ SeenBounds BoundsTheReducedSolveSaw(const LpProblem &original, const LpProblem &
 		seen.above[column_map[j]] = reduced.upper[j];
 	}
 	for (const PresolveResult::Undo &u : undo) {
-		if (u.kind == PresolveResult::UndoKind::FIXED_COLUMN) {
+		if ((u.kind == PresolveResult::UndoKind::FIXED_COLUMN) || (u.kind == PresolveResult::UndoKind::EMPTY_COLUMN)) {
 			seen.below[u.index] = u.value;
 			seen.above[u.index] = u.value;
 		}
@@ -83,25 +83,29 @@ SeenBounds BoundsTheReducedSolveSaw(const LpProblem &original, const LpProblem &
 	return seen;
 }
 
-//! The dual of a singleton row, and what is left of its column's reduced cost. `x` is where
-//! the column sits and `rc` the reduced cost the row may claim.
-void PriceSingletonRow(const LpProblem &original, const PresolveResult::Undo &u, double x, double rc,
+//! The dual of a singleton row, and what is left of its column's reduced cost. `rc` is the
+//! reduced cost the row may claim, and `seen` the bounds the reduced solve saw.
+void PriceSingletonRow(std::size_t num_equalities, const PresolveResult::Undo &u, const SeenBounds &seen, double rc,
                        std::vector<double> &dual, std::vector<double> &reduced) {
 	const std::size_t index = u.index;
 	const std::size_t column = u.column;
 	const double coefficient = u.coefficient;
 	const double bound = u.bound;
-	// Priced only when it is the bound holding the variable, and only with a price in the
-	// cone: a >= row cannot pull.
-	const bool on_bound = std::fabs(x - bound) <= (1e-7 * Max(1.0, std::fabs(bound)));
+	// A positive reduced cost is charged to the lower bound, a negative one to the upper, as
+	// Evaluate and PrimalInfeasibility do.
+	const double held = (rc > 0.0) ? seen.below[column] : seen.above[column];
+	// Priced only when it is the bound that holds the column's cost, and only with a price in
+	// the cone: a >= row cannot pull. Not by how near the point is to the bound, which is only
+	// as near as the solve's tolerance: at 1e-7 that dropped the dual of a binding row (#80).
+	const bool on_bound = std::fabs(held - bound) <= (1e-7 * Max(1.0, std::fabs(bound)));
 	const double price = (coefficient != 0.0) ? (rc / coefficient) : 0.0;
-	const bool in_cone = (index < original.num_equalities) || (price >= 0.0);
-	// A >= row its column's own bound beats never held the column: pricing it would put the
-	// dual on a right-hand side other than the binding one. Left unpriced, the cost stays on
-	// the column's reduced cost.
+	const bool in_cone = (index < num_equalities) || (price >= 0.0);
+	// A >= row whose bound was beaten, by the column's own or by another row's, never held the
+	// column: pricing it would put the dual on a right-hand side other than the binding one.
+	// Left unpriced, the cost stays on the column's reduced cost.
 	bool dominated = false;
-	if (index >= original.num_equalities) {
-		dominated = (coefficient > 0.0) ? (bound < original.lower[column]) : (bound > original.upper[column]);
+	if (index >= num_equalities) {
+		dominated = (coefficient > 0.0) ? (bound < seen.below[column]) : (bound > seen.above[column]);
 	}
 	if (on_bound && (!dominated) && (coefficient != 0.0) && (!std::isnan(rc)) && (rc != 0.0) && in_cone) {
 		dual[index] = price;
@@ -404,10 +408,7 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 	// alone (-K_j'y, no cost in it) and against the bound the reduced proof used for its
 	// column, not from the reduced cost and the point, which mean nothing here.
 	const bool ray = (solution.status == SolveStatus::PRIMAL_INFEASIBLE);
-	SeenBounds seen;
-	if (ray) {
-		seen = BoundsTheReducedSolveSaw(original, *reduced_, column_map_, undo_);
-	}
+	const SeenBounds seen = BoundsTheReducedSolveSaw(original, *reduced_, column_map_, undo_);
 
 	const SparseMatrix transpose = original.constraint_matrix.Transpose();
 	for (std::size_t k = undo_.size(); k > 0U; k--) {
@@ -426,17 +427,11 @@ Expected<LpSolution> PresolveResult::Restore(const LpSolution &solution) const {
 		case UndoKind::EMPTY_ROW:
 			dual[u.index] = 0.0;
 			break;
-		case UndoKind::SINGLETON_ROW:
-			if (ray) {
-				// A positive reduced cost is valued at the lower bound, a negative at the
-				// upper, as PrimalInfeasibility does.
-				const double rc = Priced(0.0, transpose, u.column, dual);
-				const double at = (rc > 0.0) ? seen.below[u.column] : seen.above[u.column];
-				PriceSingletonRow(original, u, at, rc, dual, reduced);
-			} else {
-				PriceSingletonRow(original, u, primal[u.column], reduced[u.column], dual, reduced);
-			}
+		case UndoKind::SINGLETON_ROW: {
+			const double rc = ray ? Priced(0.0, transpose, u.column, dual) : reduced[u.column];
+			PriceSingletonRow(original.num_equalities, u, seen, rc, dual, reduced);
 			break;
+		}
 		default:
 			break;
 		}

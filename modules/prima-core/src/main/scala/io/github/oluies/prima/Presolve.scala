@@ -204,22 +204,23 @@ object Presolve:
       // a tolerance of 1e-8, under a status that says it is a certificate.
       val ray = solution.status == SolveStatus.PrimalInfeasible
       // For each original column, the bounds it had in the problem the reduced solve saw: the
-      // reduced problem's for a column that survived, the value on both sides for a fixed
-      // one, its own otherwise.
-      val boundBelow = if ray then original.lowerRaw.clone() else Array.emptyDoubleArray
-      val boundAbove = if ray then original.upperRaw.clone() else Array.emptyDoubleArray
-      if ray then
-        var k = 0
-        while k < columnMap.length do
-          boundBelow(columnMap(k)) = reducedOrNull.lowerRaw(k)
-          boundAbove(columnMap(k)) = reducedOrNull.upperRaw(k)
-          k += 1
-        undo.foreach {
-          case Undo.FixedColumn(index, value) =>
-            boundBelow(index) = value
-            boundAbove(index) = value
-          case _ => ()
-        }
+      // reduced problem's for a column that survived, and on both sides the value of one that
+      // was removed.
+      val boundBelow = new Array[Double](n)
+      val boundAbove = new Array[Double](n)
+      var k          = 0
+      while k < columnMap.length do
+        boundBelow(columnMap(k)) = reducedOrNull.lowerRaw(k)
+        boundAbove(columnMap(k)) = reducedOrNull.upperRaw(k)
+        k += 1
+      def removedAt(index: Int, value: Double): Unit =
+        boundBelow(index) = value
+        boundAbove(index) = value
+      undo.foreach {
+        case Undo.FixedColumn(index, value)    => removedAt(index, value)
+        case Undo.EmptyColumn(index, value, _) => removedAt(index, value)
+        case _                                 => ()
+      }
 
       undo.foreach {
         case Undo.FixedColumn(index, value) =>
@@ -239,19 +240,18 @@ object Presolve:
         case Undo.EmptyRow(index) =>
           dual(index) = 0.0
         case Undo.SingletonRow(index, column, coefficient, bound) =>
-          // The row was folded into a bound, so it is priced only when it is
-          // the bound actually holding the variable. A row the variable sits
-          // strictly inside is slack and prices at zero — pricing it anyway
-          // produces a dual outside the cone on a `>=` row, and leaves the
-          // reduced cost no longer equal to `c - K'y`.
-          // For a ray, a positive reduced cost is valued at the lower bound and a negative
-          // one at the upper, as `Certificates.primalInfeasibility` does.
-          val rc = if ray then priced(0.0, column) else reduced0(column)
-          val x =
-            if !ray then primal(column)
-            else if rc > 0.0 then boundBelow(column)
-            else boundAbove(column)
-          val onBound = math.abs(x - bound) <= 1e-7 * math.max(1.0, math.abs(bound))
+          // The row was folded into a bound, so it is priced only when it is the bound that
+          // holds the column's cost. `Kkt.evaluate` and `Certificates.primalInfeasibility`
+          // charge a positive reduced cost to the lower bound and a negative one to the
+          // upper, so the row that supplied that bound takes it. Any other row is slack, and
+          // pricing it would leave the reduced cost no longer equal to `c - K'y`.
+          //
+          // Not by how near the point is to the bound: a solve leaves it only as near as its
+          // tolerance, and a test at 1e-7 then found no row binding, dropped the dual and
+          // left the cost on a column with no bound to hold it (#80).
+          val rc      = if ray then priced(0.0, column) else reduced0(column)
+          val held    = if rc > 0.0 then boundBelow(column) else boundAbove(column)
+          val onBound = math.abs(held - bound) <= 1e-7 * math.max(1.0, math.abs(bound))
           val price   = if coefficient != 0.0 then rc / coefficient else 0.0
           // A `>=` row can only push, so only a non-negative price is a dual of it.
           // When two singleton rows pin a column from both sides both are on the
@@ -259,8 +259,8 @@ object Presolve:
           // is not pressing against; it is slack in the dual sense and the other
           // row claims the cost when its turn comes.
           val inCone = index < original.numEqualities || price >= 0.0
-          // A `>=` row whose bound the column's own original bound beats never held the
-          // column: `x >= -5e-8` beside `x >= 0` is slack at x = 0, yet x = 0 sits within the
+          // A `>=` row whose bound was beaten, by the column's own or by another row's, never
+          // held the column: `x >= -5e-8` beside `x >= 0` is slack at x = 0, yet x = 0 sits within the
           // tolerance above of -5e-8. Pricing it put a dual on a row with a different
           // right-hand side from the bound actually binding, and the dual objective off by
           // `price * (bound - lower)` -- -50 against a primal of 0 in the PresolveSuite case,
@@ -268,8 +268,8 @@ object Presolve:
           // cost, where KKT values it at the column's own bound. An equality row binds always.
           val dominated =
             index >= original.numEqualities &&
-              (if coefficient > 0.0 then bound < original.lowerRaw(column)
-               else bound > original.upperRaw(column))
+              (if coefficient > 0.0 then bound < boundBelow(column)
+               else bound > boundAbove(column))
           if onBound && !dominated && coefficient != 0.0 && !rc.isNaN && rc != 0.0 && inCone then
             dual(index) = price
             // Transfer the reduced cost to the row rather than counting it in

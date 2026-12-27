@@ -400,7 +400,7 @@ jobs:
   rust:
     name: Rust core against the shared fixtures
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
 
@@ -421,6 +421,19 @@ jobs:
             exit 1
           fi
           echo "$passed Rust tests passed (floor $MINIMUM_RUST_TESTS)" >> "$GITHUB_STEP_SUMMARY"
+
+      # The `highs` feature, apart from the run above so that a default build is seen to need
+      # neither CMake nor a C++ compiler.
+      - name: Lint and test the HiGHS backend
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo clippy -p prima-lp --features highs --all-targets -- -D warnings
+          cargo test -p prima-lp --features highs --test conformance highs:: 2>&1 | tee highs.log
+          grep -qE 'test result: ok\. 6 passed' highs.log || {
+            echo "::error::The HiGHS backend's 6 tests did not all run"
+            exit 1
+          }
 
   # Proofs about the Scala reference kernels with Stainless, EPFL's verifier for Scala. The
   # contracts are comment lines in `KernelLoops.scala`, the file Prima compiles; the script

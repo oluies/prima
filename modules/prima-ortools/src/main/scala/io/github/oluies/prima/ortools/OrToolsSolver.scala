@@ -147,11 +147,13 @@ final class OrToolsSolver(options: OrToolsSolver.Options = OrToolsSolver.Options
     // this predicate exists to prevent, in a quieter form.
     val solveStarted = System.nanoTime()
     val resultStatus =
-      try solver.solve()
-      catch
-        // HiGHS stopped without a feasible point, at a time limit for one. OR-Tools then leaves
-        // the status at a value its Java enum lacks, and the lookup throws.
-        case _: IllegalArgumentException if isHighs => MPSolver.ResultStatus.NOT_SOLVED
+      if isHighs && !OrToolsSolver.survivesHighs(problem) then MPSolver.ResultStatus.ABNORMAL
+      else
+        try solver.solve()
+        catch
+          // HiGHS stopped without a feasible point, at a time limit for one. OR-Tools then leaves
+          // the status at a value its Java enum lacks, and the lookup throws.
+          case _: IllegalArgumentException if isHighs => MPSolver.ResultStatus.NOT_SOLVED
     val solveMillis  = (System.nanoTime() - solveStarted) / 1000000L
     val elapsed      = (System.nanoTime() - started) / 1000000L
     val status =
@@ -269,11 +271,23 @@ object OrToolsSolver:
     * `HighsSolverSuite` fails when the version used here does too. Until then GLOP, the default
     * of [[OrToolsSolver]], is the one to ask for prices.
     *
+    * '''Some problems get `NumericalError`.''' HiGHS drops a coefficient of 1e-9 or less, takes a
+    * finite bound or right-hand side of 1e20 or more for infinite, and refuses a coefficient of 1e15
+    * or more. It would then answer for a different problem, perhaps that it is infeasible, and
+    * OR-Tools offers no way to change its limits.
+    *
     * `iterations` is 0, as OR-Tools does not pass the count on, and it accepts no
     * [[Options.parameters]] for HiGHS.
     */
   def highs(timeLimitMillis: Option[Long] = None): OrToolsSolver =
     OrToolsSolver(Options(backend = "HIGHS_LP", timeLimitMillis = timeLimitMillis))
+
+  /** Whether HiGHS, with the options OR-Tools leaves it, takes `problem` as it stands. */
+  private[ortools] def survivesHighs(problem: LpProblem): Boolean =
+    val coefficients = problem.constraintMatrix.values
+    def small(v: Double) = v.isInfinite || math.abs(v) < 1e20
+    coefficients.forall(v => v == 0.0 || (math.abs(v) > 1e-9 && math.abs(v) < 1e15)) &&
+    problem.rhs.forall(small) && problem.variableLower.forall(small) && problem.variableUpper.forall(small)
 
   /** PDLP, held to a stated tolerance.
     *

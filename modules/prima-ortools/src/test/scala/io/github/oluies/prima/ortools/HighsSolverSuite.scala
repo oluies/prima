@@ -57,6 +57,25 @@ class HighsSolverSuite extends munit.FunSuite:
     finally solver.delete()
   }
 
+  test("a problem HiGHS would change gets no answer, not the answer to another problem") {
+    def problem(coefficient: Double, lower: Double, rhs: Double) =
+      val b = LpProblem.builder(1)
+      b.objectiveCoefficient(0, 1.0)
+      b.bounds(0, lower, Double.PositiveInfinity)
+      b.greaterThan(Seq(0 -> coefficient), rhs)
+      b.build()._1
+    // As it stands each has an optimum. HiGHS alone calls the first infeasible and the next two
+    // unbounded, and refuses the fourth.
+    Seq(problem(1e-10, 0.0, 1.0), problem(1.0, -1e20, -1e21), problem(1.0, Double.NegativeInfinity, -1e20),
+      problem(1e16, 0.0, 1e16)).foreach { p =>
+      val solution = highs.solve(p)
+      assertEquals(solution.status, SolveStatus.NumericalError)
+      assert(solution.primal.forall(_.isNaN))
+    }
+    // Just inside.
+    assertObjective(highs.solve(problem(1e-8, 0.0, 1.0)).objectiveValue, 1e8, "coefficient 1e-8")
+  }
+
   test("a time limit is reported as one, with no numbers") {
     val problem  = LpFixtures.randomFeasible(1, numVariables = 600, numEqualities = 100, numInequalities = 300)
     val solution = OrToolsSolver.highs(timeLimitMillis = Some(1)).solve(problem)

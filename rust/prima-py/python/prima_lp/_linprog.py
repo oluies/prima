@@ -7,12 +7,14 @@ the derivatives of the optimal objective with respect to ``b_eq`` and ``b_ub``, 
 upper-bound row that binds on a minimisation has a non-positive one.
 """
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, TypeAlias, cast
+from typing import Any, Literal, TypeAlias, cast
 
 import numpy as np
 import numpy.typing as npt
+import scipy.optimize
 import scipy.sparse as sp
 
 from prima_lp import _core
@@ -34,6 +36,8 @@ Status = Literal[
     "Interrupted",
     "NoSolutionFound",
 ]
+
+Method = Literal["prima", "highs"]
 
 _EMPTY = np.empty(0)
 
@@ -103,6 +107,82 @@ def _bounds(bounds: Bound | Sequence[Bound] | None, n: int) -> tuple[np.ndarray,
     return lower, upper
 
 
+#: HiGHS takes no smaller feasibility tolerance.
+_HIGHS_MIN_TOL = 1e-10
+
+
+def _highs_lp(problem: dict[str, Any], options: dict[str, Any]) -> Result:
+    start = time.perf_counter()
+    r = scipy.optimize.linprog(**problem, method="highs", options=options)
+    if r.status == 4 and "unbounded or infeasible" in r.message and options["presolve"]:
+        # Presolve can prove "one of the two" without learning which. The simplex tells.
+        r = scipy.optimize.linprog(**problem, method="highs", options=options | {"presolve": False})
+    elapsed = time.perf_counter() - start
+
+    # SciPy gives both limits the one status, and names them only in the message.
+    limit: Status = "TimeLimit" if "Time limit" in r.message else "IterationLimit"
+    names: dict[int, Status] = {
+        0: "Optimal",
+        1: limit,
+        2: "PrimalInfeasible",
+        3: "DualInfeasible",
+    }
+    status = names.get(r.status, "NumericalError")
+    if status != "Optimal":
+        return Result(status, _EMPTY, np.nan, _EMPTY, _EMPTY, _EMPTY, int(r.nit), elapsed)
+    return Result(
+        status=status,
+        x=r.x,
+        fun=float(r.fun),
+        eqlin_marginals=r.eqlin.marginals,
+        ineqlin_marginals=r.ineqlin.marginals,
+        reduced_costs=r.lower.marginals + r.upper.marginals,
+        iterations=int(r.nit),
+        solve_time=elapsed,
+    )
+
+
+def _highs_milp(
+    cost: np.ndarray,
+    rows: list[tuple[sp.csr_array, Any, Any]],
+    lower: np.ndarray,
+    upper: np.ndarray,
+    integers: np.ndarray,
+    options: dict[str, Any],
+) -> Result:
+    start = time.perf_counter()
+    r = scipy.optimize.milp(
+        cost,
+        integrality=integers.astype(int),
+        bounds=scipy.optimize.Bounds(lower, upper),
+        constraints=[scipy.optimize.LinearConstraint(*row) for row in rows if row[0].shape[0]],
+        options={k: v for k, v in options.items() if v is not None},
+    )
+    elapsed = time.perf_counter() - start
+    status: Status
+    if r.x is not None:
+        status = "Optimal" if r.status == 0 else "Feasible"
+    elif r.status == 2:
+        status = "Infeasible"
+    elif "unbounded" in r.message:
+        # `Unbounded` is of the relaxation, as it is from Prima: the problem may be infeasible.
+        status = "Unbounded"
+    else:
+        status = "NoSolutionFound"
+    return Result(
+        status=status,
+        x=_EMPTY if r.x is None else r.x,
+        fun=np.nan if r.x is None else float(r.fun),
+        eqlin_marginals=_EMPTY,
+        ineqlin_marginals=_EMPTY,
+        reduced_costs=_EMPTY,
+        iterations=0,
+        solve_time=elapsed,
+        best_bound=r.mip_dual_bound,
+        nodes=r.mip_node_count,
+    )
+
+
 def linprog(
     c: npt.ArrayLike,
     A_ub: MatrixLike | None = None,
@@ -118,6 +198,7 @@ def linprog(
     presolve: bool = True,
     max_nodes: int = 100_000,
     gap: float = 1e-6,
+    method: Method = "prima",
 ) -> Result:
     """Minimise ``c @ x`` subject to ``A_ub @ x <= b_ub``, ``A_eq @ x == b_eq`` and ``bounds``.
 
@@ -129,13 +210,57 @@ def linprog(
     tolerance rather than to a vertex, so an answer is accurate to about ``tol`` and not to
     round-off. ``time_limit`` is in seconds. ``gap`` is the MILP's absolute and relative
     optimality gap. ``presolve`` applies to LPs.
+
+    ``method="highs"`` solves with HiGHS, which SciPy includes, and returns the same ``Result``.
+    HiGHS is a simplex solver: far faster than Prima on small and medium problems, and it ends
+    at a vertex. ``presolve`` then applies to MILPs too, ``max_nodes`` is as described, and for
+    a MILP ``gap`` is the relative gap alone and ``tol`` has no effect.
     """
+    if method not in ("prima", "highs"):
+        raise ValueError(f"method must be 'prima' or 'highs', got {method!r}")
     cost = np.asarray(c, dtype=np.float64).ravel()
     n = cost.size
     a_eq, a_ub = _matrix(A_eq, n, "A_eq"), _matrix(A_ub, n, "A_ub")
     rhs_eq = _vector(b_eq, a_eq.shape[0], "b_eq")
     rhs_ub = _vector(b_ub, a_ub.shape[0], "b_ub")
     lower, upper = _bounds(bounds, n)
+
+    integers = np.zeros(n, dtype=bool)
+    if integrality is not None:
+        integers |= np.asarray(integrality) != 0
+
+    if method == "highs":
+        if integers.any():
+            return _highs_milp(
+                cost,
+                [(a_ub, -np.inf, rhs_ub), (a_eq, rhs_eq, rhs_eq)],
+                lower,
+                upper,
+                integers,
+                {
+                    "presolve": presolve,
+                    "node_limit": max_nodes,
+                    "mip_rel_gap": gap,
+                    "time_limit": time_limit,
+                },
+            )
+        return _highs_lp(
+            {
+                "c": cost,
+                "A_ub": a_ub,
+                "b_ub": rhs_ub,
+                "A_eq": a_eq,
+                "b_eq": rhs_eq,
+                "bounds": np.column_stack([lower, upper]),
+            },
+            {
+                "presolve": presolve,
+                "maxiter": max_iterations,
+                "time_limit": time_limit,
+                "primal_feasibility_tolerance": max(tol, _HIGHS_MIN_TOL),
+                "dual_feasibility_tolerance": max(tol, _HIGHS_MIN_TOL),
+            },
+        )
 
     # Equalities first, then the `<=` rows negated into `>=`.
     a = sp.csr_array(sp.vstack([a_eq, -a_ub], format="csr"), dtype=np.float64)
@@ -152,16 +277,10 @@ def linprog(
         lower,
         upper,
     )
-    integers = (
-        []
-        if integrality is None
-        else np.flatnonzero(np.broadcast_to(np.asarray(integrality), (n,))).tolist()
-    )
-
-    if integers:
+    if integers.any():
         r = _core.solve_milp(
             *problem,
-            integers,
+            np.flatnonzero(integers).tolist(),
             eps_abs=tol,
             eps_rel=tol,
             max_iterations=max_iterations,

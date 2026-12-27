@@ -26,6 +26,14 @@ res = linprog(c=[-5, -4], A_ub=[[6, 4], [1, 2]], b_ub=[24, 6], bounds=(0, 10), i
 res.x, res.fun, res.nodes   # (array([4., 0.]), -20.0, 5)
 ```
 
+`method="highs"` hands the same problem to [HiGHS](https://highs.dev), which SciPy includes, and
+returns the same `Result`. It is the faster choice for small and medium problems, and a check on
+Prima's answer:
+
+```python
+linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)], method="highs")
+```
+
 ## With PyPSA and linopy
 
 `prima_lp.linopy` makes Prima the solver behind linopy, and so behind PyPSA. It solves the

@@ -838,10 +838,10 @@ jobs:
           uv pip install --python .venv/bin/python maturin pytest numpy scipy ruff ty
           # The linopy/PyPSA adapter's tests need linopy 0.10 and PyPSA 1.x, which need Python
           # 3.11. On 3.10 those tests skip, and the floor below drops to what that leg can run.
-          MINIMUM_PYTHON_TESTS=59
+          MINIMUM_PYTHON_TESTS=89
           if .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
             uv pip install --python .venv/bin/python 'linopy>=0.10' 'pypsa>=1.0' highspy
-            MINIMUM_PYTHON_TESTS=68
+            MINIMUM_PYTHON_TESTS=98
           fi
           .venv/bin/ruff check python tests
           .venv/bin/ruff format --check python tests

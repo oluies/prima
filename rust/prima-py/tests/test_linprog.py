@@ -1,6 +1,7 @@
 """prima_lp against scipy's HiGHS, and against what Scala Prima computed on the shared fixtures."""
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -267,13 +268,24 @@ def test_highs_returns_the_same_result_as_prima():
         {"c": [-1, 0], "A_ub": [[-1, 1]], "b_ub": [4]},
         {"c": [1], "bounds": (0.2, 0.8), "integrality": 1},
         {"c": [-1], "integrality": 1},
+        {"c": [], "A_ub": np.zeros((1, 0)), "b_ub": [-1]},
+        # HiGHS's presolve proves this one "unbounded or infeasible".
+        {
+            "c": [-4, -1, 5, 1],
+            "A_eq": [[3, 0, -4, 2], [3, 0, -4, 3]],
+            "b_eq": [-6, -2],
+            "bounds": [(-2, None), (1, None), (-1, 4), (-2, 2)],
+            "integrality": 1,
+        },
     ],
 )
 def test_highs_gives_a_problem_without_an_optimum_primas_status(kwargs):
     ours, theirs = linprog(**kwargs), linprog(**kwargs, method="highs")
     assert theirs.status == ours.status
     assert theirs.x.size == 0
-    assert np.isnan(theirs.fun)
+    np.testing.assert_equal(theirs.fun, ours.fun)
+    assert theirs.best_bound == ours.best_bound
+    assert (theirs.nodes is None) == (ours.nodes is None)
 
 
 def test_highs_solves_a_milp():
@@ -307,6 +319,53 @@ def test_highs_reports_the_limit_it_reached():
     assert stopped.best_bound is not None and stopped.best_bound < stopped.fun
     stopped = linprog(**kwargs, integrality=1, method="highs", time_limit=1e-4)
     assert stopped.status == "NoSolutionFound"
+
+
+@pytest.mark.parametrize("integrality", [None, 1])
+@pytest.mark.parametrize(
+    ("kwargs", "x"),
+    [
+        # HiGHS's defaults drop the first coefficient, take the next two bounds for infinite and
+        # refuse the last problem.
+        ({"A_ub": [[-1e-10]], "b_ub": [-1]}, 1e10),
+        ({"bounds": (-1e20, None)}, -1e20),
+        ({"A_ub": [[-1]], "b_ub": [1e20], "bounds": (None, None)}, -1e20),
+        ({"A_ub": [[-1e16]], "b_ub": [-1e16]}, 1),
+    ],
+)
+def test_highs_answers_for_the_problem_it_was_given(kwargs, x, integrality):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = linprog([1], **kwargs, integrality=integrality, method="highs")
+    assert res.status == "Optimal"
+    np.testing.assert_allclose(res.x, [x], rtol=1e-6)
+
+
+@pytest.mark.parametrize("integrality", [None, 1])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"c": [np.nan]},
+        {"c": [1], "A_ub": [[np.nan]], "b_ub": [1]},
+        {"c": [1], "A_ub": [[1]], "b_ub": [np.nan]},
+        {"c": [1], "A_ub": [[1]], "b_ub": [np.inf]},
+        {"c": [1], "bounds": (2, 1)},
+        {"c": [1], "bounds": (np.nan, 1)},
+        {"c": [1], "tol": np.nan},
+        {"c": [1], "max_iterations": 0},
+        {"c": [1], "time_limit": -1},
+        {"c": [1], "time_limit": np.nan},
+    ],
+)
+def test_highs_refuses_what_prima_refuses(kwargs, integrality):
+    for method in ("prima", "highs"):
+        with pytest.raises(ValueError):
+            linprog(**kwargs, integrality=integrality, method=method)
+
+
+def test_highs_refuses_a_coefficient_it_would_drop():
+    with pytest.raises(ValueError, match="1e-12"):
+        linprog([1], A_ub=[[-1e-12]], b_ub=[-1], method="highs")
 
 
 def test_an_unknown_method_is_refused():

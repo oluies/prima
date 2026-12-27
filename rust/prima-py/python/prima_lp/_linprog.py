@@ -8,7 +8,8 @@ upper-bound row that binds on a minimisation has a non-positive one.
 """
 
 import time
-from collections.abc import Sequence
+import warnings
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias, cast
 
@@ -110,15 +111,77 @@ def _bounds(bounds: Bound | Sequence[Bound] | None, n: int) -> tuple[np.ndarray,
 #: HiGHS takes no smaller feasibility tolerance.
 _HIGHS_MIN_TOL = 1e-10
 
+#: HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to. Just
+#: above its own limit of 1e-12, and the numbers below just under infinity, because SciPy 1.11
+#: refuses an option at the end of its range.
+_HIGHS_DROPPED = float(np.nextafter(1e-12, 1))
+_HUGE = float(np.finfo(np.float64).max)
+
+#: Options that stop HiGHS from changing the problem as it reads it. By default it drops
+#: coefficients up to 1e-9 and takes finite bounds from 1e20 for infinite, and then answers for
+#: the problem that is left.
+_HIGHS_AS_GIVEN = {
+    "small_matrix_value": _HIGHS_DROPPED,
+    "large_matrix_value": _HUGE,
+    "infinite_bound": _HUGE,
+    "infinite_cost": _HUGE,
+}
+
+
+def _check_for_highs(
+    cost: np.ndarray,
+    rows: Sequence[tuple[sp.csr_array, np.ndarray]],
+    lower: np.ndarray,
+    upper: np.ndarray,
+    tol: float,
+    max_iterations: int,
+    time_limit: float | None,
+) -> None:
+    """Refuse what Prima refuses, in its words. SciPy lets some of it through to an answer."""
+    if not tol >= 0:
+        raise ValueError(f"tol must be non-negative, got {tol}")
+    if max_iterations <= 0:
+        raise ValueError("max_iterations must be positive")
+    if time_limit is not None and not 0 <= time_limit < np.inf:
+        raise ValueError(f"time_limit must be non-negative, got {time_limit}")
+    if not np.isfinite(cost).all():
+        raise ValueError("the objective is not finite")
+    for a, b in rows:
+        if not np.isfinite(b).all():
+            raise ValueError("the right-hand side is not finite")
+        if not np.isfinite(a.data).all():
+            raise ValueError("a coefficient is not finite")
+        if ((a.data != 0) & (abs(a.data) <= _HIGHS_DROPPED)).any():
+            raise ValueError("a coefficient is 1e-12 or less, which HiGHS would take for zero")
+    bad = ~(lower <= upper) | (lower == np.inf) | (upper == -np.inf)
+    if bad.any():
+        j = int(np.flatnonzero(bad)[0])
+        raise ValueError(f"variable {j} has an empty or invalid box [{lower[j]}, {upper[j]}]")
+
+
+def _run_highs(
+    solve: Callable[[dict[str, Any]], Any], options: dict[str, Any]
+) -> tuple[Any, float]:
+    """SciPy's result and the seconds it took."""
+    start = time.perf_counter()
+    with warnings.catch_warnings():
+        # SciPy passes on the options it does not know, and says that it does.
+        warnings.filterwarnings("ignore", message="Unrecognized options detected")
+        r = solve(options | _HIGHS_AS_GIVEN)
+        if "unbounded or infeasible" in r.message and options["presolve"]:
+            # Presolve can prove "one of the two" without learning which. Without it HiGHS does.
+            again = options | {"presolve": False}
+            if options["time_limit"] is not None:
+                left = options["time_limit"] - (time.perf_counter() - start)
+                again["time_limit"] = max(0.0, left)
+            r = solve(again | _HIGHS_AS_GIVEN)
+    return r, time.perf_counter() - start
+
 
 def _highs_lp(problem: dict[str, Any], options: dict[str, Any]) -> Result:
-    start = time.perf_counter()
-    r = scipy.optimize.linprog(**problem, method="highs", options=options)
-    if r.status == 4 and "unbounded or infeasible" in r.message and options["presolve"]:
-        # Presolve can prove "one of the two" without learning which. The simplex tells.
-        r = scipy.optimize.linprog(**problem, method="highs", options=options | {"presolve": False})
-    elapsed = time.perf_counter() - start
-
+    r, elapsed = _run_highs(
+        lambda o: scipy.optimize.linprog(**problem, method="highs", options=o), options
+    )
     # SciPy gives both limits the one status, and names them only in the message.
     limit: Status = "TimeLimit" if "Time limit" in r.message else "IterationLimit"
     names: dict[int, Status] = {
@@ -128,6 +191,9 @@ def _highs_lp(problem: dict[str, Any], options: dict[str, Any]) -> Result:
         3: "DualInfeasible",
     }
     status = names.get(r.status, "NumericalError")
+    if status == "PrimalInfeasible" and "Model error" in r.message:
+        # SciPy's status for a problem HiGHS would not take, too.
+        status = "NumericalError"
     if status != "Optimal":
         return Result(status, _EMPTY, np.nan, _EMPTY, _EMPTY, _EMPTY, int(r.nit), elapsed)
     return Result(
@@ -150,36 +216,40 @@ def _highs_milp(
     integers: np.ndarray,
     options: dict[str, Any],
 ) -> Result:
-    start = time.perf_counter()
-    r = scipy.optimize.milp(
-        cost,
-        integrality=integers.astype(int),
-        bounds=scipy.optimize.Bounds(lower, upper),
-        constraints=[scipy.optimize.LinearConstraint(*row) for row in rows if row[0].shape[0]],
-        options={k: v for k, v in options.items() if v is not None},
-    )
-    elapsed = time.perf_counter() - start
+    def solve(o: dict[str, Any]) -> Any:
+        return scipy.optimize.milp(
+            cost,
+            integrality=integers.astype(int),
+            bounds=scipy.optimize.Bounds(lower, upper),
+            constraints=[scipy.optimize.LinearConstraint(*row) for row in rows if row[0].shape[0]],
+            options={k: v for k, v in o.items() if v is not None},
+        )
+
+    r, elapsed = _run_highs(solve, options)
     status: Status
     if r.x is not None:
         status = "Optimal" if r.status == 0 else "Feasible"
-    elif r.status == 2:
+    elif r.status == 2 and "Model error" not in r.message:
         status = "Infeasible"
     elif "unbounded" in r.message:
         # `Unbounded` is of the relaxation, as it is from Prima: the problem may be infeasible.
         status = "Unbounded"
     else:
         status = "NoSolutionFound"
+    # Without a solution Prima's bound is infinite: nothing is better once the search has ended,
+    # and everything may be if it was stopped. SciPy gives no numbers then.
+    bound = -np.inf if status == "NoSolutionFound" else np.inf
     return Result(
         status=status,
         x=_EMPTY if r.x is None else r.x,
-        fun=np.nan if r.x is None else float(r.fun),
+        fun=np.inf if r.x is None else float(r.fun),
         eqlin_marginals=_EMPTY,
         ineqlin_marginals=_EMPTY,
         reduced_costs=_EMPTY,
         iterations=0,
         solve_time=elapsed,
-        best_bound=r.mip_dual_bound,
-        nodes=r.mip_node_count,
+        best_bound=bound if r.x is None or r.mip_dual_bound is None else float(r.mip_dual_bound),
+        nodes=0 if r.mip_node_count is None else int(r.mip_node_count),
     )
 
 
@@ -213,8 +283,9 @@ def linprog(
 
     ``method="highs"`` solves with HiGHS, which SciPy includes, and returns the same ``Result``.
     HiGHS is a simplex solver: far faster than Prima on small and medium problems, and it ends
-    at a vertex. ``presolve`` then applies to MILPs too, ``max_nodes`` is as described, and for
-    a MILP ``gap`` is the relative gap alone and ``tol`` has no effect.
+    at a vertex. ``presolve`` then applies to MILPs too, and for a MILP ``gap`` is the relative
+    gap alone and ``tol`` and ``max_iterations`` have no effect. A coefficient other than zero of
+    1e-12 or less is refused, since HiGHS would drop it.
     """
     if method not in ("prima", "highs"):
         raise ValueError(f"method must be 'prima' or 'highs', got {method!r}")
@@ -229,7 +300,11 @@ def linprog(
     if integrality is not None:
         integers |= np.asarray(integrality) != 0
 
-    if method == "highs":
+    # Without columns there is nothing to solve, and SciPy refuses the problem: Prima answers.
+    if method == "highs" and n > 0:
+        _check_for_highs(
+            cost, [(a_eq, rhs_eq), (a_ub, rhs_ub)], lower, upper, tol, max_iterations, time_limit
+        )
         if integers.any():
             return _highs_milp(
                 cost,

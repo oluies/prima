@@ -43,14 +43,14 @@ implementations, compare Prima with HiGHS, and show where the time goes.
 
 ## Installing
 
-The latest release is **0.3.2** (2026-12-26), published from one tag to all four registries.
+The latest release is **0.3.3** (2026-12-27), published from one tag to all four registries.
 
 | For | Package | Coordinates |
 | --- | --- | --- |
-| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.3.2` |
-| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.3.2` |
-| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.3.2` |
-| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.3.2` |
+| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.3.3` |
+| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.3.3` |
+| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.3.3` |
+| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.3.3` |
 | Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.3"` |
 
 ### Scala, from Maven Central
@@ -61,13 +61,13 @@ cannot read it, and **JDK 21 or later**.
 ```scala
 // sbt
 libraryDependencies ++= Seq(
-  "io.github.oluies" %% "prima-core"  % "0.3.2",
-  "io.github.oluies" %% "prima-model" % "0.3.2",   // the modelling layer, optional
+  "io.github.oluies" %% "prima-core"  % "0.3.3",
+  "io.github.oluies" %% "prima-model" % "0.3.3",   // the modelling layer, optional
 )
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core:0.3.2   // scala-cli
+//> using dep io.github.oluies::prima-core:0.3.3   // scala-cli
 ```
 
 | Module | What it adds | JVM | Scala.js |
@@ -88,12 +88,12 @@ plugin provides it, the explicit suffix where it does not, and `::` before the v
 scala-cli.
 
 ```scala
-libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.3.2"           // sbt with %%%
-libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.3.2"    // sbt without it
+libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.3.3"           // sbt with %%%
+libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.3.3"    // sbt without it
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core::0.3.2   // scala-cli, with --js
+//> using dep io.github.oluies::prima-core::0.3.3   // scala-cli, with --js
 //> using jsVersion 1.23.0
 ```
 

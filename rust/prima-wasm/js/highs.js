@@ -68,14 +68,13 @@ export function linprog(problem, options = {}) {
 
   const start = performance.now();
   const seconds = () => (performance.now() - start) / 1000;
-  // The package takes only finite options.
-  const timeLeft = () => Math.min(Math.max(0, timeLimit - seconds()), Number.MAX_VALUE);
   try {
     const feasibility = Math.max(tol, MIN_TOL);
     model.options.set({
       output_flag: false,
       presolve: presolve ? "choose" : "off",
-      time_limit: timeLeft(),
+      // The package takes only finite options.
+      time_limit: Math.min(timeLimit, Number.MAX_VALUE),
       primal_feasibility_tolerance: feasibility,
       dual_feasibility_tolerance: feasibility,
       simplex_iteration_limit: maxIterations,
@@ -84,8 +83,9 @@ export function linprog(problem, options = {}) {
     });
     let status = model.run().modelStatus;
     if (!milp && presolve && status === modelStatus.unboundedOrInfeasible) {
-      // Presolve can prove "one of the two" without learning which. The simplex tells.
-      model.options.set({ presolve: "off", time_limit: timeLeft() });
+      // Presolve can prove "one of the two" without learning which. The simplex tells. The time
+      // limit stays as it is: HiGHS counts the runs of one model together.
+      model.options.set({ presolve: "off" });
       model.clearSolver();
       status = model.run().modelStatus;
     }

@@ -36,6 +36,35 @@ class VectorKernelsSuite extends KernelContractSuite("scala-vector"):
     assert(k.capabilities.name.startsWith("scala-vector-"), k.capabilities.name)
   }
 
+  test("the reductions add in one stated order, however often they have run") {
+    assume(VectorKernels.isAvailable, "jdk.incubator.vector not resolved")
+    // One partial sum per lane, those added first to last, then the tail: the same thing written
+    // without vectors. Enough rounds that the JIT compiles the kernels on the way, since what once
+    // varied was the order before and after it had. Only four lanes and more can tell orders apart.
+    val k     = VectorKernels()
+    val lanes = k.capabilities.name.stripPrefix("scala-vector-").toInt
+    def term(i: Int, shift: Int) =
+      val t = i + shift
+      (if t % 3 == 0 then -1.0 else 1.0) * (0.1 + t) * math.pow(10.0, (t % 5) - 2) / (1.0 + t % 7)
+    def expected(x: Array[Double], y: Array[Double]): Double =
+      val whole   = x.length - x.length % lanes
+      val partial = new Array[Double](lanes)
+      (0 until whole).foreach(i => partial(i % lanes) += x(i) * y(i))
+      (whole until x.length).foldLeft(partial.foldLeft(0.0)(_ + _))((s, i) => s + x(i) * y(i))
+    def bits(v: Double) = java.lang.Double.doubleToRawLongBits(v)
+    val x   = Array.tabulate(83)(term(_, 0))
+    val y   = Array.tabulate(83)(term(_, 11))
+    val out = new Array[Double](3)
+    val want = Seq(expected(x, x), expected(y, y), expected(x, y)).map(bits)
+    try
+      (1 to 30_000).foreach { round =>
+        assertEquals(Seq(k.squaredNorm(x), k.squaredNorm(y), k.dot(x, y)).map(bits), want, s"round $round")
+        k.squaredNormsAndDot(y, x, y, out)
+        assertEquals(Seq(out(1), out(0), out(2)).map(bits), want, s"in one pass, round $round")
+      }
+    finally k.close()
+  }
+
   test("a length that is not a whole number of vectors is still exact") {
     assume(VectorKernels.isAvailable, "jdk.incubator.vector not resolved")
     // The tail is where a widened loop goes wrong, and it goes wrong silently:

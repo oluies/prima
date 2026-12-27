@@ -590,3 +590,37 @@ class PresolveSuite extends munit.FunSuite:
     assertEquals(limited.status, SolveStatus.IterationLimit)
     assert(limited.finalStepSize.isNaN && limited.finalPrimalWeight.isNaN)
   }
+
+  test("a singleton row is priced by the bound its column's cost leans on, however far the point is from it (#80)") {
+    // x is free but for two rows, 0 <= x and x <= 1045, which presolve folds into its box, and
+    // x + y >= 4 stays. The reduced answers are written out as a solve at a loose tolerance
+    // leaves them: x near its bound and not on it, with the cost the bound holds in its reduced
+    // cost. At 1e-7 the row did not count as binding, and its dual came back zero.
+    def restored(cost: Double, x: Double, y: Double, reducedCost: Double): LpSolution =
+      val b = LpProblem.builder(2)
+      b.objectiveCoefficient(0, cost).objectiveCoefficient(1, 1.0)
+      b.bounds(0, Double.NegativeInfinity, Double.PositiveInfinity).bounds(1, 0.0, 10.0)
+      b.greaterThan(Seq(0 -> 1.0), 0.0)
+      b.greaterThan(Seq(0 -> -1.0), -1045.0)
+      b.greaterThan(Seq(0 -> 1.0, 1 -> 1.0), 4.0)
+      val pre = Presolve(b.build()._1)
+      assertEquals(pre.stats.singletonRows, 2)
+      pre.restore(
+        Pdhg.solve(pre.reduced, params).copy(
+          status = SolveStatus.Optimal,
+          primal = IArray(x, y),
+          dual = IArray(1.0),
+          reducedCosts = IArray(reducedCost, 0.0),
+        )
+      )
+
+    val low = restored(cost = 3.0, x = 3e-4, y = 3.9997, reducedCost = 2.0)
+    assertEquals(low.dual.toSeq, Seq(2.0, 0.0, 1.0))
+    assertEquals(low.reducedCosts.toSeq, Seq(0.0, 0.0))
+    assertEquals(low.kkt.dualResidualNorm, 0.0)
+
+    val high = restored(cost = -3.0, x = 1044.7, y = 0.0, reducedCost = -4.0)
+    assertEquals(high.dual.toSeq, Seq(0.0, 4.0, 1.0))
+    assertEquals(high.reducedCosts.toSeq, Seq(0.0, 0.0))
+    assertEquals(high.kkt.dualResidualNorm, 0.0)
+  }

@@ -579,8 +579,8 @@ package body Prima.Presolve with SPARK_Mode => On is
       --  for its column, not from the reduced cost and the point, which mean nothing here.
       Ray : constant Boolean := Reduced.Status = Primal_Infeasible;
       --  For each column, the bounds it had in the problem the reduced solve saw: the reduced
-      --  problem's for a column that survived, the value on both sides for a fixed one, its
-      --  own otherwise. Read only for a ray.
+      --  problem's for a column that survived, and on both sides the value of one that was
+      --  removed.
       Below : Ext_Array (1 .. N) := P.Lower;
       Above : Ext_Array (1 .. N) := P.Upper;
       --  The reduced problem has an optimum and presolve removed an improving direction.
@@ -598,18 +598,16 @@ package body Prima.Presolve with SPARK_Mode => On is
       for I in 1 .. R.RM loop
          Dual (R.Row_Map (I)) := Reduced.Dual (I);
       end loop;
-      if Ray then
-         for J in 1 .. R.RN loop
-            Below (R.Column_Map (J)) := R.Reduced.Lower (J);
-            Above (R.Column_Map (J)) := R.Reduced.Upper (J);
-         end loop;
-         for K in 1 .. R.U loop
-            if R.Log (K).Kind = Fixed_Column then
-               Below (R.Log (K).Index) := Fin (R.Log (K).Value);
-               Above (R.Log (K).Index) := Fin (R.Log (K).Value);
-            end if;
-         end loop;
-      end if;
+      for J in 1 .. R.RN loop
+         Below (R.Column_Map (J)) := R.Reduced.Lower (J);
+         Above (R.Column_Map (J)) := R.Reduced.Upper (J);
+      end loop;
+      for K in 1 .. R.U loop
+         if R.Log (K).Kind in Fixed_Column | Empty_Column then
+            Below (R.Log (K).Index) := Fin (R.Log (K).Value);
+            Above (R.Log (K).Index) := Fin (R.Log (K).Value);
+         end if;
+      end loop;
 
       for K in reverse 1 .. R.U loop
          declare
@@ -637,11 +635,13 @@ package body Prima.Presolve with SPARK_Mode => On is
                   Dual (U.Index) := 0.0;
                when Singleton_Row =>
                   declare
-                     --  Priced only when it is the bound holding the variable, and only with a
-                     --  price in the cone: a >= row cannot pull.
+                     --  Priced only when it is the bound that holds the column's cost, and only
+                     --  with a price in the cone: a >= row cannot pull. Not by how near the
+                     --  point is to the bound, which is only as near as the solve's tolerance:
+                     --  at 1.0e-7 that dropped the dual of a binding row (#80).
                      Rc : Real := Reduced0 (U.Column);
                      Coefficient : constant Real := U.Coefficient;
-                     Held : Ext := Fin (Primal (U.Column));
+                     Held : Ext;
                      Price : Real := 0.0;
                      On_Bound, In_Cone, Dominated : Boolean;
                   begin
@@ -650,10 +650,10 @@ package body Prima.Presolve with SPARK_Mode => On is
                         for Q in T.Row_Ptr (U.Column - 1) + 1 .. T.Row_Ptr (U.Column) loop
                            Add (Rc, -(T.Values (Q) * Dual (T.Col_Idx (Q))), Ok);
                         end loop;
-                        --  A positive reduced cost is valued at the lower bound, a negative
-                        --  at the upper, as Certificates.Primal_Infeasibility does.
-                        Held := (if Rc > 0.0 then Below (U.Column) else Above (U.Column));
                      end if;
+                     --  A positive reduced cost is charged to the lower bound, a negative one
+                     --  to the upper, as Kkt.Evaluate and Certificates.Primal_Infeasibility do.
+                     Held := (if Rc > 0.0 then Below (U.Column) else Above (U.Column));
                      --  An infinite bound is no bound to be on.
                      On_Bound := Held.Kind = Finite
                        and then abs (Held.V - U.Bound) <= 1.0e-7 * Max (1.0, abs U.Bound);

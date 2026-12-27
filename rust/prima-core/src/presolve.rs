@@ -178,11 +178,7 @@ impl PresolveResult {
         // ray alone -- `-K_j'y`, no cost in it -- and against the bound the reduced proof used
         // for its column, not from the reduced cost and the point, which mean nothing here.
         let ray = solution.status == SolveStatus::PrimalInfeasible;
-        let (bound_below, bound_above) = if ray {
-            self.bounds_the_reduced_solve_saw()
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let (bound_below, bound_above) = self.bounds_the_reduced_solve_saw();
 
         for u in self.undo.iter().rev() {
             match *u {
@@ -207,22 +203,23 @@ impl PresolveResult {
                     coefficient,
                     bound,
                 } => {
-                    // Priced only when it is the bound holding the variable, and only with a
-                    // price in the cone: a `>=` row cannot pull.
-                    let (x, rc) = if ray {
-                        let rc = priced(0.0, column, &dual);
-                        // A positive reduced cost is valued at the lower bound, a negative at
-                        // the upper, as `certificates::primal_infeasibility` does.
-                        let at = if rc > 0.0 {
-                            bound_below[column]
-                        } else {
-                            bound_above[column]
-                        };
-                        (at, rc)
+                    // Priced only when it is the bound that holds the column's cost, and only
+                    // with a price in the cone: a `>=` row cannot pull. A positive reduced cost
+                    // is charged to the lower bound and a negative one to the upper, as
+                    // `kkt::evaluate` and `certificates::primal_infeasibility` do. Not by how
+                    // near the point is to the bound, which is only as near as the solve's
+                    // tolerance: at 1e-7 that dropped the dual of a binding row (#80).
+                    let rc = if ray {
+                        priced(0.0, column, &dual)
                     } else {
-                        (primal[column], reduced0[column])
+                        reduced0[column]
                     };
-                    let on_bound = (x - bound).abs() <= 1e-7 * max(1.0, bound.abs());
+                    let held = if rc > 0.0 {
+                        bound_below[column]
+                    } else {
+                        bound_above[column]
+                    };
+                    let on_bound = (held - bound).abs() <= 1e-7 * max(1.0, bound.abs());
                     let price = if coefficient != 0.0 {
                         rc / coefficient
                     } else {
@@ -312,8 +309,8 @@ impl PresolveResult {
 
 impl PresolveResult {
     /// For each original column, the bounds it had in the problem the reduced solve saw: the
-    /// reduced problem's for a column that survived, the value on both sides for a fixed one,
-    /// its own otherwise.
+    /// reduced problem's for a column that survived, and on both sides the value of one that
+    /// was removed.
     fn bounds_the_reduced_solve_saw(&self) -> (Vec<f64>, Vec<f64>) {
         let mut below = self.original.lower.clone();
         let mut above = self.original.upper.clone();
@@ -324,7 +321,8 @@ impl PresolveResult {
             }
         }
         for u in &self.undo {
-            if let Undo::FixedColumn { index, value } = *u {
+            if let Undo::FixedColumn { index, value } | Undo::EmptyColumn { index, value, .. } = *u
+            {
                 below[index] = value;
                 above[index] = value;
             }

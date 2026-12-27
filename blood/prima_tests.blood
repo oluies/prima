@@ -154,3 +154,26 @@ test "a constant past the double range does not hide what the problem is" {
         if want == prima.Status.DualInfeasible { assert s.primal == [0.0, 0.0, 0.0, 1.0] }
     }
 }
+
+test "a singleton row is priced by the bound its column's cost leans on" {
+    // #80. x is free but for two rows, 0 <= x and x <= 1045, which presolve folds into its box. The
+    // reduced answers are written out as a solve at a loose tolerance leaves them: x near its bound
+    // and not on it, with the cost the bound holds in its reduced cost.
+    let cases: [(f64, [f64; 2], f64, [f64; 3]); 2] = [
+        (3.0, [0.0003, 3.9997], 2.0, [2.0, 0.0, 1.0]), (-3.0, [1044.7, 0.0], -4.0, [0.0, 4.0, 1.0])
+    ]
+    for (cost, point, reduced_cost, want) in cases {
+        let p = problem([cost, 1.0], [at(0, 0, 1.0), at(1, 0, -1.0), at(2, 0, 1.0), at(2, 1, 1.0)]
+            [0.0, -1045.0, 4.0], [std.f64.NEG_INFINITY, 0.0], [INF, 10.0])?
+        let q = reduced(p)?
+        assert q.stats.singleton_rows == 2
+        let solved = q.problem.solve(tight())?
+        let s = q.restore(p, prima.Solution {
+            status: prima.Status.Optimal, primal: point.to_vec(), dual: [1.0]
+            reduced_costs: [reduced_cost, 0.0], ..solved
+        })
+        assert s.dual == want.to_vec()
+        assert s.reduced_costs == [0.0, 0.0]
+        assert s.kkt.dual_residual == 0.0
+    }
+}

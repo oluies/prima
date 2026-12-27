@@ -724,6 +724,41 @@ procedure Conformance is
    --  x fixed at 2 leaves u + 2v >= 2 behind; the reduced solve's step size and primal weight
    --  belong to that problem's scaling, not the original's, so a restored solution has them
    --  unset (zero, as in C++; Scala and Rust use NaN, which a Real cannot hold).
+   --  #80. X is free but for two rows, 0 <= X and X <= 1045, which presolve folds into its box.
+   --  The reduced answers are written out as a solve at a loose tolerance leaves them: X near
+   --  its bound and not on it, with the cost the bound holds in its reduced cost.
+   procedure Priced_By_Cost_Regression
+     (Cost, X, Y, Reduced_Cost : Real; Lower_Dual, Upper_Dual : Real)
+   is
+      Name : constant String := "regression a singleton row priced by its column's cost";
+      P : constant LP := Problem
+        (Objective => [Cost, 1.0],
+         Rows => [1, 2, 3, 3], Cols => [1, 1, 1, 2], Vals => [1.0, -1.0, 1.0, 1.0],
+         Rhs => [0.0, -1045.0, 4.0],
+         Lower => [Minus_Infinity, Fin (0.0)], Upper => [Plus_Infinity, Fin (10.0)]);
+      R : constant Prima.Presolve.Presolve_Result := Prima.Presolve.Presolve (P);
+   begin
+      if not (R.Ok and then not R.Proven_Infeasible and then R.RN = 2 and then R.RM = 1) then
+         Regression (False, Name, "presolve did not fold the two singleton rows");
+         return;
+      end if;
+      declare
+         Red : Solution (R.RN, R.RM);
+         S   : Solution (P.N, P.M);
+      begin
+         Solve (R.Reduced, Tight, Red);
+         Red.Status := Optimal;
+         Red.Primal := [X, Y];
+         Red.Dual := [1 => 1.0];
+         Red.Reduced_Costs := [Reduced_Cost, 0.0];
+         Prima.Presolve.Restore (P, R, Red, S);
+         Regression (S.Dual = [Lower_Dual, Upper_Dual, 1.0], Name,
+                     "the rows' duals are" & Img (S.Dual (1)) & " and" & Img (S.Dual (2)));
+         Regression (S.Reduced_Costs = [0.0, 0.0] and then S.Kkt.Dual_Residual_Norm = 0.0,
+                     Name, "a cost was left on the column");
+      end;
+   end Priced_By_Cost_Regression;
+
    procedure Step_Size_Regression is
       Name : constant String := "regression restored step size and primal weight";
       P : constant LP := Problem
@@ -869,6 +904,8 @@ procedure Conformance is
       Farkas_Regression;
       Clamp_Regressions;
       Step_Size_Regression;
+      Priced_By_Cost_Regression (3.0, 3.0e-4, 3.9997, 2.0, Lower_Dual => 2.0, Upper_Dual => 0.0);
+      Priced_By_Cost_Regression (-3.0, 1044.7, 0.0, -4.0, Lower_Dual => 0.0, Upper_Dual => 4.0);
    end Regressions;
 
    procedure Run_Parsed (Name : String; D : JV);

@@ -17,7 +17,7 @@ Every loop of the reference kernels is proved. They are in
 | `squaredNormsAndDot`, the three sums in one pass | Its results are those of `squaredNorm(x)`, `squaredNorm(y)` and `dot(y, z)`, to the bit, for `x` of any length and `y` and `z` of any one length. |
 | `axpby`, `scale` | Bounds and termination only. |
 
-For all of them, also: no index out of bounds, and termination. That is 319 verification
+For all of them, also: no index out of bounds, and termination. That is 317 verification
 conditions, all proved, in about two minutes.
 
 "To the bit" is Stainless's `equiv`, `Double.compare(a, b) == 0`: it tells +0 from -0 and takes

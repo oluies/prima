@@ -90,11 +90,14 @@ private[prima] object KernelLoops:
       //@ boxAt(lower, upper, n, i)
       // Clamping written as two comparisons rather than min/max so that an
       // infinite bound passes the candidate through untouched even when the
-      // candidate is itself infinite.
-      val clamped =
-        if step < lower(i) then lower(i)
-        else if step > upper(i) then upper(i)
-        else step
+      // candidate is itself infinite. Both bounds are read before either
+      // comparison: read inside a branch, they keep the JIT from replacing the
+      // branches with selects, and a step that hits its bounds irregularly
+      // then pays for a misprediction at each.
+      val lo      = lower(i)
+      val hi      = upper(i)
+      val capped  = if step > hi then hi else step
+      val clamped = if step < lo then lo else capped
       //@ inBoxFrame(out, lower, upper, i, i, clamped)
       out(i) = clamped
       i += 1

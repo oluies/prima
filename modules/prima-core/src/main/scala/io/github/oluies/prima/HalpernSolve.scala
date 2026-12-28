@@ -58,7 +58,7 @@ private[prima] final class HalpernSolve(
   // The method converges for any constant step under `1 / ||K||`. The estimate comes from below,
   // and far nearer than the 0.2% this leaves.
   private val stepSize =
-    val norm = SpectralNorm.estimate(sp.constraintMatrix)
+    val norm = sp.constraintMatrix.spectralNorm
     if norm > 0.0 then StepFraction / norm else 1.0
 
   // cuPDLPx divides the cost and the right-hand sides, bounds included, by these norms and starts
@@ -167,10 +167,14 @@ private[prima] final class HalpernSolve(
           k.axpby(1.0, yT, -1.0, y0, dy)
           k.axpby(1.0, kxT, -1.0, kx0, kdx)
           k.axpby(1.0, ktYT, -1.0, ktY0, ktDy)
-          val drift = evaluate(dx, dy, kdx, ktDy)
-          classify() match
-            case Some(status) => ends(status, drift)
-            case None         =>
+          evaluate(dx, dy, kdx, ktDy)
+          // Those products are differences of rounded ones. Once the solve has stalled they are
+          // nothing but rounding, and on a problem with a solution can be zero where the drift's own
+          // are not, which reads as a proof that it has none. So they only say when to look: what
+          // decides is the products of the drift itself.
+          classify().flatMap(_ => confirmed()) match
+            case Some((status, drift)) => ends(status, drift)
+            case None                  =>
               val stop =
                 if last then Some(SolveStatus.IterationLimit)
                 else if cancelled() then Some(SolveStatus.Interrupted)
@@ -178,6 +182,14 @@ private[prima] final class HalpernSolve(
                 else None
               // The point again, which the drift has replaced in the host's copy.
               stop.flatMap(ends(_, evaluate(xT, yT, kxT, ktYT)))
+
+  /** The verdict on the direction in the host's copy, and its evaluation, with its products computed
+    * from it in the problem's own units and in double precision.
+    */
+  private def confirmed(): Option[(SolveStatus, KktError)] =
+    problem.constraintMatrix.multiplyInto(hostX, hostKx)
+    problem.constraintMatrix.transpose.multiplyInto(hostY, hostKtY)
+    classify().map(_ -> Kkt.evaluate(problem, hostX, hostY, hostKx, hostKtY))
 
   /** Begin a period at `T(z)`, with the primal weight set by how far each block came in the last.
     *

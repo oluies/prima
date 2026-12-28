@@ -265,6 +265,12 @@ final class SparseMatrix private (
     */
   lazy val spectralNormBound: Double = math.sqrt(norm1 * normInf)
 
+  /** The spectral norm itself, estimated from below; see [[SpectralNorm]]. Kept because
+    * branch-and-bound solves every node over one scaled matrix. Only [[PdhgMethod.Halpern]] reads
+    * it, so the default method does not pay for it.
+    */
+  private[prima] lazy val spectralNorm: Double = SpectralNorm.estimate(this)
+
   def toDense: Array[Array[Double]] =
     val out = Array.ofDim[Double](rows, cols)
     var r   = 0

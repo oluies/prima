@@ -96,6 +96,19 @@ and one of TIMES demo12, which has 4,485, 1.8 times. More threads added little. 
 operations and need cores to themselves: with several solves running at once this was up to twice
 as slow as the default, so there, run each solve on one thread.
 
+A newer form of the method, restarted Halpern PDHG, can be chosen instead. It is in Scala only, and
+not in 0.4.1: it comes with the next release.
+
+```scala
+Pdhg.solve(problem, PdhgParams(method = PdhgMethod.Halpern))
+```
+
+On 15 variants of five real models it took 1.8 times fewer iterations at a tolerance of 1e-4 and 2.4
+times fewer at 1e-6, over those both methods solved. On one thread demo12 was 3.5 times as fast at
+1e-4, and scigrid-de 1.4 times at 1e-4 and 2.2 times at 1e-6. It is not always faster: one variant
+took a third more iterations. It works with `ParallelKernels` too, again to the same last bit, and
+its answers are as accurate as the tolerance asks but not bit for bit those of the default.
+
 **Scala.js** needs **Scala.js 1.23.0 or later**, which the artifacts are built with; an older
 linker fails with missing classes. Name the platform artifact: `%%%` in sbt where the Scala.js
 plugin provides it, the explicit suffix where it does not, and `::` before the version in
@@ -295,7 +308,7 @@ reaches, and every other implementation is tested against those files.
 | | Where | Covers | Against the fixtures | Published |
 | --- | --- | --- | --- | --- |
 | Scala 3 | `modules/` | everything | writes them | Maven Central, JVM and Scala.js |
-| Rust | `rust/prima-core` | everything | bit for bit, same iterations and restarts | crates.io |
+| Rust | `rust/prima-core` | everything but the Halpern method | bit for bit, same iterations and restarts | crates.io |
 | Python | `rust/prima-py` | bindings over Rust | Scala's exact bits | PyPI |
 | JavaScript | `rust/prima-wasm` | Rust as WebAssembly | Scala's exact bits | npm |
 | C++17 | `cpp/` | LP core and MPS reader | bit for bit | no |

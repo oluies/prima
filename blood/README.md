@@ -33,8 +33,8 @@ arguments.
 ## What makes the bits match
 
 - Blood rounds each `+`, `-`, `*` and `/` on its own, in debug and release builds. It fuses a
-  multiply and an add only where `std.f64.fma` asks for it. That was measured, on 0.0.23; its
-  documentation does not promise it.
+  multiply and an add only where `std.f64.fma` asks for it. That was measured, on 0.0.23. Blood's
+  language guide has [said so](https://github.com/anomalyco/blood/issues/7972) since after 0.0.25.
 - `reproducible.blood` has fdlibm's `pow`, as every other port does, because Blood's own is a
   different algorithm.
 - Each sum in `kernels.blood` adds the same terms in the same order as Rust's, which is why it is

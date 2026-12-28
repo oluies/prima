@@ -41,8 +41,9 @@ import scala.annotation.nowarn
   * demo12. With four such solves running at once, four threads each took up to twice as
   * long as [[ScalaKernels]].
   *
-  * On scigrid-de, a real model of 60,552 columns, and with nothing else running, two threads
-  * were 1.6x as fast, four 2.4x and six 2.4x, for 1.2, 1.5 and 2.1 times the processor time.
+  * On scigrid-de, a real model of 60,552 columns, on the same machine with less else running,
+  * two threads were 1.6x as fast, four 2.4x and six 2.4x, for 1.2, 1.5 and 2.1 times the
+  * processor time.
   *
   * A worker with nothing to do for [[ParallelKernels.SpinNanos]] goes to sleep, so a
   * backend that is open but idle costs nothing but its threads.

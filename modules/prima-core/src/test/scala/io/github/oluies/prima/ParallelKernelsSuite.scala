@@ -120,9 +120,10 @@ class ParallelKernelsSuite extends KernelContractSuite("scala-parallel"):
 
   test("a solve ends at the same point after the same iterations") {
     withThreads(3) { k =>
-      for i <- LpFixtures.conclusive do
-        val expected = Pdhg.solve(i.problem)
-        val actual   = Pdhg.solveWith(i.problem, PdhgParams.default, k)
+      for i <- LpFixtures.conclusive; method <- PdhgMethod.values do
+        val params   = PdhgParams(method = method)
+        val expected = Pdhg.solve(i.problem, params)
+        val actual   = Pdhg.solveWith(i.problem, params, k)
         assertEquals(actual.status, expected.status, i.name)
         assertEquals(actual.iterations, expected.iterations, i.name)
         assertEquals(bits(Unsafe.raw(actual.primal)), bits(Unsafe.raw(expected.primal)), i.name)

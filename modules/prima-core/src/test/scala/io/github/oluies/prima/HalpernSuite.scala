@@ -97,33 +97,6 @@ class HalpernSuite extends munit.FunSuite:
     }
   }
 
-  /** A problem with a solution, whose variables have no upper bound and whose solution and
-    * multipliers are of many sizes. Without the bounds a direction has to earn a certificate, and
-    * with the sizes a small change of one entry is lost in the rounding of a product.
-    */
-  private def solvable(seed: Int): LpProblem =
-    val r           = scala.util.Random(seed)
-    val n           = 3 + r.nextInt(8)
-    val m           = 2 + r.nextInt(5)
-    val equalities  = r.nextInt(m + 1)
-    def size()      = 1.0 + 9.0 * r.nextDouble()
-    val x           = Array.fill(n)(if r.nextBoolean() then size() else 0.0)
-    val y           = Array.tabulate(m)(i => if i < equalities then r.nextGaussian() * size() else if r.nextBoolean() then size() else 0.0)
-    val rows        = Array.fill(m)((0 until n).filter(_ => r.nextDouble() < 0.5).map(_ -> r.nextGaussian()))
-    val b           = LpProblem.builder(n)
-    // Costs and right-hand sides that make `x` and `y` optimal.
-    (0 until n).foreach { j =>
-      val priced = (0 until m).map(i => y(i) * rows(i).collect { case (`j`, a) => a }.sum).sum
-      b.bounds(j, 0.0, Double.PositiveInfinity)
-      b.objectiveCoefficient(j, priced + (if x(j) > 0.0 then 0.0 else size()))
-    }
-    (0 until m).filter(rows(_).nonEmpty).foreach { i =>
-      val value = rows(i).map((j, a) => a * x(j)).sum
-      if i < equalities then b.equalityConstraint(rows(i), value)
-      else b.greaterThan(rows(i), value - (if y(i) > 0.0 then 0.0 else size()))
-    }
-    b.build()._1
-
   test("a solve that can only stall is never called infeasible or unbounded") {
     // Nothing meets these tolerances, so the solve goes on after rounding has stopped it. The way
     // since the last restart is then rounding too, and must not pass for a certificate.
@@ -132,7 +105,7 @@ class HalpernSuite extends munit.FunSuite:
       seed   <- 1 to 200
       single <- Seq(true, false)
     do
-      val s = Pdhg.solveWith(solvable(seed), never, if single then Float32Kernels() else ScalaKernels())
+      val s = Pdhg.solveWith(LpFixtures.solvable(seed, 1.0, shifted = false), never, if single then Float32Kernels() else ScalaKernels())
       assert(
         s.status == SolveStatus.IterationLimit || s.status == SolveStatus.Optimal,
         s"seed $seed, single $single: ${s.status} after ${s.iterations}",

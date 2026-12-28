@@ -4,9 +4,29 @@
 //! certificate at all. Violations are scaled per row or per column before they are summed:
 //! dividing a total by one matrix norm afterwards would let a large coefficient elsewhere hide
 //! a genuine residual.
+//!
+//! A direction also has to gain enough for its violation to be small against: see [`weighed`].
 
 use crate::problem::LpProblem;
 use crate::reproducible::hypot;
+
+const GAIN_OVER_SHORTFALL: f64 = 100.0;
+const GAIN_OVER_ROUNDING: f64 = 1e-13;
+/// Far above any tolerance in use.
+const REFUSED: f64 = 0.1;
+
+/// `shortfall`, or at least [`REFUSED`] if the direction gains too little. A gain `g` with
+/// shortfall `s` only proves that a solution is larger than about `g / s`, and a gain that
+/// rounding left of larger terms proves nothing. `gain` is per unit of the direction and `scale`
+/// the largest datum it is made of. Scala's `Certificates` has the reasoning.
+fn weighed(shortfall: f64, gain: f64, scale: f64) -> f64 {
+    if shortfall >= REFUSED || gain > scale * (GAIN_OVER_ROUNDING + GAIN_OVER_SHORTFALL * shortfall)
+    {
+        shortfall
+    } else {
+        REFUSED
+    }
+}
 
 /// How far `y` is from proving the primal problem infeasible: a dual ray with `q . y > 0`
 /// whose reduced costs the bounds absorb and that stays in the dual cone.
@@ -42,8 +62,12 @@ pub fn primal_infeasibility_with(
         }
     };
     let mut value = 0.0;
+    let mut scale = 0.0f64;
     for i in 0..m {
         value += problem.rhs[i] * y[i];
+        if y[i] != 0.0 {
+            scale = scale.max(problem.rhs[i].abs());
+        }
     }
     // A non-finite norm passes through as infinite rather than dividing a residual to zero; an
     // empty column has nothing to scale.
@@ -67,6 +91,9 @@ pub fn primal_infeasibility_with(
                 residual_sq += s * s;
             } else {
                 value += l * reduced;
+                if l != 0.0 {
+                    scale = scale.max(l.abs() * column_norms[i]);
+                }
             }
         } else if reduced < 0.0 {
             let u = problem.upper[i];
@@ -75,6 +102,9 @@ pub fn primal_infeasibility_with(
                 residual_sq += s * s;
             } else {
                 value += u * reduced;
+                if u != 0.0 {
+                    scale = scale.max(u.abs() * column_norms[i]);
+                }
             }
         }
     }
@@ -88,7 +118,7 @@ pub fn primal_infeasibility_with(
         return None;
     }
     let r = hypot(residual_sq.sqrt() / norm, cone_sq.sqrt() / norm);
-    r.is_finite().then_some(r)
+    r.is_finite().then(|| weighed(r, value / norm, scale))
 }
 
 /// How far `d` is from proving the problem unbounded: a primal ray with `c . d < 0` that keeps
@@ -117,8 +147,12 @@ pub fn dual_infeasibility_with(
     }
     let norm = norm_sq.sqrt();
     let mut value = 0.0;
+    let mut scale = 0.0f64;
     for i in 0..n {
         value += problem.objective[i] * d[i];
+        if d[i] != 0.0 {
+            scale = scale.max(problem.objective[i].abs());
+        }
     }
     if !(value < 0.0) || !value.is_finite() {
         return None;
@@ -162,7 +196,7 @@ pub fn dual_infeasibility_with(
         }
     }
     let r = hypot(row_sq.sqrt() / norm, bound_sq.sqrt() / norm);
-    r.is_finite().then_some(r)
+    r.is_finite().then(|| weighed(r, -value / norm, scale))
 }
 
 /// Primal infeasibility first, then unboundedness, each against `tolerance`.

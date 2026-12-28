@@ -196,6 +196,27 @@ object LpFixtures:
     )
     Instance("presolve-hides-infeasibility", problem, None, None, SolveStatus.PrimalInfeasible)
 
+  /** Problems with an optimum that a direction gaining no more than it falls short by used to
+    * decide: this one was called infeasible after 64 iterations.
+    */
+  val gainlessInfeasibility: Instance =
+    val b = LpProblem.builder(3)
+    Seq(-13.5, -88.5, 35961.3).zipWithIndex.foreach((c, j) => b.objectiveCoefficient(j, c))
+    Seq(0.0, 5.7, 110.0).zipWithIndex.foreach((l, j) => b.bounds(j, l, inf))
+    b.equalityConstraint(Seq(1 -> 2.3, 2 -> 0.78), 98.91)
+    b.greaterThan(Seq(0 -> -0.75, 2 -> -0.2), -119.5)
+    Instance("gainless-infeasibility", b.build()._1, Some(3953483.55), None, SolveStatus.Optimal)
+
+  /** As [[gainlessInfeasibility]], and called unbounded. */
+  val gainlessUnboundedness: Instance =
+    val b = LpProblem.builder(5)
+    Seq(561542.8, 0.0, 1803637.558, -270483.9, 0.792).zipWithIndex.foreach((c, j) => b.objectiveCoefficient(j, c))
+    Seq(0.0, 7800000.0, 0.0, 0.0, 0.0).zipWithIndex.foreach((l, j) => b.bounds(j, l, inf))
+    b.equalityConstraint(Seq(0 -> 0.13, 2 -> -1.0, 3 -> -1.5), 0.0)
+    b.equalityConstraint(Seq(2 -> 0.074, 3 -> -1.7, 4 -> -0.024), -0.0528)
+    b.equalityConstraint(Seq(0 -> -1.0, 2 -> 0.53, 3 -> 0.5), 0.0)
+    Instance("gainless-unboundedness", b.build()._1, Some(1.7424), None, SolveStatus.Optimal)
+
   /** oluies/prima#27 again: noaidi's `store-bank` network at a hundredfold load (86 rows,
     * 49 columns, 24 equalities), infeasible as HiGHS also finds. Unlike
     * [[presolveHidesInfeasibility]] its presolved form is slower, not stuck: the average
@@ -319,5 +340,37 @@ object LpFixtures:
       builder.greaterThan(row, valueAt(row) - rng.nextDouble() * 5.0)
 
     builder.build()._1
+
+  /** A problem with a solution, whose variables have no upper bound and whose solution, multipliers
+    * and, if `shifted`, lower bounds are of sizes up to `10^spread`. Without the bounds above, a
+    * direction has to earn a certificate; with the sizes, a small change of one entry is lost in
+    * the rounding of a product.
+    */
+  def solvable(seed: Int, spread: Double, shifted: Boolean): LpProblem =
+    val rng        = new Random(seed)
+    val n          = 3 + rng.nextInt(8)
+    val m          = 2 + rng.nextInt(5)
+    val equalities = rng.nextInt(m + 1)
+    def size()     = math.pow(10.0, rng.nextDouble() * spread)
+    val x          = Array.fill(n)(if rng.nextBoolean() then size() else 0.0)
+    val y = Array.tabulate(m)(i =>
+      if i < equalities then rng.nextGaussian() * size() else if rng.nextBoolean() then size() else 0.0,
+    )
+    val low = if shifted then x.clone() else new Array[Double](n)
+    if shifted then (0 until n).foreach(j => if rng.nextBoolean() then x(j) += size())
+    val rows = Array.fill(m)((0 until n).filter(_ => rng.nextDouble() < 0.5).map(_ -> rng.nextGaussian()))
+    // Costs and right-hand sides that make `x` and `y` optimal.
+    val b = LpProblem.builder(n)
+    (0 until n).foreach { j =>
+      val priced = (0 until m).map(i => y(i) * rows(i).collect { case (`j`, a) => a }.sum).sum
+      b.bounds(j, low(j), inf)
+      b.objectiveCoefficient(j, priced + (if x(j) > low(j) then 0.0 else size()))
+    }
+    (0 until m).filter(rows(_).nonEmpty).foreach { i =>
+      val value = rows(i).map((j, a) => a * x(j)).sum
+      if i < equalities then b.equalityConstraint(rows(i), value)
+      else b.greaterThan(rows(i), value - (if y(i) > 0.0 then 0.0 else size()))
+    }
+    b.build()._1
 
 end LpFixtures

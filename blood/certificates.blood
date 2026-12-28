@@ -14,13 +14,27 @@ fn relative(v: f64, norm: f64) -> f64 {
     if !norm.is_finite() { std.f64.INFINITY } else if norm > 0.0 { v / norm } else { 0.0 }
 }
 
+/// `shortfall`, or at least 0.1, far above any tolerance in use, if the direction gains too
+/// little. A gain `g` with shortfall `s` only proves that a solution is larger than about `g / s`,
+/// and a gain that rounding left of larger terms proves nothing. `gain` is per unit of the
+/// direction and `scale` the largest datum it is made of.
+fn weighed(shortfall: f64, gain: f64, scale: f64) -> f64 {
+    if shortfall >= 0.1 || gain > scale * (0.0000000000001 + 100.0 * shortfall) { shortfall } else { 0.1 }
+}
+
+fn larger(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+
 /// How far `y` is from proving that no point satisfies the rows and bounds.
 pub fn Problem.primal_infeasibility(p: Problem, y: [f64], aty: [f64], column_norms: [f64]) -> Option<f64> {
     let norm_sq = squares(y)
     if !(norm_sq > 0.0) || !norm_sq.is_finite() { return .None }
     let norm = norm_sq.sqrt()
     let value: f64 = 0.0
-    for i in 0..p.num_constraints() { value = value + p.rhs[i] * y[i] }
+    let scale: f64 = 0.0
+    for i in 0..p.num_constraints() {
+        value = value + p.rhs[i] * y[i]
+        if y[i] != 0.0 { scale = larger(scale, p.rhs[i].abs()) }
+    }
     let residual_sq: f64 = 0.0
     for i in 0..p.num_variables() {
         let reduced = -aty[i]
@@ -31,6 +45,7 @@ pub fn Problem.primal_infeasibility(p: Problem, y: [f64], aty: [f64], column_nor
                 residual_sq = residual_sq + s * s
             } else {
                 value = value + bound * reduced
+                if bound != 0.0 { scale = larger(scale, bound.abs() * column_norms[i]) }
             }
         }
     }
@@ -41,7 +56,7 @@ pub fn Problem.primal_infeasibility(p: Problem, y: [f64], aty: [f64], column_nor
     // Negated, so that NaN is refused too.
     if !(value > 0.0) || !value.is_finite() { return .None }
     let r = prima.reproducible.hypot(residual_sq.sqrt() / norm, cone_sq.sqrt() / norm)
-    if r.is_finite() { .Some(r) } else { .None }
+    if r.is_finite() { .Some(weighed(r, value / norm, scale)) } else { .None }
 }
 
 /// How far `d` is from being a direction the objective falls along without end.
@@ -50,7 +65,11 @@ pub fn Problem.dual_infeasibility(p: Problem, d: [f64], kd: [f64], row_norms: [f
     if !(norm_sq > 0.0) || !norm_sq.is_finite() { return .None }
     let norm = norm_sq.sqrt()
     let value: f64 = 0.0
-    for i in 0..p.num_variables() { value = value + p.objective[i] * d[i] }
+    let scale: f64 = 0.0
+    for i in 0..p.num_variables() {
+        value = value + p.objective[i] * d[i]
+        if d[i] != 0.0 { scale = larger(scale, p.objective[i].abs()) }
+    }
     if !(value < 0.0) || !value.is_finite() { return .None }
     let row_sq: f64 = 0.0
     for i in 0..p.num_constraints() {
@@ -68,5 +87,5 @@ pub fn Problem.dual_infeasibility(p: Problem, d: [f64], kd: [f64], row_norms: [f
         }
     }
     let r = prima.reproducible.hypot(row_sq.sqrt() / norm, bound_sq.sqrt() / norm)
-    if r.is_finite() { .Some(r) } else { .None }
+    if r.is_finite() { .Some(weighed(r, -value / norm, scale)) } else { .None }
 }

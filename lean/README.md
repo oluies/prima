@@ -58,7 +58,10 @@ Where Prima divides by a zero column or row norm it uses `0`, which is also what
 is, and the numerator is zero there anyway (`residual_eq_zero_of_colNorm_eq_zero`,
 `Kx_eq_zero_of_rowNorm_eq_zero`). `primalInfeasibility` and `dualInfeasibility` return `None`
 for a zero vector or a non-positive (non-negative) value; the theorems take `y ≠ 0` and the sign
-of the value as hypotheses instead.
+of the value as hypotheses instead. They also report at least 0.1 where the value is too small
+for the shortfall to count, or no more than rounding: the exclusion radius below would be about
+the size of the data, and so prove little. That is stricter than the theorems, which hold for any
+positive value, and the checker does not test it.
 
 ## What is proved
 
@@ -230,15 +233,15 @@ After the fixtures' reports the checker prints two lines a caller can put floors
 second only when every fixture passes:
 
 ```
-solves checked: 83 (72 optimal, 8 Farkas, 3 ray); skipped: 1
+solves checked: 89 (78 optimal, 8 Farkas, 3 ray); skipped: 1
   skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
-all 28 fixtures pass (binary64 data)
+all 30 fixtures pass (binary64 data)
 ```
 
 A solve counts as checked when its checks were made, whether or not they passed; a solve that
 was skipped, or could not be read, does not. The number of fixtures alone does not show how
 much was checked: a fixture whose solves were all skipped would still be a fixture. On the
-current fixtures the 84 solves (28 fixtures, three each) are 72 `Optimal`, 8 `PrimalInfeasible`,
+current fixtures the 90 solves (30 fixtures, three each) are 78 `Optimal`, 8 `PrimalInfeasible`,
 3 `DualInfeasible` and one `IterationLimit`, `float32` on `presolve-slows-infeasibility`, which
 at single precision does not reach a certificate in its 20,000 iterations.
 
@@ -249,12 +252,12 @@ a certificate for the original.
 
 ### What it finds
 
-On the current fixtures, all 28 pass by default. Two things are reported rather than failed,
+On the current fixtures, all 30 pass by default. Two things are reported rather than failed,
 and `--strict` fails on them:
 
 - **Primal points outside their box.** On the eight `random-feasible-*` instances the exported
   primal leaves its box by up to 2.3e-14 (2-norm) for `scala`, 1.6e-14 for `mixed` and 8.3e-6
-  for `float32`. PDHG projects onto the box in the scaled space; mapping back multiplies by the
+  for `float32`, and on `gainless-infeasibility` by 1.1e-7 for `float32`. PDHG projects onto the box in the scaled space; mapping back multiplies by the
   column scale and rounds, so a component at a bound can land a rounding error outside it. Each
   violation is within the primal tolerance of its solve. `Kkt.evaluate` does not measure it, and
   `optimal_of_kkt` needs it to be zero.

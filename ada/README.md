@@ -283,16 +283,17 @@ It skips the fixtures' `float32` and `mixed` sections, as single-precision kerne
 precision are not ported. The last run:
 
 ```text
-regressions: 48 of 48
-fixtures: 28
-  CONSISTENT: 28 of 28
-  PDHG_PATH: 28 of 28
-  PDHG_ANSWER: 24 of 24
-  KKT_SECTION: 24 of 24
-  PRESOLVE_SECTION: 28 of 28
-  RESTORED_SECTION: 27 of 27
-  SOLVED_SECTION: 27 of 27
-  KKT fields bit for bit: 96 of 96
+regressions: 53 of 53
+fixtures: 30
+  CONSISTENT: 30 of 30
+  PDHG_PATH: 30 of 30
+  PDHG_ANSWER: 26 of 26
+  CERTIFICATE: 4 of 4
+  KKT_SECTION: 26 of 26
+  PRESOLVE_SECTION: 30 of 30
+  RESTORED_SECTION: 29 of 29
+  SOLVED_SECTION: 29 of 29
+  KKT fields bit for bit: 104 of 104
   presolve solves that fell back to the original: 1
   skipped: float32 and mixed (single-precision kernels and mixed precision are not ported)
 PASSED

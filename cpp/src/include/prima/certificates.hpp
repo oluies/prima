@@ -6,7 +6,8 @@
 // Each returns a dimensionless violation, or nothing when the direction cannot be a
 // certificate at all. Violations are scaled per row or per column before they are summed:
 // dividing a total by one matrix norm afterwards would let a large coefficient elsewhere hide
-// a genuine residual.
+// a genuine residual. A direction whose value is too small for its violation to count, or no more
+// than rounding, is given a violation of at least 0.1, which no tolerance in use accepts.
 //
 // Each has a ...With form that takes the matrix's column or row norms from the caller. The
 // norms depend on the matrix alone, and a solve tests for a certificate twice at every

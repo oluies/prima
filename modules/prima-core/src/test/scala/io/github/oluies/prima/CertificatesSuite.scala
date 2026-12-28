@@ -526,3 +526,55 @@ class CertificatesSuite extends munit.FunSuite:
       "an unbounded problem was not reported unbounded",
     )
   }
+
+  test("a value no larger than the shortfall proves nothing") {
+    // x0 <= 1 and x0 + e x1 >= 1 + q with x1 >= 0: feasible at x1 = q / e. The direction (1, 1)
+    // has the value q, small beside the right-hand sides, and falls short by e / sqrt(2): x1's
+    // column has norm 1, by the third row.
+    def shortfall(q: Double): Double =
+      val b = LpProblem.builder(2)
+      b.bounds(0, ninf, inf)
+      b.bounds(1, 0.0, inf)
+      b.greaterThan(Seq(0 -> -1.0), -1.0)
+      b.greaterThan(Seq(0 -> 1.0, 1 -> 1e-10), 1.0 + q)
+      b.greaterThan(Seq(1 -> 1.0), 0.0)
+      Certificates.primalInfeasibility(b.build()._1, Array(1.0, 1.0, 0.0)).get
+    assertEqualsDouble(shortfall(1e-7), 1e-10 / math.sqrt(2.0), 1e-16)
+    assertEqualsDouble(shortfall(1e-9), 0.1, 0.0)
+  }
+
+  test("a value that rounding left proves nothing") {
+    // 0.1 + 0.2 - 0.3 is 5.6e-17 and not zero: the cost does not change along (1, 1, 1).
+    val b = LpProblem.builder(3)
+    (0 until 3).foreach(j => b.bounds(j, ninf, inf))
+    Seq(0.1, 0.2, -0.3).zipWithIndex.foreach((c, j) => b.objectiveCoefficient(j, -c))
+    val unbounded = Certificates.dualInfeasibility(b.build()._1, Array(1.0, 1.0, 1.0))
+    assert(unbounded.exists(_ >= 0.1), s"$unbounded")
+  }
+
+  test("an unrelated large datum does not hide a proof") {
+    // `contradiction` beside a variable with a large cost and a row with a large right-hand side.
+    val b = LpProblem.builder(2)
+    b.bounds(0, ninf, inf)
+    b.bounds(1, 0.0, inf)
+    b.objectiveCoefficient(1, 1e20)
+    b.greaterThan(Seq(0 -> 1.0), 1.0)
+    b.lessThan(Seq(0 -> 1.0), 0.0)
+    b.greaterThan(Seq(1 -> 1.0), -1e20)
+    assertEquals(Certificates.primalInfeasibility(b.build()._1, Array(1.0, 1.0, 0.0)), Some(0.0))
+  }
+
+  test("random problems with a solution are never called infeasible or unbounded") {
+    for
+      method  <- PdhgMethod.values
+      spread  <- Seq(1.0, 4.0, 7.0)
+      shifted <- Seq(false, true)
+      seed    <- 1 to 300
+    do
+      val params = PdhgParams(maxIterations = 2_000, evaluationFrequency = 7, method = method)
+      val s      = Pdhg.solve(LpFixtures.solvable(seed, spread, shifted), params)
+      assert(
+        s.status != SolveStatus.PrimalInfeasible && s.status != SolveStatus.DualInfeasible,
+        s"$method, spread $spread, shifted $shifted, seed $seed: ${s.status} after ${s.iterations}",
+      )
+  }

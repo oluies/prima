@@ -22,9 +22,27 @@ package body Prima.Certificates with SPARK_Mode => On is
       end loop;
    end Squared_Norm;
 
-   --  hypot (sqrt (A) / Norm, sqrt (B) / Norm), the violation both certificates report.
-   function Combine (A, B : Real; Norm : Real) return Violation
+   Gain_Over_Shortfall : constant := 100.0;
+   Gain_Over_Rounding  : constant := 1.0E-13;
+   --  Far above any tolerance in use.
+   Refused             : constant := 0.1;
+
+   --  Shortfall, or at least Refused if the direction gains too little. A gain g with shortfall
+   --  s only proves that a solution is larger than about g / s, and a gain that rounding left of
+   --  larger terms proves nothing. Gain is per unit of the direction and Scale the largest datum
+   --  it is made of. Scala's Certificates has the reasoning.
+   function Weighed (Shortfall : Real; Gain, Scale : Long_Float) return Real is
+     (if Shortfall >= Refused
+        or else Gain > Scale * (Gain_Over_Rounding + Gain_Over_Shortfall * Shortfall)
+      then Shortfall
+      else Refused)
+     with Pre => Shortfall >= 0.0 and then Scale in 0.0 .. 2.0 ** 1001;
+
+   --  hypot (sqrt (A) / Norm, sqrt (B) / Norm), the violation both certificates report, weighed
+   --  against the value Gain, which is made of data no larger than Scale.
+   function Combine (A, B : Real; Norm : Real; Gain : Real; Scale : Long_Float) return Violation
      with Pre => A >= 0.0 and then B >= 0.0 and then Norm >= Tiny
+       and then Scale in 0.0 .. 2.0 ** 1001
    is
       SA : constant Long_Float := Reproducible.Sqrt (A);
       SB : constant Long_Float := Reproducible.Sqrt (B);
@@ -45,7 +63,7 @@ package body Prima.Certificates with SPARK_Mode => On is
             if R > Big then
                return No_Violation;
             end if;
-            return (Exists => True, Value => R);
+            return (Exists => True, Value => Weighed (R, Quotient (Gain, Norm), Scale));
          end;
       end;
    end Combine;
@@ -74,6 +92,7 @@ package body Prima.Certificates with SPARK_Mode => On is
       Value, Residual_Sq, Cone_Sq : Real := 0.0;
       Ok : Boolean;
       Column_Norm : Real_Array (1 .. N);
+      Scale : Long_Float := 0.0;
    begin
       Squared_Norm (Y, Norm_Sq, Ok);
       if not Ok or else Norm_Sq <= 0.0 then
@@ -86,11 +105,16 @@ package body Prima.Certificates with SPARK_Mode => On is
             return No_Violation;
          end if;
          for I in 1 .. M loop
+            pragma Loop_Invariant (Scale in 0.0 .. 2.0 ** 1001);
             Add (Value, P.Rhs (I) * Y (I), Ok);
+            if Y (I) /= 0.0 then
+               Scale := Long_Float'Max (Scale, abs P.Rhs (I));
+            end if;
          end loop;
          Column_Norms (P.A, Column_Norm, Ok);
          for I in 1 .. N loop
             pragma Loop_Invariant (Residual_Sq >= 0.0);
+            pragma Loop_Invariant (Scale in 0.0 .. 2.0 ** 1001);
             declare
                Reduced : constant Real := -Aty (I);
                S : Real;
@@ -101,6 +125,10 @@ package body Prima.Certificates with SPARK_Mode => On is
                      Add (Residual_Sq, Square (S), Ok);
                   else
                      Add (Value, P.Lower (I).V * Reduced, Ok);
+                     if P.Lower (I).V /= 0.0 then
+                        Scale := Long_Float'Max
+                          (Scale, abs Product (P.Lower (I).V, Column_Norm (I)));
+                     end if;
                   end if;
                elsif Reduced < 0.0 then
                   if P.Upper (I).Kind = Pos_Inf then
@@ -108,6 +136,10 @@ package body Prima.Certificates with SPARK_Mode => On is
                      Add (Residual_Sq, Square (S), Ok);
                   else
                      Add (Value, P.Upper (I).V * Reduced, Ok);
+                     if P.Upper (I).V /= 0.0 then
+                        Scale := Long_Float'Max
+                          (Scale, abs Product (P.Upper (I).V, Column_Norm (I)));
+                     end if;
                   end if;
                end if;
             end;
@@ -121,7 +153,7 @@ package body Prima.Certificates with SPARK_Mode => On is
          if not Ok or else not (Value > 0.0) then
             return No_Violation;
          end if;
-         return Combine (Residual_Sq, Cone_Sq, Norm);
+         return Combine (Residual_Sq, Cone_Sq, Norm, Value, Scale);
       end;
    end Primal_Infeasibility;
 
@@ -132,6 +164,7 @@ package body Prima.Certificates with SPARK_Mode => On is
       Value, Row_Sq, Bound_Sq : Real := 0.0;
       Ok : Boolean;
       Row_Norm : Real_Array (1 .. M);
+      Scale : Long_Float := 0.0;
    begin
       Squared_Norm (D, Norm_Sq, Ok);
       if not Ok or else Norm_Sq <= 0.0 then
@@ -144,7 +177,11 @@ package body Prima.Certificates with SPARK_Mode => On is
             return No_Violation;
          end if;
          for I in 1 .. N loop
+            pragma Loop_Invariant (Scale in 0.0 .. 2.0 ** 1001);
             Add (Value, P.Objective (I) * D (I), Ok);
+            if D (I) /= 0.0 then
+               Scale := Long_Float'Max (Scale, abs P.Objective (I));
+            end if;
          end loop;
          if not Ok or else not (Value < 0.0) then
             return No_Violation;
@@ -180,7 +217,7 @@ package body Prima.Certificates with SPARK_Mode => On is
          if not Ok then
             return No_Violation;
          end if;
-         return Combine (Row_Sq, Bound_Sq, Norm);
+         return Combine (Row_Sq, Bound_Sq, Norm, -Value, Scale);
       end;
    end Dual_Infeasibility;
 

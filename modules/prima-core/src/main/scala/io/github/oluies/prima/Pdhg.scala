@@ -26,6 +26,9 @@ import io.github.oluies.prima.kernels.{Kernels, ScalaKernels}
   *     whichever of the current or averaged iterate is closer to optimal. This
   *     is what lifts the method from sublinear to linear convergence.
   *
+  * [[PdhgMethod.Halpern]] is another way to accelerate it, which a caller can ask
+  * for; see [[HalpernSolve]].
+  *
   * All numerics go through a [[Kernels]] instance, so the same loop runs on the
   * CPU reference and on an accelerator without change.
   */
@@ -65,7 +68,9 @@ object Pdhg:
         */
       scaling: Option[ScalingPlan] = None,
   ): LpSolution =
-    new Solve(problem, params, kernels, cancelled, warmStart, scaling).run()
+    params.method match
+      case PdhgMethod.Average => new Solve(problem, params, kernels, cancelled, warmStart, scaling).run()
+      case PdhgMethod.Halpern => new HalpernSolve(problem, params, kernels, cancelled, warmStart, scaling).run()
 
   /** A point to start from, in the caller's own coordinates, plus the adaptive
     * state that got there.
@@ -81,6 +86,9 @@ object Pdhg:
     * that mismatch than a cold solve spends converging. Both are expressed in
     * the equilibrated space, which is identical across passes over the same
     * problem, so they transfer.
+    *
+    * [[PdhgMethod.Halpern]] has a constant step and reads neither: with the old
+    * weight it took more iterations on the real models tried, not fewer.
     */
   final case class WarmStart(
       primal: IArray[Double],
@@ -136,36 +144,11 @@ object Pdhg:
   private final class Solve(
       problem: LpProblem,
       params: PdhgParams,
-      k: Kernels,
+      kernels: Kernels,
       cancelled: () => Boolean,
       warmStart: Option[WarmStart],
       plan: Option[ScalingPlan],
-  ):
-
-    private val n   = problem.numVariables
-    private val m   = problem.numConstraints
-    private val nEq = problem.numEqualities
-
-    // The supplied plan, or one derived here. Identical either way: a plan is
-    // the matrix-only half of what `Scaling.apply` computes, and applying it
-    // runs the same arithmetic over the cost, the right-hand side and the box.
-    private val scaled   = plan.fold(Scaling(problem, params.scaling))(_.applyTo(problem))
-    private val sp       = scaled.problem
-    private val rowScale = scaled.rowScale
-    private val colScale = scaled.colScale
-
-    // Termination is judged on the original problem, so its data norms are the
-    // ones the relative tolerances are measured against.
-    private val rhsNorm       = Kkt.norm2(problem.rhsRaw)
-    private val objectiveNorm = Kkt.norm2(problem.objectiveRaw)
-
-    private val matrix          = k.uploadMatrix(sp.constraintMatrix)
-    private val matrixTranspose = k.uploadMatrix(sp.constraintMatrix.transpose)
-
-    private val cost  = k.upload(sp.objectiveRaw)
-    private val rhs   = k.upload(sp.rhsRaw)
-    private val lower = k.upload(sp.lowerRaw)
-    private val upper = k.upload(sp.upperRaw)
+  ) extends PdhgSolve(problem, params, kernels, warmStart, plan):
 
     // Iterates and their matrix products.
     private var x     = k.allocate(n)
@@ -202,12 +185,6 @@ object Pdhg:
     private val zeroN = k.allocate(n)
     private val zeroM = k.allocate(m)
 
-    // Host mirrors, in original (unscaled) coordinates.
-    private val hostX   = new Array[Double](n)
-    private val hostY   = new Array[Double](m)
-    private val hostKx  = new Array[Double](m)
-    private val hostKtY = new Array[Double](n)
-
     // Where `squaredNormsAndDot` leaves its three sums each iteration.
     private val stepSums = new Array[Double](3)
 
@@ -221,15 +198,13 @@ object Pdhg:
     private var errorAtRestart = Double.PositiveInfinity
     private var lastCandidate  = Double.PositiveInfinity
 
-    private val startNanos = System.nanoTime()
-
     def run(): LpSolution =
       initialise()
 
       // The starting point is a legitimate answer for a trivially feasible
       // problem, so it is tested before any work is done.
       val initial = evaluate(x, y, kx, ktY)
-      if converged(initial) then finish(SolveStatus.Optimal, initial)
+      if converged(initial) then finish(SolveStatus.Optimal, initial, 0, 0, stepSize, primalWeight)
       else
         errorAtRestart = initial.weighted(primalWeight)
 
@@ -263,7 +238,7 @@ object Pdhg:
             outcome = Some((SolveStatus.IterationLimit, evaluate(x, y, kx, ktY)))
 
         val (status, error) = outcome.get
-        finish(status, error)
+        finish(status, error, iteration, restarts, stepSize, primalWeight)
 
     // -- setup ---------------------------------------------------------------
 
@@ -294,46 +269,8 @@ object Pdhg:
         .flatMap(_.primalWeight)
         .getOrElse(if cNorm > 0.0 && qNorm > 0.0 then cNorm / qNorm else 1.0)
 
-      // Without a warm start, x begins at zero projected into the box — zero
-      // itself need not satisfy the bounds — and y at zero, which is always in
-      // the cone. A warm start is given in the caller's coordinates and has to
-      // be scaled in, then projected, since a point from a different precision
-      // or a parent subproblem is not guaranteed to be feasible here.
-      val startPrimal = warmStart match
-        case Some(ws) =>
-          require(
-            ws.primal.length == n,
-            s"warm start has ${ws.primal.length} primal entries, expected $n",
-          )
-          require(ws.primal.forall(_.isFinite), "warm start primal vector is not finite")
-          // `scalePrimal` allocates its own output and never writes to its
-          // argument, so passing the read-only view directly is correct.
-          scaled.scalePrimal(Unsafe.raw(ws.primal))
-        case None => new Array[Double](n)
-
-      var i = 0
-      while i < n do
-        val l = sp.lowerRaw(i)
-        val u = sp.upperRaw(i)
-        val v = startPrimal(i)
-        startPrimal(i) = if v < l then l else if v > u then u else v
-        i += 1
-      k.copy(k.upload(startPrimal), x)
-
-      warmStart.foreach { ws =>
-        require(ws.dual.length == m, s"warm start has ${ws.dual.length} dual entries, expected $m")
-        require(ws.dual.forall(_.isFinite), "warm start dual vector is not finite")
-        val startDual = new Array[Double](m)
-        var r         = 0
-        while r < m do
-          val v = Unsafe.raw(ws.dual)(r) / rowScale(r)
-          // Equality multipliers are free; inequality multipliers must be in
-          // the cone, and a warm start may not respect that.
-          startDual(r) = if r >= nEq && v < 0.0 then 0.0 else v
-          r += 1
-        k.copy(k.upload(startDual), y)
-      }
-
+      k.copy(k.upload(startPrimal()), x)
+      k.copy(k.upload(startDual()), y)
       k.spmv(matrix, x, kx)
       k.spmv(matrixTranspose, y, ktY)
       k.copy(x, xRestart)
@@ -477,42 +414,6 @@ object Pdhg:
       k.scale(inv, sumKtY, avgKtY)
       evaluate(avgX, avgY, avgKx, avgKtY)
 
-    /** Evaluate a scaled iterate against the '''original''' problem.
-      *
-      * Tolerances have to mean something in the user's units, not in the
-      * equilibrated ones, so everything is mapped back first. That costs no
-      * sparse products: because the scaling is diagonal, the original matrix
-      * products are the scaled ones divided elementwise by the same diagonals.
-      */
-    private def evaluate(xv: k.Vec, yv: k.Vec, kxv: k.Vec, ktYv: k.Vec): KktError =
-      k.download(xv, hostX)
-      k.download(yv, hostY)
-      k.download(kxv, hostKx)
-      k.download(ktYv, hostKtY)
-      unscaleInPlace()
-      Kkt.evaluate(problem, hostX, hostY, hostKx, hostKtY)
-
-    private def unscaleInPlace(): Unit =
-      var i = 0
-      while i < n do
-        hostX(i) *= colScale(i)
-        hostKtY(i) /= colScale(i)
-        i += 1
-      var r = 0
-      while r < m do
-        hostY(r) *= rowScale(r)
-        hostKx(r) /= rowScale(r)
-        r += 1
-
-    /** Certificates are tested on the host mirror, which [[evaluate]] has just
-      * filled with the unscaled iterate and its matrix products.
-      */
-    private def classify(): Option[SolveStatus] =
-      Certificates.classify(problem, hostX, hostY, params.infeasibilityTolerance, hostKx, hostKtY)
-
-    private def converged(error: KktError): Boolean =
-      Kkt.convergence(error, rhsNorm, objectiveNorm, params.epsAbs, params.epsRel).converged
-
     private def shouldRestart(candidate: Double): Boolean =
       val sufficient = candidate <= params.restartSufficientReduction * errorAtRestart
       val necessary =
@@ -567,36 +468,6 @@ object Pdhg:
       lastRestartIt = iteration
       errorAtRestart = evaluate(x, y, kx, ktY).weighted(primalWeight)
       lastCandidate = Double.PositiveInfinity
-
-    private def timedOut: Boolean = params.timeLimitMillis.exists(elapsedMillis >= _)
-
-    private def elapsedMillis: Long = (System.nanoTime() - startNanos) / 1000000L
-
-    // -- result --------------------------------------------------------------
-
-    private def finish(status: SolveStatus, error: KktError): LpSolution =
-      // `hostX`/`hostY` already hold the unscaled iterate this status refers to,
-      // because every terminal path runs through `evaluate` last.
-      val reduced = new Array[Double](n)
-      var i       = 0
-      while i < n do
-        reduced(i) = problem.objectiveRaw(i) - hostKtY(i)
-        i += 1
-
-      LpSolution(
-        status = status,
-        primal = Unsafe.wrap(hostX.clone()),
-        dual = Unsafe.wrap(hostY.clone()),
-        reducedCosts = Unsafe.wrap(reduced),
-        objectiveValue = error.primalObjective,
-        dualObjectiveValue = error.dualObjective,
-        iterations = iteration,
-        restarts = restarts,
-        solveTimeMillis = elapsedMillis,
-        kkt = error,
-        finalStepSize = stepSize,
-        finalPrimalWeight = primalWeight,
-      )
 
   end Solve
 

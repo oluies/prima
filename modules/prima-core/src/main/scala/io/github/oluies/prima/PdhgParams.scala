@@ -1,5 +1,21 @@
 package io.github.oluies.prima
 
+/** How the iterates of PDHG are accelerated. */
+enum PdhgMethod:
+  /** An adaptive step, and restarts at the current iterate or the average, whichever is better: the
+    * method of PDLP. The default, and the one every implementation of Prima has.
+    */
+  case Average
+
+  /** A constant step reflected and drawn back to the last restart point, which needs no average.
+    *
+    * On real models it took about half the iterations of [[Average]], and an iteration costs no
+    * more; on some it takes longer. Newer and less tried, and in Scala only. It follows its own
+    * restart and weight rules: of the restart parameters it reads `restartArtificialFraction`, and it
+    * does not read `primalWeightSmoothing`.
+    */
+  case Halpern
+
 /** Tuning for the restarted PDHG method.
   *
   * Defaults follow PDLP. The restart and step-size constants in particular are
@@ -51,6 +67,11 @@ final case class PdhgParams(
       * history.
       */
     primalWeightSmoothing: Double = 0.5,
+
+    /** Which form of the method to run. Presolve, branch-and-bound and the modelling layer pass it
+      * on.
+      */
+    method: PdhgMethod = PdhgMethod.Average,
 ):
   require(epsAbs >= 0.0, s"epsAbs must be non-negative, got $epsAbs")
   require(epsRel >= 0.0, s"epsRel must be non-negative, got $epsRel")

@@ -10,9 +10,9 @@ from prima_lp import linprog
 
 # Dispatch 120 MW from coal (30/MWh, up to 100 MW) and gas (60/MWh, up to 50 MW).
 res = linprog(c=[30, 60], A_eq=[[1, 1]], b_eq=[120], bounds=[(0, 100), (0, 50)])
-res.status            # 'Optimal'
-res.x                 # array([100., 20.])
-res.eqlin_marginals   # array([60.]): the price the load sets, gas being the marginal unit
+res.status  # 'Optimal'
+res.x  # array([100., 20.])
+res.eqlin_marginals  # array([60.]): the price the load sets, gas being the marginal unit
 ```
 
 `linprog` takes its arguments the way `scipy.optimize.linprog` does: dense or `scipy.sparse`
@@ -23,7 +23,7 @@ is the derivative of the optimal objective with respect to its right-hand side.
 ```python
 # max 5a + 4b subject to 6a + 4b <= 24, a + 2b <= 6, with a and b whole numbers
 res = linprog(c=[-5, -4], A_ub=[[6, 4], [1, 2]], b_ub=[24, 6], bounds=(0, 10), integrality=1)
-res.x, res.fun, res.nodes   # (array([4., 0.]), -20.0, 5)
+res.x, res.fun, res.nodes  # (array([4., 0.]), -20.0, 5)
 ```
 
 `method="highs"` hands the same problem to [HiGHS](https://highs.dev), which SciPy includes, and
@@ -45,7 +45,7 @@ import pypsa
 from prima_lp.linopy import optimize
 
 n = pypsa.Network("my-network")
-optimize(n)                    # in place of n.optimize(solver_name="highs")
+optimize(n)  # in place of n.optimize(solver_name="highs")
 n.buses_t.marginal_price
 ```
 
@@ -79,6 +79,8 @@ converge.
 - Bad input (wrong shapes, NaN or infinite coefficients, an empty box) raises `ValueError`.
 - `presolve=True` (the default) removes fixed columns, empty rows and columns and singleton
   rows, and maps the duals back onto the original rows.
+- `method="halpern"` solves by restarted Halpern PDHG, a newer form of the method that needs
+  fewer iterations on most large models and more on some.
 - `time_limit` is in seconds and applies to the whole MILP search, each relaxation included.
 
 ## Installing

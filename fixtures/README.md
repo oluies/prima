@@ -17,9 +17,10 @@ Beside the problem:
   pair. Another implementation's KKT evaluation of the same vectors has to reproduce it.
 - `presolve`: what presolve reduced the problem to, and the restored solve of that;
 - `float32`: PDHG on the single-precision kernels, at 1e-5 and 20,000 iterations;
+- `halpern` and `halpern_float32`: as `scala` and `float32`, by the restarted Halpern method;
 - `mixed`: the mixed-precision solve, with each pass's iterations and the final answer.
 
-A solve of the problem itself (`scala`, `float32`, `mixed`) that ends `PrimalInfeasible` or
+A solve of the problem itself (`scala`, `float32`, `halpern`, `halpern_float32`, `mixed`) that ends `PrimalInfeasible` or
 `DualInfeasible` also carries `certificate`: the vector the status was declared on, the dual
 for primal infeasibility and the primal for unboundedness. `lean/` re-checks each in exact
 rational arithmetic. Presolve's `restored` and `solved` carry none: their status was settled on

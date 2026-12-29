@@ -44,7 +44,12 @@ export function linprog(problem, options = {}) {
     presolve = true,
     maxNodes = 100_000,
     gap = 1e-6,
+    method = "prima",
   } = options;
+  if (method !== "prima" && method !== "halpern") {
+    throw new RangeError(`method must be "prima" or "halpern", got ${JSON.stringify(method)}`);
+  }
+  const halpern = method === "halpern";
   const { cost, eq, ub, rhsEq, rhsUb, lower, upper, integers } = parse(problem);
 
   // Equalities first, then the `<=` rows negated into `>=`.
@@ -62,7 +67,9 @@ export function linprog(problem, options = {}) {
   ];
 
   if (integers.length > 0) {
-    const r = solveMilp(...args, Uint32Array.from(integers), tol, tol, maxIterations, timeLimit, maxNodes, gap, gap);
+    const r = solveMilp(
+      ...args, Uint32Array.from(integers), tol, tol, maxIterations, timeLimit, maxNodes, gap, gap, halpern,
+    );
     return {
       status: r.status,
       success: r.status === "Optimal",
@@ -78,7 +85,7 @@ export function linprog(problem, options = {}) {
     };
   }
 
-  const r = solveLp(...args, tol, tol, maxIterations, timeLimit, presolve);
+  const r = solveLp(...args, tol, tol, maxIterations, timeLimit, presolve, halpern);
   if (r.x === undefined) {
     // Presolve settled it: no point and no multiplier to report.
     return {

@@ -25,6 +25,7 @@ def solve_lp(
     max_iterations: int,
     time_limit: float | None,
     presolve: bool,
+    halpern: bool = False,
 ) -> dict[str, Any]: ...
 def solve_milp(
     objective: _F,
@@ -45,4 +46,5 @@ def solve_milp(
     max_nodes: int,
     gap_abs: float,
     gap_rel: float,
+    halpern: bool = False,
 ) -> dict[str, Any]: ...

@@ -5,7 +5,7 @@
 //! dividing a total by one matrix norm afterwards would let a large coefficient elsewhere hide
 //! a genuine residual.
 //!
-//! A direction also has to gain enough for its violation to be small against: see [`weighed`].
+//! A direction also has to gain enough for its violation to be small against: see `weighed`.
 
 use crate::problem::LpProblem;
 use crate::reproducible::hypot;

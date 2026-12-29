@@ -38,7 +38,7 @@ Status = Literal[
     "NoSolutionFound",
 ]
 
-Method = Literal["prima", "highs"]
+Method = Literal["prima", "halpern", "highs"]
 
 _EMPTY = np.empty(0)
 
@@ -280,14 +280,17 @@ def linprog(
     round-off. ``time_limit`` is in seconds. ``gap`` is the MILP's absolute and relative
     optimality gap. ``presolve`` applies to LPs.
 
+    ``method="halpern"`` solves with Prima by restarted Halpern PDHG, a newer form of its method
+    that needs fewer iterations on most large models and more on some.
+
     ``method="highs"`` solves with HiGHS, which SciPy includes, and returns the same ``Result``.
     HiGHS is a simplex solver: far faster than Prima on small and medium problems, and it ends
     at a vertex. ``presolve`` then applies to MILPs too, and for a MILP ``gap`` is the relative
     gap alone and ``tol`` and ``max_iterations`` have no effect. A coefficient other than zero of
     1e-12 or less is refused, since HiGHS would drop it.
     """
-    if method not in ("prima", "highs"):
-        raise ValueError(f"method must be 'prima' or 'highs', got {method!r}")
+    if method not in ("prima", "halpern", "highs"):
+        raise ValueError(f"method must be 'prima', 'halpern' or 'highs', got {method!r}")
     cost = np.asarray(c, dtype=np.float64).ravel()
     n = cost.size
     a_eq, a_ub = _matrix(A_eq, n, "A_eq"), _matrix(A_ub, n, "A_ub")
@@ -362,6 +365,7 @@ def linprog(
             max_nodes=max_nodes,
             gap_abs=gap,
             gap_rel=gap,
+            halpern=method == "halpern",
         )
         return Result(
             status=r["status"],
@@ -383,6 +387,7 @@ def linprog(
         max_iterations=max_iterations,
         time_limit=time_limit,
         presolve=presolve,
+        halpern=method == "halpern",
     )
     if "x" not in r:
         # Presolve settled it: there is no point and no multiplier to report.

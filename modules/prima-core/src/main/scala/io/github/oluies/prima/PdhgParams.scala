@@ -10,7 +10,7 @@ enum PdhgMethod:
   /** A constant step reflected and drawn back to the last restart point, which needs no average.
     *
     * On real models it took about half the iterations of [[Average]], and an iteration costs no
-    * more; on some it takes longer. Newer and less tried, and in Scala only. It follows its own
+    * more; on some it takes longer. Newer and less tried, and in Scala and Rust only. It follows its own
     * restart and weight rules: of the restart parameters it reads `restartArtificialFraction`, and it
     * does not read `primalWeightSmoothing`.
     */

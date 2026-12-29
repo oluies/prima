@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use prima_lp::milp::{self, BnbParams, MilpSolution};
-use prima_lp::{LpProblem, LpSolution, PdhgParams, presolve};
+use prima_lp::{LpProblem, LpSolution, PdhgMethod, PdhgParams, presolve};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -59,7 +59,13 @@ fn lp_params(
     eps_rel: f64,
     max_iterations: usize,
     time_limit: Option<f64>,
+    halpern: bool,
 ) -> PyResult<PdhgParams> {
+    let method = if halpern {
+        PdhgMethod::Halpern
+    } else {
+        PdhgMethod::Average
+    };
     let time_limit_millis = match time_limit {
         None => None,
         Some(t) if t >= 0.0 && t.is_finite() => Some((t * 1000.0).ceil() as u64),
@@ -74,6 +80,7 @@ fn lp_params(
         eps_rel,
         max_iterations,
         time_limit_millis,
+        method,
         ..PdhgParams::default()
     };
     params.check().map_err(PyValueError::new_err)?;
@@ -100,7 +107,8 @@ fn lp_result<'py>(py: Python<'py>, s: LpSolution) -> PyResult<Bound<'py, PyDict>
 /// `KeyboardInterrupt`; the interpreter is released while it runs.
 #[pyfunction]
 #[pyo3(signature = (objective, offset, indptr, indices, data, rhs, num_equalities, lower, upper,
-                    *, eps_abs, eps_rel, max_iterations, time_limit, presolve))]
+                    *, eps_abs, eps_rel, max_iterations, time_limit, presolve,
+                    halpern = false))]
 #[allow(clippy::too_many_arguments)]
 fn solve_lp<'py>(
     py: Python<'py>,
@@ -118,6 +126,7 @@ fn solve_lp<'py>(
     max_iterations: usize,
     time_limit: Option<f64>,
     presolve: bool,
+    halpern: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = problem(
         objective,
@@ -130,7 +139,7 @@ fn solve_lp<'py>(
         lower,
         upper,
     )?;
-    let params = lp_params(eps_abs, eps_rel, max_iterations, time_limit)?;
+    let params = lp_params(eps_abs, eps_rel, max_iterations, time_limit, halpern)?;
     // A signal handler that raised is kept and re-raised once the solve has stopped.
     let interrupt: Mutex<Option<PyErr>> = Mutex::new(None);
     let outcome = py.detach(|| {
@@ -185,7 +194,7 @@ fn milp_result<'py>(py: Python<'py>, s: MilpSolution) -> PyResult<Bound<'py, PyD
 #[pyfunction]
 #[pyo3(signature = (objective, offset, indptr, indices, data, rhs, num_equalities, lower, upper,
                     integers, *, eps_abs, eps_rel, max_iterations, time_limit, max_nodes,
-                    gap_abs, gap_rel))]
+                    gap_abs, gap_rel, halpern = false))]
 #[allow(clippy::too_many_arguments)]
 fn solve_milp<'py>(
     py: Python<'py>,
@@ -206,6 +215,7 @@ fn solve_milp<'py>(
     max_nodes: usize,
     gap_abs: f64,
     gap_rel: f64,
+    halpern: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let p = problem(
         objective,
@@ -224,9 +234,9 @@ fn solve_milp<'py>(
             "integer column {j} is outside [0, {n})"
         )));
     }
-    let lp = lp_params(eps_abs, eps_rel, max_iterations, None)?;
+    let lp = lp_params(eps_abs, eps_rel, max_iterations, None, halpern)?;
     let params = BnbParams {
-        time_limit_millis: lp_params(eps_abs, eps_rel, max_iterations, time_limit)?
+        time_limit_millis: lp_params(eps_abs, eps_rel, max_iterations, time_limit, halpern)?
             .time_limit_millis,
         lp,
         max_nodes,

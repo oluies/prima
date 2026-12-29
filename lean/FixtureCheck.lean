@@ -24,7 +24,8 @@ The fixture is not trusted to be well formed. Every array is checked against the
 
 * an array has the wrong length, `row_ptr` is not a monotone sequence from 0 to the number of
   entries, or a column index is out of range;
-* one of the three solves (`scala`, `float32`, `mixed.solution`) is missing;
+* one of the five solves (`scala`, `float32`, `halpern`, `halpern_float32`, `mixed.solution`) is
+  missing;
 * a status is not one this checker knows what to do with (see `checkSolve`);
 * the `scala` status differs from `expected.status`, where the fixture has an `expected`.
 
@@ -450,6 +451,10 @@ def solveTable : Array Solve :=
       checkedTol := fun _ => e 8, holdsExpected := true },
     { name := "float32", path := ["float32"], eps := e 5, declaredTol := e 8,
       checkedTol := fun strict => if strict then e 8 else e 5, holdsExpected := false },
+    { name := "halpern", path := ["halpern"], eps := e 9, declaredTol := e 8,
+      checkedTol := fun _ => e 8, holdsExpected := true },
+    { name := "halpern_float32", path := ["halpern_float32"], eps := e 5, declaredTol := e 8,
+      checkedTol := fun strict => if strict then e 8 else e 5, holdsExpected := false },
     { name := "mixed.solution", path := ["mixed", "solution"], eps := e 9, declaredTol := e 8,
       checkedTol := fun _ => e 8, holdsExpected := false }]
 
@@ -463,7 +468,7 @@ inductive SolveResult where
 
 /-- One solve of a fixture.
 
-Every fixture must hold all three solves, so a missing one is an error. What is done with a
+Every fixture must hold all five solves, so a missing one is an error. What is done with a
 solve goes by its status, and the list is closed:
 
 * `Optimal`, `PrimalInfeasible`, `DualInfeasible`: checked. The last two must carry a

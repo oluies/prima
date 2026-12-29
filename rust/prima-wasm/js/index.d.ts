@@ -35,6 +35,10 @@ export interface Options {
   maxNodes?: number;
   /** The MILP's absolute and relative optimality gap. Default 1e-6. */
   gap?: number;
+  /** `"halpern"` is restarted Halpern PDHG, a newer form of Prima's method that needs fewer
+   * iterations on most large models and more on some. Default `"prima"`. `prima-lp/highs` does
+   * not read it. */
+  method?: "prima" | "halpern";
 }
 
 export type Status =
@@ -81,7 +85,7 @@ export function solveLp(
   objective: Float64Array, offset: number, indptr: Uint32Array, indices: Uint32Array,
   data: Float64Array, rhs: Float64Array, numEqualities: number, lower: Float64Array,
   upper: Float64Array, epsAbs: number, epsRel: number, maxIterations: number,
-  timeLimit: number | undefined, presolve: boolean,
+  timeLimit: number | undefined, presolve: boolean, halpern?: boolean,
 ): Record<string, unknown>;
 
 /** The canonical-form branch-and-bound. */
@@ -90,5 +94,5 @@ export function solveMilp(
   data: Float64Array, rhs: Float64Array, numEqualities: number, lower: Float64Array,
   upper: Float64Array, integers: Uint32Array, epsAbs: number, epsRel: number,
   maxIterations: number, timeLimit: number | undefined, maxNodes: number, gapAbs: number,
-  gapRel: number,
+  gapRel: number, halpern?: boolean,
 ): Record<string, unknown>;

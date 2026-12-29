@@ -13,7 +13,7 @@
 
 use js_sys::{Float64Array, Object, Reflect};
 use prima_lp::milp::{self, BnbParams};
-use prima_lp::{LpProblem, LpSolution, PdhgParams, presolve};
+use prima_lp::{LpProblem, LpSolution, PdhgMethod, PdhgParams, presolve};
 use wasm_bindgen::prelude::*;
 
 fn widen(a: &[u32]) -> Vec<usize> {
@@ -50,7 +50,13 @@ fn lp_params(
     eps_rel: f64,
     max_iterations: u32,
     time_limit: Option<f64>,
+    halpern: Option<bool>,
 ) -> Result<PdhgParams, String> {
+    let method = if halpern == Some(true) {
+        PdhgMethod::Halpern
+    } else {
+        PdhgMethod::Average
+    };
     let time_limit_millis = match time_limit {
         None => None,
         Some(t) if t >= 0.0 && t.is_finite() => Some((t * 1000.0).ceil() as u64),
@@ -61,6 +67,7 @@ fn lp_params(
         eps_rel,
         max_iterations: max_iterations as usize,
         time_limit_millis,
+        method,
         ..PdhgParams::default()
     };
     params.check()?;
@@ -113,6 +120,7 @@ pub fn solve_lp(
     max_iterations: u32,
     time_limit: Option<f64>,
     presolve: bool,
+    halpern: Option<bool>,
 ) -> Result<Object, JsError> {
     let p = problem(
         objective,
@@ -126,8 +134,8 @@ pub fn solve_lp(
         upper,
     )
     .map_err(|e| JsError::new(&e))?;
-    let params =
-        lp_params(eps_abs, eps_rel, max_iterations, time_limit).map_err(|e| JsError::new(&e))?;
+    let params = lp_params(eps_abs, eps_rel, max_iterations, time_limit, halpern)
+        .map_err(|e| JsError::new(&e))?;
     if !presolve {
         return Ok(lp_result(&prima_lp::solve(&p, &params)));
     }
@@ -161,6 +169,7 @@ pub fn solve_milp(
     max_nodes: u32,
     gap_abs: f64,
     gap_rel: f64,
+    halpern: Option<bool>,
 ) -> Result<Object, JsError> {
     let p = problem(
         objective,
@@ -181,8 +190,8 @@ pub fn solve_milp(
             "integer column {j} is outside [0, {n})"
         )));
     }
-    let with_limit =
-        lp_params(eps_abs, eps_rel, max_iterations, time_limit).map_err(|e| JsError::new(&e))?;
+    let with_limit = lp_params(eps_abs, eps_rel, max_iterations, time_limit, halpern)
+        .map_err(|e| JsError::new(&e))?;
     let params = BnbParams {
         time_limit_millis: with_limit.time_limit_millis,
         lp: PdhgParams {

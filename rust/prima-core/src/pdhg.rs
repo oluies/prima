@@ -10,6 +10,7 @@
 use crate::clock::Instant;
 
 use crate::certificates;
+use crate::halpern::HalpernSolve;
 use crate::kernels::{F64Kernels, Kernels};
 use crate::kkt::{self, KktError};
 use crate::problem::LpProblem;
@@ -56,6 +57,24 @@ impl SolveStatus {
     }
 }
 
+/// How the iterates of PDHG are accelerated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PdhgMethod {
+    /// An adaptive step, and restarts at the current iterate or the average, whichever is better:
+    /// the method of PDLP.
+    #[default]
+    Average,
+    /// A constant step reflected and drawn back to the last restart point, which needs no
+    /// average.
+    ///
+    /// On real models it took about half the iterations of [`Average`](Self::Average), and an
+    /// iteration costs no more; on some it takes longer. Newer and less tried. It follows its own
+    /// restart and weight rules: of the restart parameters it reads
+    /// `restart_artificial_fraction`, and it does not read `primal_weight_smoothing`. Of a
+    /// [`WarmStart`] it reads the point, and neither the step size nor the weight.
+    Halpern,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdhgParams {
     pub eps_abs: f64,
@@ -69,6 +88,9 @@ pub struct PdhgParams {
     pub restart_necessary_reduction: f64,
     pub restart_artificial_fraction: f64,
     pub primal_weight_smoothing: f64,
+    /// Which form of the method to run. Presolve, mixed precision, branch-and-bound and the
+    /// modelling layer pass it on.
+    pub method: PdhgMethod,
 }
 
 impl Default for PdhgParams {
@@ -85,6 +107,7 @@ impl Default for PdhgParams {
             restart_necessary_reduction: 0.8,
             restart_artificial_fraction: 0.36,
             primal_weight_smoothing: 0.5,
+            method: PdhgMethod::Average,
         }
     }
 }
@@ -219,7 +242,10 @@ pub fn solve_on(
 ) -> LpSolution {
     params.validate();
     let scaled = scaling::scale(problem, &params.scaling);
-    Solve::new(problem, params, kernels, scaled, warm_start, cancelled).run()
+    run(
+        Base::new(problem, params, kernels, scaled, cancelled),
+        warm_start,
+    )
 }
 
 /// As [`solve_with`], with the equilibration derived beforehand from the same matrix.
@@ -230,40 +256,263 @@ pub(crate) fn solve_planned(
     warm_start: Option<&WarmStart>,
 ) -> LpSolution {
     params.validate();
-    Solve::new(
-        problem,
-        params,
-        &F64Kernels,
-        plan.apply_to(problem),
+    let scaled = plan.apply_to(problem);
+    run(
+        Base::new(problem, params, &F64Kernels, scaled, &|| false),
         warm_start,
-        &|| false,
     )
-    .run()
+}
+
+fn run(base: Base, warm_start: Option<&WarmStart>) -> LpSolution {
+    match base.params.method {
+        PdhgMethod::Average => Solve::new(base, warm_start).run(),
+        PdhgMethod::Halpern => HalpernSolve::new(base, warm_start).run(),
+    }
 }
 
 /// Accepted steps before the step size is taken regardless of the curvature limit.
 const MAX_STEP_TRIALS: usize = 60;
 
-struct Solve<'a> {
-    problem: &'a LpProblem,
-    params: &'a PdhgParams,
-    cancelled: &'a dyn Fn() -> bool,
+/// What the methods of [`PdhgMethod`] have in common, as Scala's `PdhgSolve`: the equilibrated
+/// problem on the backend, where to start, and the evaluation of an iterate against the problem
+/// as it was given.
+pub(crate) struct Base<'a> {
+    pub(crate) problem: &'a LpProblem,
+    pub(crate) params: &'a PdhgParams,
+    pub(crate) cancelled: &'a dyn Fn() -> bool,
     /// The backend, and the problem's data as it holds them: the scaled matrix and its
     /// transpose, the cost, right-hand side and box. Host-side work -- the step-size rule,
     /// the KKT evaluation, unscaling -- reads `scaled` in full precision.
-    k: &'a dyn Kernels,
-    matrix: SparseMatrix,
-    matrix_t: SparseMatrix,
-    cost: Vec<f64>,
-    rhs: Vec<f64>,
-    lower: Vec<f64>,
-    upper: Vec<f64>,
-    scaled: ScaledProblem,
+    pub(crate) k: &'a dyn Kernels,
+    pub(crate) matrix: SparseMatrix,
+    pub(crate) matrix_t: SparseMatrix,
+    pub(crate) cost: Vec<f64>,
+    pub(crate) rhs: Vec<f64>,
+    pub(crate) lower: Vec<f64>,
+    pub(crate) upper: Vec<f64>,
+    pub(crate) scaled: ScaledProblem,
     rhs_norm: f64,
     objective_norm: f64,
-    n: usize,
-    m: usize,
-    n_eq: usize,
+    pub(crate) n: usize,
+    pub(crate) m: usize,
+    pub(crate) n_eq: usize,
+
+    // The iterate last evaluated, in original coordinates.
+    host_x: Vec<f64>,
+    host_y: Vec<f64>,
+    host_kx: Vec<f64>,
+    host_kty: Vec<f64>,
+    /// The original matrix's column and row norms, which the certificate tests scale by: of
+    /// the matrix alone, so computed once here rather than at every checkpoint.
+    column_norms: Vec<f64>,
+    row_norms: Vec<f64>,
+    start: Instant,
+}
+
+impl<'a> Base<'a> {
+    fn new(
+        problem: &'a LpProblem,
+        params: &'a PdhgParams,
+        k: &'a dyn Kernels,
+        scaled: ScaledProblem,
+        cancelled: &'a dyn Fn() -> bool,
+    ) -> Self {
+        let n = problem.num_variables();
+        let m = problem.num_constraints();
+        let sp = &scaled.problem;
+        Base {
+            problem,
+            params,
+            cancelled,
+            k,
+            matrix: k.upload_matrix(&sp.constraint_matrix),
+            matrix_t: k.upload_matrix(&sp.constraint_matrix.transpose()),
+            cost: k.upload(&sp.objective),
+            rhs: k.upload(&sp.rhs),
+            lower: k.upload(&sp.lower),
+            upper: k.upload(&sp.upper),
+            rhs_norm: kkt::norm2(&problem.rhs),
+            objective_norm: kkt::norm2(&problem.objective),
+            n,
+            m,
+            n_eq: problem.num_equalities,
+            host_x: vec![0.0; n],
+            host_y: vec![0.0; m],
+            host_kx: vec![0.0; m],
+            host_kty: vec![0.0; n],
+            column_norms: problem.constraint_matrix.column_norms(),
+            row_norms: problem.constraint_matrix.row_norms(),
+            scaled,
+            start: Instant::now(),
+        }
+    }
+
+    /// Zero projected into the box, or the warm start scaled in and projected.
+    pub(crate) fn start_primal(&self, warm_start: Option<&WarmStart>) -> Vec<f64> {
+        let mut start = match warm_start {
+            Some(ws) => {
+                assert_eq!(
+                    ws.primal.len(),
+                    self.n,
+                    "warm start has {} primal entries, expected {}",
+                    ws.primal.len(),
+                    self.n
+                );
+                assert!(
+                    ws.primal.iter().all(|v| v.is_finite()),
+                    "warm start primal vector is not finite"
+                );
+                self.scaled.scale_primal(&ws.primal)
+            }
+            None => vec![0.0; self.n],
+        };
+        let sp = &self.scaled.problem;
+        for (v, (&l, &u)) in start.iter_mut().zip(sp.lower.iter().zip(&sp.upper)) {
+            *v = if *v < l {
+                l
+            } else if *v > u {
+                u
+            } else {
+                *v
+            };
+        }
+        start
+    }
+
+    /// Zero, or the warm start scaled in and put back in the cone.
+    pub(crate) fn start_dual(&self, warm_start: Option<&WarmStart>) -> Vec<f64> {
+        let Some(ws) = warm_start else {
+            return vec![0.0; self.m];
+        };
+        assert_eq!(
+            ws.dual.len(),
+            self.m,
+            "warm start has {} dual entries, expected {}",
+            ws.dual.len(),
+            self.m
+        );
+        assert!(
+            ws.dual.iter().all(|v| v.is_finite()),
+            "warm start dual vector is not finite"
+        );
+        (0..self.m)
+            .map(|r| {
+                let v = ws.dual[r] / self.scaled.row_scale[r];
+                if r >= self.n_eq && v < 0.0 { 0.0 } else { v }
+            })
+            .collect()
+    }
+
+    /// Copy an iterate and its products to the host buffers in original coordinates and evaluate
+    /// it against the original problem.
+    pub(crate) fn evaluate(&mut self, x: &[f64], y: &[f64], kx: &[f64], kty: &[f64]) -> KktError {
+        for i in 0..self.n {
+            self.host_x[i] = x[i] * self.scaled.col_scale[i];
+            self.host_kty[i] = kty[i] / self.scaled.col_scale[i];
+        }
+        for r in 0..self.m {
+            self.host_y[r] = y[r] * self.scaled.row_scale[r];
+            self.host_kx[r] = kx[r] / self.scaled.row_scale[r];
+        }
+        self.evaluate_host()
+    }
+
+    fn evaluate_host(&self) -> KktError {
+        kkt::evaluate_with(
+            self.problem,
+            &self.host_x,
+            &self.host_y,
+            &self.host_kx,
+            &self.host_kty,
+        )
+    }
+
+    /// Whether what is in the host buffers is a certificate.
+    ///
+    /// Products computed in float32 are off by about 1e-7 of their terms, which can make a
+    /// shortfall look like none. So what passes on them is tested again on products computed
+    /// here in double precision (oluies/prima#90), at a tolerance float32 iterates can meet.
+    pub(crate) fn classify(&self) -> Option<SolveStatus> {
+        let test = |tolerance: f64, kx: Option<&[f64]>, kty: Option<&[f64]>| {
+            certificates::classify_with(
+                self.problem,
+                &self.host_x,
+                &self.host_y,
+                tolerance,
+                kx,
+                kty,
+                &self.column_norms,
+                &self.row_norms,
+            )
+        };
+        let tolerance = self.params.infeasibility_tolerance;
+        let found = test(tolerance, Some(&self.host_kx), Some(&self.host_kty))?;
+        let holds = self.k.supports_float64()
+            || test(tolerance.max(FLOAT32_TOLERANCE), None, None) == Some(found);
+        holds.then_some(found)
+    }
+
+    /// The verdict on the direction in the host buffers, and its evaluation, with its products
+    /// computed from it in the problem's own units and in double precision.
+    pub(crate) fn confirmed(&mut self) -> Option<(SolveStatus, KktError)> {
+        let a = &self.problem.constraint_matrix;
+        a.multiply_into(&self.host_x, &mut self.host_kx);
+        a.transpose()
+            .multiply_into(&self.host_y, &mut self.host_kty);
+        self.classify().map(|status| (status, self.evaluate_host()))
+    }
+
+    pub(crate) fn converged(&self, error: &KktError) -> bool {
+        kkt::convergence(
+            *error,
+            self.rhs_norm,
+            self.objective_norm,
+            self.params.eps_abs,
+            self.params.eps_rel,
+        )
+        .converged()
+    }
+
+    pub(crate) fn timed_out(&self) -> bool {
+        self.params
+            .time_limit_millis
+            .is_some_and(|limit| self.start.elapsed().as_millis() as u64 >= limit)
+    }
+
+    /// The host buffers already hold the iterate this status refers to, in original
+    /// coordinates, because every terminal path evaluates last.
+    pub(crate) fn finish(
+        self,
+        status: SolveStatus,
+        error: KktError,
+        iterations: usize,
+        restarts: usize,
+        final_step_size: f64,
+        final_primal_weight: f64,
+    ) -> LpSolution {
+        let reduced_costs = (0..self.n)
+            .map(|i| self.problem.objective[i] - self.host_kty[i])
+            .collect();
+        LpSolution {
+            status,
+            primal: self.host_x,
+            dual: self.host_y,
+            reduced_costs,
+            objective_value: error.primal_objective,
+            dual_objective_value: error.dual_objective,
+            iterations,
+            restarts,
+            solve_time_millis: self.start.elapsed().as_millis() as u64,
+            kkt: error,
+            final_step_size,
+            final_primal_weight,
+        }
+    }
+}
+
+/// One solve by [`PdhgMethod::Average`].
+struct Solve<'a> {
+    base: Base<'a>,
 
     x: Vec<f64>,
     y: Vec<f64>,
@@ -289,15 +538,6 @@ struct Solve<'a> {
     x_restart: Vec<f64>,
     y_restart: Vec<f64>,
 
-    host_x: Vec<f64>,
-    host_y: Vec<f64>,
-    host_kx: Vec<f64>,
-    host_kty: Vec<f64>,
-    /// The original matrix's column and row norms, which the certificate tests scale by: of
-    /// the matrix alone, so computed once here rather than at every checkpoint.
-    column_norms: Vec<f64>,
-    row_norms: Vec<f64>,
-
     step_size: f64,
     primal_weight: f64,
     weight_sum: f64,
@@ -306,41 +546,13 @@ struct Solve<'a> {
     last_restart_it: usize,
     error_at_restart: f64,
     last_candidate: f64,
-    start: Instant,
 }
 
 impl<'a> Solve<'a> {
-    fn new(
-        problem: &'a LpProblem,
-        params: &'a PdhgParams,
-        k: &'a dyn Kernels,
-        scaled: ScaledProblem,
-        warm_start: Option<&WarmStart>,
-        cancelled: &'a dyn Fn() -> bool,
-    ) -> Self {
-        let n = problem.num_variables();
-        let m = problem.num_constraints();
-        let sp = &scaled.problem;
-        let matrix = k.upload_matrix(&sp.constraint_matrix);
-        let matrix_t = k.upload_matrix(&sp.constraint_matrix.transpose());
-        let (cost, rhs) = (k.upload(&sp.objective), k.upload(&sp.rhs));
-        let (lower, upper) = (k.upload(&sp.lower), k.upload(&sp.upper));
+    fn new(base: Base<'a>, warm_start: Option<&WarmStart>) -> Self {
+        let (n, m) = (base.n, base.m);
         let mut s = Solve {
-            problem,
-            params,
-            cancelled,
-            k,
-            matrix,
-            cost,
-            rhs,
-            lower,
-            upper,
-            rhs_norm: kkt::norm2(&problem.rhs),
-            objective_norm: kkt::norm2(&problem.objective),
-            matrix_t,
-            n,
-            m,
-            n_eq: problem.num_equalities,
+            base,
             x: vec![0.0; n],
             y: vec![0.0; m],
             kx: vec![0.0; m],
@@ -362,13 +574,6 @@ impl<'a> Solve<'a> {
             avg_kty: vec![0.0; n],
             x_restart: vec![0.0; n],
             y_restart: vec![0.0; m],
-            host_x: vec![0.0; n],
-            host_y: vec![0.0; m],
-            host_kx: vec![0.0; m],
-            host_kty: vec![0.0; n],
-            column_norms: problem.constraint_matrix.column_norms(),
-            row_norms: problem.constraint_matrix.row_norms(),
-            scaled,
             step_size: 0.0,
             primal_weight: 1.0,
             weight_sum: 0.0,
@@ -377,20 +582,20 @@ impl<'a> Solve<'a> {
             last_restart_it: 0,
             error_at_restart: f64::INFINITY,
             last_candidate: f64::INFINITY,
-            start: Instant::now(),
         };
         s.initialise(warm_start);
         s
     }
 
-    fn sp(&self) -> &LpProblem {
-        &self.scaled.problem
-    }
-
     fn initialise(&mut self, warm_start: Option<&WarmStart>) {
         // PDHG is stable only while `eta ||K||_2 <= 1`, so the first step comes from an upper
         // bound on the spectral norm; the adaptive rule grows it from there.
-        let bound = self.sp().constraint_matrix.spectral_norm_bound();
+        let bound = self
+            .base
+            .scaled
+            .problem
+            .constraint_matrix
+            .spectral_norm_bound();
         // A hint that is given has to be usable, as in Scala's `Pdhg.initialise`: a zero step never
         // moves the iterates and a zero primal weight divides by zero in `step`.
         if let Some(ws) = warm_start {
@@ -409,8 +614,8 @@ impl<'a> Solve<'a> {
         self.step_size = warm_start
             .and_then(|w| w.step_size)
             .unwrap_or(if bound > 0.0 { 1.0 / bound } else { 1.0 });
-        let c_norm = kkt::norm2(&self.sp().objective);
-        let q_norm = kkt::norm2(&self.sp().rhs);
+        let c_norm = kkt::norm2(&self.base.scaled.problem.objective);
+        let q_norm = kkt::norm2(&self.base.scaled.problem.rhs);
         self.primal_weight =
             warm_start
                 .and_then(|w| w.primal_weight)
@@ -420,58 +625,12 @@ impl<'a> Solve<'a> {
                     1.0
                 });
 
-        // x starts at zero projected into the box, or at the warm start scaled in and
-        // projected; y at zero, or the warm start scaled in and put back in the cone.
-        let mut start_primal = match warm_start {
-            Some(ws) => {
-                assert_eq!(
-                    ws.primal.len(),
-                    self.n,
-                    "warm start has {} primal entries, expected {}",
-                    ws.primal.len(),
-                    self.n
-                );
-                assert!(
-                    ws.primal.iter().all(|v| v.is_finite()),
-                    "warm start primal vector is not finite"
-                );
-                self.scaled.scale_primal(&ws.primal)
-            }
-            None => vec![0.0; self.n],
-        };
-        let sp = &self.scaled.problem;
-        for (v, (&l, &u)) in start_primal.iter_mut().zip(sp.lower.iter().zip(&sp.upper)) {
-            *v = if *v < l {
-                l
-            } else if *v > u {
-                u
-            } else {
-                *v
-            };
-        }
-        self.x = self.k.upload(&start_primal);
-        if let Some(ws) = warm_start {
-            assert_eq!(
-                ws.dual.len(),
-                self.m,
-                "warm start has {} dual entries, expected {}",
-                ws.dual.len(),
-                self.m
-            );
-            assert!(
-                ws.dual.iter().all(|v| v.is_finite()),
-                "warm start dual vector is not finite"
-            );
-            let start_dual: Vec<f64> = (0..self.m)
-                .map(|r| {
-                    let v = ws.dual[r] / self.scaled.row_scale[r];
-                    if r >= self.n_eq && v < 0.0 { 0.0 } else { v }
-                })
-                .collect();
-            self.y = self.k.upload(&start_dual);
-        }
-        self.k.spmv(&self.matrix, &self.x, &mut self.kx);
-        self.k.spmv(&self.matrix_t, &self.y, &mut self.kty);
+        self.x = self.base.k.upload(&self.base.start_primal(warm_start));
+        self.y = self.base.k.upload(&self.base.start_dual(warm_start));
+        self.base.k.spmv(&self.base.matrix, &self.x, &mut self.kx);
+        self.base
+            .k
+            .spmv(&self.base.matrix_t, &self.y, &mut self.kty);
         self.x_restart.copy_from_slice(&self.x);
         self.y_restart.copy_from_slice(&self.y);
         self.reset_averages();
@@ -487,7 +646,7 @@ impl<'a> Solve<'a> {
 
     fn run(mut self) -> LpSolution {
         let initial = self.evaluate_current();
-        if self.converged(&initial) {
+        if self.base.converged(&initial) {
             return self.finish(SolveStatus::Optimal, initial);
         }
         self.error_at_restart = initial.weighted(self.primal_weight);
@@ -498,9 +657,9 @@ impl<'a> Solve<'a> {
             if movement == 0.0 {
                 // A fixed point is a saddle point of the Lagrangian; whether it is optimal is
                 // decided on a freshly computed `Kx`.
-                self.k.spmv(&self.matrix, &self.x, &mut self.kx);
+                self.base.k.spmv(&self.base.matrix, &self.x, &mut self.kx);
                 let error = self.evaluate_current();
-                let status = if self.converged(&error) {
+                let status = if self.base.converged(&error) {
                     SolveStatus::Optimal
                 } else {
                     SolveStatus::NumericalError
@@ -508,18 +667,18 @@ impl<'a> Solve<'a> {
                 outcome = Some((status, error));
             } else if self
                 .iteration
-                .is_multiple_of(self.params.evaluation_frequency)
+                .is_multiple_of(self.base.params.evaluation_frequency)
             {
                 outcome = self.checkpoint();
                 if outcome.is_none() {
-                    if (self.cancelled)() {
+                    if (self.base.cancelled)() {
                         outcome = Some((SolveStatus::Interrupted, self.evaluate_current()));
-                    } else if self.timed_out() {
+                    } else if self.base.timed_out() {
                         outcome = Some((SolveStatus::TimeLimit, self.evaluate_current()));
                     }
                 }
             }
-            if outcome.is_none() && self.iteration >= self.params.max_iterations {
+            if outcome.is_none() && self.iteration >= self.base.params.max_iterations {
                 outcome = Some((SolveStatus::IterationLimit, self.evaluate_current()));
             }
         }
@@ -534,25 +693,25 @@ impl<'a> Solve<'a> {
             trials += 1;
             let tau = self.step_size / self.primal_weight;
             let sigma = self.step_size * self.primal_weight;
-            let k = self.k;
+            let k = self.base.k;
             k.primal_step(
                 &self.x,
                 &self.kty,
-                &self.cost,
-                &self.lower,
-                &self.upper,
+                &self.base.cost,
+                &self.base.lower,
+                &self.base.upper,
                 tau,
                 &mut self.x_next,
             );
             // Extrapolate the primal before the dual sees it.
             k.axpby(2.0, &self.x_next, -1.0, &self.x, &mut self.x_bar);
-            k.spmv(&self.matrix, &self.x_bar, &mut self.kx_bar);
+            k.spmv(&self.base.matrix, &self.x_bar, &mut self.kx_bar);
             k.dual_step(
                 &self.y,
                 &self.kx_bar,
-                &self.rhs,
+                &self.base.rhs,
                 sigma,
-                self.n_eq,
+                self.base.n_eq,
                 &mut self.y_next,
             );
             k.axpby(1.0, &self.x_next, -1.0, &self.x, &mut self.dx);
@@ -585,7 +744,7 @@ impl<'a> Solve<'a> {
                 k.axpby_into(0.5, &self.kx_bar, 0.5, &mut self.kx);
                 self.x.copy_from_slice(&self.x_next);
                 self.y.copy_from_slice(&self.y_next);
-                k.spmv(&self.matrix_t, &self.y, &mut self.kty);
+                k.spmv(&self.base.matrix_t, &self.y, &mut self.kty);
                 self.accumulate(self.step_size);
             }
             if proposed.is_finite() && proposed > 0.0 {
@@ -600,52 +759,27 @@ impl<'a> Solve<'a> {
 
     fn accumulate(&mut self, weight: f64) {
         self.weight_sum += weight;
-        let k = self.k;
+        let k = self.base.k;
         k.axpby_into(weight, &self.x, 1.0, &mut self.sum_x);
         k.axpby_into(weight, &self.y, 1.0, &mut self.sum_y);
         k.axpby_into(weight, &self.kx, 1.0, &mut self.sum_kx);
         k.axpby_into(weight, &self.kty, 1.0, &mut self.sum_kty);
     }
 
-    /// Whether what is in the host buffers is a certificate.
-    ///
-    /// Products computed in float32 are off by about 1e-7 of their terms, which can make a
-    /// shortfall look like none. So what passes on them is tested again on products computed
-    /// here in double precision (oluies/prima#90), at a tolerance float32 iterates can meet.
-    fn classify(&self) -> Option<SolveStatus> {
-        let test = |tolerance: f64, kx: Option<&[f64]>, kty: Option<&[f64]>| {
-            certificates::classify_with(
-                self.problem,
-                &self.host_x,
-                &self.host_y,
-                tolerance,
-                kx,
-                kty,
-                &self.column_norms,
-                &self.row_norms,
-            )
-        };
-        let tolerance = self.params.infeasibility_tolerance;
-        let found = test(tolerance, Some(&self.host_kx), Some(&self.host_kty))?;
-        let holds = self.k.supports_float64()
-            || test(tolerance.max(FLOAT32_TOLERANCE), None, None) == Some(found);
-        holds.then_some(found)
-    }
-
     fn checkpoint(&mut self) -> Option<(SolveStatus, KktError)> {
         // Recompute K x rather than trust the incremental update's accumulated rounding.
-        self.k.spmv(&self.matrix, &self.x, &mut self.kx);
+        self.base.k.spmv(&self.base.matrix, &self.x, &mut self.kx);
         let current = self.evaluate_current();
-        if self.converged(&current) {
+        if self.base.converged(&current) {
             return Some((SolveStatus::Optimal, current));
         }
-        if let Some(status) = self.classify() {
+        if let Some(status) = self.base.classify() {
             return Some((status, current));
         }
         let current_error = current.weighted(self.primal_weight);
         let average = (self.weight_sum > 0.0).then(|| self.evaluate_average());
         if let Some(avg) = average
-            && self.converged(&avg)
+            && self.base.converged(&avg)
         {
             return Some((SolveStatus::Optimal, avg));
         }
@@ -654,7 +788,7 @@ impl<'a> Solve<'a> {
         // settles on it. `evaluate_average` has just left the average in the host buffers, so
         // `classify` reads it and `finish` returns it as the certificate.
         if let Some(avg) = average
-            && let Some(status) = self.classify()
+            && let Some(status) = self.base.classify()
         {
             return Some((status, avg));
         }
@@ -671,56 +805,32 @@ impl<'a> Solve<'a> {
 
     fn evaluate_average(&mut self) -> KktError {
         let inv = 1.0 / self.weight_sum;
-        let k = self.k;
+        let k = self.base.k;
         k.scale(inv, &self.sum_x, &mut self.avg_x);
         k.scale(inv, &self.sum_y, &mut self.avg_y);
         k.scale(inv, &self.sum_kx, &mut self.avg_kx);
         k.scale(inv, &self.sum_kty, &mut self.avg_kty);
-        self.evaluate_vectors(true)
+        self.base
+            .evaluate(&self.avg_x, &self.avg_y, &self.avg_kx, &self.avg_kty)
     }
 
     fn evaluate_current(&mut self) -> KktError {
-        self.evaluate_vectors(false)
+        self.base.evaluate(&self.x, &self.y, &self.kx, &self.kty)
     }
 
-    /// Copy the current (or average) iterate to the host buffers in original coordinates and
-    /// evaluate it against the original problem.
-    fn evaluate_vectors(&mut self, average: bool) -> KktError {
-        let (x, y, kx, kty) = if average {
-            (&self.avg_x, &self.avg_y, &self.avg_kx, &self.avg_kty)
-        } else {
-            (&self.x, &self.y, &self.kx, &self.kty)
-        };
-        for i in 0..self.n {
-            self.host_x[i] = x[i] * self.scaled.col_scale[i];
-            self.host_kty[i] = kty[i] / self.scaled.col_scale[i];
-        }
-        for r in 0..self.m {
-            self.host_y[r] = y[r] * self.scaled.row_scale[r];
-            self.host_kx[r] = kx[r] / self.scaled.row_scale[r];
-        }
-        kkt::evaluate_with(
-            self.problem,
-            &self.host_x,
-            &self.host_y,
-            &self.host_kx,
-            &self.host_kty,
+    fn finish(self, status: SolveStatus, error: KktError) -> LpSolution {
+        self.base.finish(
+            status,
+            error,
+            self.iteration,
+            self.restarts,
+            self.step_size,
+            self.primal_weight,
         )
-    }
-
-    fn converged(&self, error: &KktError) -> bool {
-        kkt::convergence(
-            *error,
-            self.rhs_norm,
-            self.objective_norm,
-            self.params.eps_abs,
-            self.params.eps_rel,
-        )
-        .converged()
     }
 
     fn should_restart(&self, candidate: f64) -> bool {
-        let p = self.params;
+        let p = self.base.params;
         let sufficient = candidate <= p.restart_sufficient_reduction * self.error_at_restart;
         let necessary = candidate <= p.restart_necessary_reduction * self.error_at_restart
             && candidate > self.last_candidate;
@@ -736,13 +846,13 @@ impl<'a> Solve<'a> {
             self.kx.copy_from_slice(&self.avg_kx);
             self.kty.copy_from_slice(&self.avg_kty);
         }
-        let k = self.k;
+        let k = self.base.k;
         k.axpby(1.0, &self.x, -1.0, &self.x_restart, &mut self.dx);
         k.axpby(1.0, &self.y, -1.0, &self.y_restart, &mut self.dy);
         let primal_moved = k.squared_norm(&self.dx).sqrt();
         let dual_moved = k.squared_norm(&self.dy).sqrt();
         if primal_moved > 0.0 && dual_moved > 0.0 {
-            let theta = self.params.primal_weight_smoothing;
+            let theta = self.base.params.primal_weight_smoothing;
             // A power mean of the measured ratio and the current weight, as the Scala solver
             // computes it: exp(theta ln a + (1 - theta) ln w) without a logarithm.
             let next = pow(dual_moved / primal_moved, theta) * pow(self.primal_weight, 1.0 - theta);
@@ -757,34 +867,6 @@ impl<'a> Solve<'a> {
         self.last_restart_it = self.iteration;
         self.error_at_restart = self.evaluate_current().weighted(self.primal_weight);
         self.last_candidate = f64::INFINITY;
-    }
-
-    fn timed_out(&self) -> bool {
-        self.params
-            .time_limit_millis
-            .is_some_and(|limit| self.start.elapsed().as_millis() as u64 >= limit)
-    }
-
-    /// The host buffers already hold the iterate this status refers to, in original
-    /// coordinates, because every terminal path evaluates last.
-    fn finish(self, status: SolveStatus, error: KktError) -> LpSolution {
-        let reduced_costs = (0..self.n)
-            .map(|i| self.problem.objective[i] - self.host_kty[i])
-            .collect();
-        LpSolution {
-            status,
-            primal: self.host_x,
-            dual: self.host_y,
-            reduced_costs,
-            objective_value: error.primal_objective,
-            dual_objective_value: error.dual_objective,
-            iterations: self.iteration,
-            restarts: self.restarts,
-            solve_time_millis: self.start.elapsed().as_millis() as u64,
-            kkt: error,
-            final_step_size: self.step_size,
-            final_primal_weight: self.primal_weight,
-        }
     }
 }
 

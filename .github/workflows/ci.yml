@@ -589,7 +589,7 @@ jobs:
           fi
           # A fixture can pass with its solves skipped, so the solves have a floor of their own.
           solves=$(grep -oE '^solves checked: [0-9]+' fixturecheck.log | grep -oE '[0-9]+' || echo 0)
-          MINIMUM_SOLVES=91
+          MINIMUM_SOLVES=151
           if [ "$solves" -lt "$MINIMUM_SOLVES" ]; then
             echo "::error::Only $solves solves checked, below the floor of $MINIMUM_SOLVES"
             exit 1

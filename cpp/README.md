@@ -33,19 +33,19 @@ Every check the Rust suite makes for this scope, at the Rust suite's bar or stri
 
 | Check | Fixtures | Compared |
 | --- | --- | --- |
-| Each LP fixture is a consistent problem and survives `FromTriplets` unchanged | 28 | structure and values |
-| KKT of Scala's primal and dual | 24 optimal | all four fields bit for bit (Rust allows 1e-12) |
-| PDHG at 1e-9 | 28 | status, iterations and restarts exactly; for the 24 optima objective, primal, dual and reduced costs bit for bit |
-| Presolve | 28 | statistics and flags; for the 27 not proven infeasible, the reduced problem bit for bit |
-| Presolve, solve the reduced problem, restore | 27 | status, iterations, restarts; for optima objective, primal, dual and reduced costs bit for bit |
-| `PresolveResult::Solve` at `fallback_max_iterations` | 27, one taking the fallback | status, summed iterations, restarts; dual bit for bit for optima |
+| Each LP fixture is a consistent problem and survives `FromTriplets` unchanged | 30 | structure and values |
+| KKT of Scala's primal and dual | 26 optimal | all four fields bit for bit (Rust allows 1e-12) |
+| PDHG at 1e-9 | 30 | status, iterations and restarts exactly; for the 26 optima objective, primal, dual and reduced costs bit for bit |
+| Presolve | 30 | statistics and flags; for the 29 not proven infeasible, the reduced problem bit for bit |
+| Presolve, solve the reduced problem, restore | 29 | status, iterations, restarts; for optima objective, primal, dual and reduced costs bit for bit |
+| `PresolveResult::Solve` at `fallback_max_iterations` | 29, one taking the fallback | status, summed iterations, restarts; dual bit for bit for optima |
 | MPS reader on `tiny.mps` and `demo12.mps.gz` | 2 | shape and eight checksums, bit for bit (Rust allows 1e-12) |
 
 Two things make that possible, and the build and the code keep both:
 
 - **No fused multiply-add, no fast-math.** The build passes `-ffp-contract=off -fno-fast-math`
   to every target. Clang contracts `a * b + c` into one rounding by default on arm64; built that
-  way, 9 of the 28 fixtures leave Scala's path. That was measured, not assumed.
+  way, 9 of the 28 fixtures there were left Scala's path. That was measured, not assumed.
 - **The transcendental functions are computed, not borrowed.** `reproducible::Pow` is fdlibm's
   `e_pow.c` (the algorithm of Java's `StrictMath.pow`), ported from the Rust `libm` crate, and
   `Hypot` uses only correctly rounded operations. `Min` and `Max` are Java's, which treat NaN

@@ -55,11 +55,42 @@ package io.github.oluies.prima
   * a large instance every genuine violation was reported up to that factor
   * smaller than it is — a systematic lean towards false infeasibility.
   *
+  * ==The gain==
+  *
+  * A small shortfall is not enough. A direction with shortfall `s` whose
+  * certificate value is `g` proves only that a solution, if there is one, is
+  * larger than about `g / s`: a solution that large can use what the direction
+  * falls short by. And a value that is what rounding left of larger terms proves
+  * nothing even at `s = 0`. Iterates of a problem with a solution do reach such
+  * directions: the value has the right sign and is no larger than the shortfall.
+  *
+  * So the value, per unit of the direction, has to exceed a hundred times the
+  * shortfall, and `1e-13` for the rounding, both relative to the largest datum
+  * the value is made of: for infeasibility the right-hand sides, and the finite
+  * bounds times their columns' norms, for unboundedness the costs. Only data the
+  * direction touches count, so an unrelated large one cannot hide a proof. A
+  * direction that gains less is reported to fall short by at least 0.1.
+  *
   * Reporting a feasible problem as infeasible is the one failure mode a solver
   * must not have, so no rescaling of the data may bring a violating direction
   * under the tolerance.
   */
 object Certificates:
+
+  // On 30,000 random problems with a solution, ten times the shortfall was already enough to
+  // refuse every false certificate, and a hundred lost no true one that a thousandth of the
+  // objective decides.
+  private val GainOverShortfall = 100.0
+  private val GainOverRounding  = 1e-13
+  // Far above any tolerance in use.
+  private val Refused = 0.1
+
+  /** `shortfall`, or at least `Refused` if the direction gains too little for its shortfall to be small
+    * against; see the class doc on the gain.
+    */
+  private def weighed(shortfall: Double, gain: Double, scale: Double): Double =
+    if shortfall >= Refused || gain > scale * (GainOverRounding + GainOverShortfall * shortfall) then shortfall
+    else Refused
 
   /** Evidence that `{x : Kx ~ q, l <= x <= u}` is empty.
     *
@@ -106,9 +137,11 @@ object Certificates:
 
     // Homogeneous problem: the cost vector is zero, so the reduced cost is -K'y.
     var value = 0.0
+    var scale = 0.0 // the largest datum in `value`, see `weighed`
     i = 0
     while i < m do
       value += q(i) * y(i)
+      if y(i) != 0.0 then scale = math.max(scale, math.abs(q(i)))
       i += 1
 
     // Each unabsorbed reduced cost is scaled by its own column's norm before it
@@ -144,13 +177,17 @@ object Certificates:
         if l.isNegInfinity then
           val s = scaled(reduced, i)
           residualSq += s * s
-        else value += l * reduced
+        else
+          value += l * reduced
+          if l != 0.0 then scale = math.max(scale, math.abs(l) * columnNorms(i))
       else if reduced < 0.0 then
         val u = upper(i)
         if u.isPosInfinity then
           val s = scaled(reduced, i)
           residualSq += s * s
-        else value += u * reduced
+        else
+          value += u * reduced
+          if u != 0.0 then scale = math.max(scale, math.abs(u) * columnNorms(i))
       i += 1
 
     // The dual cone is violated wherever an inequality row's multiplier went
@@ -169,7 +206,7 @@ object Certificates:
       // carries its column scaling, so both terms need only `||y||` here.
       val reducedTerm = math.sqrt(residualSq) / norm
       val coneTerm    = math.sqrt(coneSq) / norm
-      Some(Reproducible.hypot(reducedTerm, coneTerm)).filter(_.isFinite)
+      Some(Reproducible.hypot(reducedTerm, coneTerm)).filter(_.isFinite).map(weighed(_, value / norm, scale))
 
   /** Evidence that the objective is unbounded below on the feasible set.
     *
@@ -207,9 +244,11 @@ object Certificates:
     val norm = math.sqrt(normSq)
 
     var value = 0.0
+    var scale = 0.0 // the largest datum in `value`, see `weighed`
     i = 0
     while i < n do
       value += c(i) * d(i)
+      if d(i) != 0.0 then scale = math.max(scale, math.abs(c(i)))
       i += 1
 
     if !(value < 0.0) || !value.isFinite then None
@@ -269,7 +308,7 @@ object Certificates:
       // `||d||` here.
       val rowTerm   = math.sqrt(rowSq) / norm
       val boundTerm = math.sqrt(boundSq) / norm
-      Some(Reproducible.hypot(rowTerm, boundTerm)).filter(_.isFinite)
+      Some(Reproducible.hypot(rowTerm, boundTerm)).filter(_.isFinite).map(weighed(_, -value / norm, scale))
 
   /** Test the primal and dual iterates for a certificate and report whichever
     * holds.

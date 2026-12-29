@@ -3,7 +3,8 @@
 --
 --  Each gives a dimensionless violation, or none when the direction cannot be a certificate.
 --  Where Scala would compute a violation beyond Big (or an infinite one), this port gives none;
---  either way the direction is not accepted as a certificate.
+--  either way the direction is not accepted as a certificate. A direction whose value is too
+--  small for its violation to count, or no more than rounding, gets a violation of at least 0.1.
 
 with Prima.Problems; use Prima.Problems;
 

@@ -147,8 +147,11 @@ better structured.
 
 **Certificate-based statuses are heuristic in timing, not in soundness.** A
 reported `PrimalInfeasible` or `DualInfeasible` always rests on a direction that
-passed the Farkas test to within `infeasibilityTolerance`, so a false positive
-would require the tolerance to be set absurdly loose. The converse is not
+passed the Farkas test to within `infeasibilityTolerance` and whose value is at
+least a hundred times its shortfall and well above rounding. Without that second
+condition problems with a solution were called infeasible (oluies/prima#86); with
+it none of 120,000 random ones was. It is evidence and not a proof: see
+`farkas_radius` in `lean/` for what a tolerance does prove. The converse is not
 guaranteed: an infeasible problem whose certificate direction emerges slowly
 will hit the iteration limit instead. `SolveStatus.isConclusive` distinguishes
 the two cases and callers should check it.

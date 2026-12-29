@@ -1,5 +1,6 @@
 #include "prima/certificates.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -50,6 +51,21 @@ double ScaledByRow(double v, double row_norm) {
 	return s;
 }
 
+constexpr double GAIN_OVER_SHORTFALL = 100.0;
+constexpr double GAIN_OVER_ROUNDING = 1e-13;
+//! Far above any tolerance in use.
+constexpr double REFUSED = 0.1;
+
+//! `shortfall`, or at least REFUSED if the direction gains too little. A gain g with shortfall s
+//! only proves that a solution is larger than about g / s, and a gain that rounding left of
+//! larger terms proves nothing. `gain` is per unit of the direction and `scale` the largest
+//! datum it is made of. Scala's `Certificates` has the reasoning.
+double Weighed(double shortfall, double gain, double scale) {
+	const bool counts =
+	    (shortfall >= REFUSED) || (gain > (scale * (GAIN_OVER_ROUNDING + (GAIN_OVER_SHORTFALL * shortfall))));
+	return counts ? shortfall : REFUSED;
+}
+
 } // namespace
 
 std::optional<double> PrimalInfeasibility(const LpProblem &problem, const std::vector<double> &y,
@@ -73,8 +89,12 @@ std::optional<double> PrimalInfeasibilityWith(const LpProblem &problem, const st
 	const std::vector<double> &kty = (aty == nullptr) ? computed : *aty;
 
 	double value = 0.0;
+	double scale = 0.0;
 	for (std::size_t i = 0U; i < m; i++) {
 		value += problem.rhs[i] * y[i];
+		if (y[i] != 0.0) {
+			scale = std::max(scale, std::abs(problem.rhs[i]));
+		}
 	}
 	double residual_sq = 0.0;
 	for (std::size_t i = 0U; i < n; i++) {
@@ -86,6 +106,9 @@ std::optional<double> PrimalInfeasibilityWith(const LpProblem &problem, const st
 				residual_sq += s * s;
 			} else {
 				value += l * reduced;
+				if (l != 0.0) {
+					scale = std::max(scale, std::abs(l) * column_norms[i]);
+				}
 			}
 		} else if (reduced < 0.0) {
 			const double u = problem.upper[i];
@@ -94,6 +117,9 @@ std::optional<double> PrimalInfeasibilityWith(const LpProblem &problem, const st
 				residual_sq += s * s;
 			} else {
 				value += u * reduced;
+				if (u != 0.0) {
+					scale = std::max(scale, std::abs(u) * column_norms[i]);
+				}
 			}
 		} else {
 			// No reduced cost: nothing to absorb.
@@ -112,7 +138,7 @@ std::optional<double> PrimalInfeasibilityWith(const LpProblem &problem, const st
 		return std::nullopt;
 	}
 	const double r = reproducible::Hypot(std::sqrt(residual_sq) / norm, std::sqrt(cone_sq) / norm);
-	return std::isfinite(r) ? std::optional<double>(r) : std::nullopt;
+	return std::isfinite(r) ? std::optional<double>(Weighed(r, value / norm, scale)) : std::nullopt;
 }
 
 std::optional<double> DualInfeasibility(const LpProblem &problem, const std::vector<double> &d,
@@ -131,8 +157,12 @@ std::optional<double> DualInfeasibilityWith(const LpProblem &problem, const std:
 	}
 	const double norm = std::sqrt(norm_sq);
 	double value = 0.0;
+	double scale = 0.0;
 	for (std::size_t i = 0U; i < n; i++) {
 		value += problem.objective[i] * d[i];
+		if (d[i] != 0.0) {
+			scale = std::max(scale, std::abs(problem.objective[i]));
+		}
 	}
 	// As above: a NaN value is refused.
 	if ((!(value < 0.0)) || (!std::isfinite(value))) {
@@ -159,7 +189,7 @@ std::optional<double> DualInfeasibilityWith(const LpProblem &problem, const std:
 		}
 	}
 	const double r = reproducible::Hypot(std::sqrt(row_sq) / norm, std::sqrt(bound_sq) / norm);
-	return std::isfinite(r) ? std::optional<double>(r) : std::nullopt;
+	return std::isfinite(r) ? std::optional<double>(Weighed(r, -value / norm, scale)) : std::nullopt;
 }
 
 std::optional<SolveStatus> Classify(const LpProblem &problem, const std::vector<double> &x,

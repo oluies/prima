@@ -2,9 +2,9 @@
 // rust/prima-core/tests/conformance.rs makes, for the part of Prima this port covers.
 //
 // Not checked here, because the code they exercise is out of this port's scope: the
-// `float32` and `mixed` sections of each LP fixture (single-precision kernels and the
-// mixed-precision solve), fixtures/milp (branch-and-bound) and fixtures/model (the modelling
-// layer).
+// `halpern`, `halpern_float32`, `float32` and `mixed` sections of each LP fixture (the Halpern
+// method, single-precision kernels and the mixed-precision solve), fixtures/milp (branch-and-bound) and fixtures/model
+// (the modelling layer).
 //
 // The bar is the Rust suite's: bit for bit wherever it compares bits, and where it allows a
 // tolerance (the KKT of Scala's vectors, the MPS checksums) this suite also counts how many

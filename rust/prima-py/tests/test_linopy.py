@@ -154,6 +154,21 @@ def test_pypsa_optimises_with_prima_as_it_does_with_highs():
     assert south > north + 1.0
 
 
+def test_halpern_is_passed_on_from_pypsa():
+    ours, theirs = three_buses(), three_buses()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        options = {"tol": 1e-9, "method": "halpern"}
+        assert optimize(ours, solver_options=options) == ("ok", "optimal")
+        theirs.optimize(solver_name="highs")
+    assert ours.objective == pytest.approx(theirs.objective, rel=1e-7)
+
+
+def test_a_method_that_is_not_primas_is_refused():
+    with pytest.raises(ValueError, match="method"):
+        solve(small("min"), method="highs")  # ty: ignore[invalid-argument-type]
+
+
 def test_a_solve_stopped_by_a_limit_reports_its_point_and_its_objective():
     # As linopy reports HiGHS stopped by a limit: status "ok", condition not "optimal", a point
     # and the objective at that point -- not NaN, which would read as "no answer at all".

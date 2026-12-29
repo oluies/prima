@@ -29,7 +29,7 @@ Needs ``linopy`` (``pip install prima-lp[linopy]``), and PyPSA for :func:`optimi
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import scipy.sparse as sp
@@ -82,11 +82,17 @@ def solve(
     presolve: bool = True,
     max_nodes: int = 100_000,
     gap: float = 1e-6,
+    method: Literal["prima", "halpern"] = "prima",
 ) -> tuple[str, str]:
     """Solve a linopy model with Prima and assign the result to it.
 
+    ``method="halpern"`` solves by restarted Halpern PDHG, as in :func:`prima_lp.linprog`. For
+    HiGHS, use linopy's own ``solve``.
+
     Returns linopy's ``(status, termination_condition)``, as ``Model.solve`` does.
     """
+    if method not in ("prima", "halpern"):
+        raise ValueError(f"method must be 'prima' or 'halpern', got {method!r}")
     m = model.matrices
     sense = np.asarray(m.sense)
     b = np.asarray(m.b, dtype=np.float64)
@@ -112,6 +118,7 @@ def solve(
         presolve=presolve,
         max_nodes=max_nodes,
         gap=gap,
+        method=method,
     )
 
     status = Status.from_termination_condition(_CONDITION.get(res.status, "unknown"))

@@ -20,7 +20,7 @@ and gnatprove proves it free of run-time errors at the SPARK Silver level.
 | `Prima.Reproducible` | `reproducible.rs` | fdlibm's `pow` (Java's `StrictMath.pow`), `hypot`, and Java's `min` and `max` |
 | `Prima.Bits` | | the bit patterns of binary64 values, which `pow` works on |
 
-Not ported: the MPS reader, float32 kernels, mixed precision, SIMD kernels, branch-and-bound,
+Not ported: the Halpern method, the MPS reader, float32 kernels, mixed precision, SIMD kernels, branch-and-bound,
 the modelling layer, warm starts, time limits and cancellation. `PresolveResult` does not keep a
 copy of the original problem; `Restore` and `Solve` take it as a parameter.
 
@@ -279,8 +279,8 @@ which need no fixture (48 checks, reported as `regressions`):
 The MPS regressions have no counterpart, nor has the warm start built from a restored
 solution: neither is ported.
 
-It skips the fixtures' `float32` and `mixed` sections, as single-precision kernels and mixed
-precision are not ported. The last run:
+It skips the fixtures' `halpern`, `halpern_float32`, `float32` and `mixed` sections, as the Halpern
+method, single-precision kernels and mixed precision are not ported. The last run:
 
 ```text
 regressions: 53 of 53
@@ -295,7 +295,7 @@ fixtures: 31
   SOLVED_SECTION: 30 of 30
   KKT fields bit for bit: 108 of 108
   presolve solves that fell back to the original: 1
-  skipped: float32 and mixed (single-precision kernels and mixed precision are not ported)
+  skipped: halpern, halpern_float32, float32 and mixed (the Halpern method, single-precision kernels and mixed precision are not ported)
 PASSED
 ```
 

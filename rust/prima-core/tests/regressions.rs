@@ -782,3 +782,55 @@ fn halpern_never_calls_a_stalled_solvable_problem_infeasible_or_unbounded() {
         }
     }
 }
+
+#[test]
+fn halpern_stops_at_its_limits_with_the_point_it_had() {
+    use std::cell::Cell;
+    // max x + y with x + y <= 5 and x, y in [2, 3]. The certificate test leaves the way since the
+    // last restart where the point was, and no way between two points of that box lies in it.
+    let mut b = LpBuilder::new(2);
+    b.objective_coefficient(0, -1.0)
+        .objective_coefficient(1, -1.0);
+    b.bounds(0, 2.0, 3.0).bounds(1, 2.0, 3.0);
+    b.greater_than(vec![(0, -1.0), (1, -1.0)], -5.0);
+    let p = b.build().0;
+    let never = PdhgParams {
+        eps_abs: 0.0,
+        eps_rel: 0.0,
+        evaluation_frequency: 2,
+        method: prima_lp::PdhgMethod::Halpern,
+        ..Default::default()
+    };
+    let is_the_point = |s: &prima_lp::LpSolution| {
+        assert!(s.primal.iter().all(|v| (2.0..=3.0).contains(v)), "{s:?}");
+        assert!(s.dual[0] >= 0.0, "{s:?}");
+        let k = prima_lp::evaluate(&p, &s.primal, &s.dual);
+        assert_eq!(s.objective_value, k.primal_objective);
+    };
+
+    // Between two evaluations.
+    let capped = PdhgParams {
+        max_iterations: 5,
+        ..never.clone()
+    };
+    let s = prima_lp::solve(&p, &capped);
+    assert_eq!((s.status, s.iterations), (SolveStatus::IterationLimit, 5));
+    is_the_point(&s);
+
+    let polls = Cell::new(0);
+    let second = || {
+        polls.set(polls.get() + 1);
+        polls.get() == 2
+    };
+    let s = prima_lp::pdhg::solve_with(&p, &never, None, &second);
+    assert_eq!((s.status, s.iterations), (SolveStatus::Interrupted, 4));
+    is_the_point(&s);
+
+    let timed = PdhgParams {
+        time_limit_millis: Some(0),
+        ..never
+    };
+    let s = prima_lp::solve(&p, &timed);
+    assert_eq!((s.status, s.iterations), (SolveStatus::TimeLimit, 2));
+    is_the_point(&s);
+}

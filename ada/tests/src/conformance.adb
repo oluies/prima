@@ -20,8 +20,8 @@
 --  restored ray (of either kind) is a ray against the original, a column removed as unbounded
 --  is restored inside its bounds, and a restored solution carries no step size.
 --
---  The float32 and mixed sections of the fixtures are skipped: single-precision kernels and
---  mixed-precision solves are not ported.
+--  The halpern, halpern_float32, float32 and mixed sections of the fixtures are skipped: the
+--  Halpern method, single-precision kernels and mixed-precision solves are not ported.
 --
 --  Usage: conformance [fixtures/lp directory]
 
@@ -986,8 +986,8 @@ begin
    end loop;
    Put_Line ("  KKT fields bit for bit:" & Kkt_Bit_Exact'Image & " of" & Kkt_Fields'Image);
    Put_Line ("  presolve solves that fell back to the original:" & Fell_Back'Image);
-   Put_Line ("  skipped: float32 and mixed (single-precision kernels and mixed precision are"
-             & " not ported)");
+   Put_Line ("  skipped: halpern, halpern_float32, float32 and mixed (the Halpern method,"
+             & " single-precision kernels and mixed precision are not ported)");
    if Regressions_Tried = 0 then
       Fail ("suite", "no regression check ran");
    end if;

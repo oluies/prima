@@ -161,7 +161,8 @@ link Mathlib. For each fixture it reads the problem and the `scala`, `float32`,
 
 - `Optimal`: recomputes the primal and dual residuals, both objectives and the gap exactly from
   the exported primal and dual, and compares them with `Kkt.convergence`'s tolerances at the
-  `eps` that solve ran at (1e-9 for `scala` and `mixed`, 1e-5 for `float32`). Comparisons
+  `eps` that solve ran at (1e-9 for `scala`, `halpern` and `mixed`, 1e-5 for `float32` and
+  `halpern_float32`). Comparisons
   involving square roots are decided exactly by squaring. It also measures how far `x` leaves
   its box and `y` its cone, which `Kkt.evaluate` does not.
 - `PrimalInfeasible`: from the exported `certificate` (the dual), recomputes `dualValue 0 y` and
@@ -259,11 +260,12 @@ On the current fixtures, all 31 pass by default. Two things are reported rather 
 and `--strict` fails on them:
 
 - **Primal points outside their box.** On the eight `random-feasible-*` instances the exported
-  primal leaves its box by up to 2.3e-14 (2-norm) for `scala`, 1.6e-14 for `mixed` and 8.3e-6
-  for `float32`, and on `gainless-infeasibility` by 1.1e-7 for `float32`. PDHG projects onto the box in the scaled space; mapping back multiplies by the
-  column scale and rounds, so a component at a bound can land a rounding error outside it. Each
-  violation is within the primal tolerance of its solve. `Kkt.evaluate` does not measure it, and
-  `optimal_of_kkt` needs it to be zero.
+  primal leaves its box by up to 2.3e-14 (2-norm) in double precision (`scala`, `halpern`, `mixed`)
+  and 8.3e-6 in single (`float32`, `halpern_float32`), and on `gainless-infeasibility` by 1.1e-7 in
+  single. PDHG projects onto the box in the scaled space; mapping back multiplies by the column scale
+  and rounds, so a component at a bound can land a rounding error outside it. Each violation is
+  within the primal tolerance of its solve. `Kkt.evaluate` does not measure it, and `optimal_of_kkt`
+  needs it to be zero.
 - **A float32 certificate looser than declared.** `presolve-hides-infeasibility`'s `float32`
   solve declared `PrimalInfeasible` at the default 1e-8, measured from float32 matrix products.
   Recomputed exactly, its shortfall is 7.1e-8. Prima recomputes those products in double precision
@@ -273,13 +275,13 @@ and `--strict` fails on them:
   certificates to 1e-5. Its value is positive, and
   `farkas_radius` with `ε = 7.1e-8` still excludes feasible points of `‖x‖₂` below 5e10.
 
-Two certificates are exact. `infeasible`'s `float32` dual has a shortfall of exactly zero, so
-that fixture's infeasibility is proved outright by `farkas_of_shortfall_zero`. `unbounded`'s
-directions, on every path, are exact recession directions and the origin is feasible, so
-`unbounded_of_dualShortfall_zero` proves that fixture unbounded. Every other certificate is
-within tolerance and not exact, and what it proves is its exclusion radius: from 2.5e8 (in
-`certNorm`) for `infeasible`'s `mixed` dual to 2.7e12 for `presolve-slows-infeasibility`'s
-`scala` one.
+The certificates of two fixtures are exact. `infeasible`'s `float32` and `halpern_float32` duals have
+a shortfall of exactly zero, so that fixture's infeasibility is proved outright by
+`farkas_of_shortfall_zero`. `unbounded`'s directions, on every path, are exact recession directions
+and the origin is feasible, so `unbounded_of_dualShortfall_zero` proves that fixture unbounded. Every
+other certificate is within tolerance and not exact, and what it proves is its exclusion radius: from
+7.5e7 (in `certNorm`) for `infeasible`'s `halpern` dual to 2.2e13 for
+`presolve-slows-infeasibility`'s `halpern` one.
 
 ## Files
 

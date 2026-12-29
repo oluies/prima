@@ -23,9 +23,9 @@ make release && build/release/test/run
 | Presolve, restore with duals, and `PresolveResult::Solve` with its fallback to the original | `presolve.rs` | `presolve.hpp` | done, Scala's reduced problems and restored answers |
 | MPS reader | `mps.rs` | `mps.hpp` | done, Scala's checksums on `tiny` and TIMES demo12 |
 
-Not ported: the float32 and SIMD kernels, mixed precision, branch-and-bound and the modelling
-layer. The conformance tests skip the fixture sections that exercise them (`float32` and
-`mixed` in each LP fixture, `fixtures/milp`, `fixtures/model`).
+Not ported: the Halpern method, the float32 and SIMD kernels, mixed precision, branch-and-bound and
+the modelling layer. The conformance tests skip the fixture sections that exercise them (`halpern`,
+`halpern_float32`, `float32` and `mixed` in each LP fixture, `fixtures/milp`, `fixtures/model`).
 
 ## Conformance
 

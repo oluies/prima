@@ -1,0 +1,101 @@
+/// The largest singular value of a matrix, following `rust/prima-core/src/spectral_norm.rs`.
+namespace prima
+
+const MAX_LANCZOS_STEPS: u64 = 1000
+
+/// `||a||_2`, from below, by Golub and Kahan's bidiagonalisation (Lanczos on `a'a`).
+///
+/// It stops when ten steps have added less than 1e-7 of the estimate. The vectors are not kept
+/// orthogonal to each other, which makes the small matrix repeat singular values it has found,
+/// and never go past the largest.
+pub fn Matrix.spectral_norm(a: Matrix) -> f64 {
+    let at = a.transpose()
+    let v = spread(a.cols)
+    let u = Vec.filled<f64>(a.rows, 0.0)
+    let w = Vec.filled<f64>(a.cols, 0.0)
+    let av = Vec.filled<f64>(a.rows, 0.0)
+    // The small matrix B: alpha on the diagonal, beta above it. Kept as T = B'B.
+    let diagonal: Vec<f64> = []
+    let off: Vec<f64> = []
+    let beta: f64 = 0.0
+    let found: f64 = 0.0
+    let previous: f64 = 0.0
+    let going = normalise(mut v) > 0.0
+    while going {
+        // u := a v - beta u
+        a.multiply_into(v, mut av)
+        for i in 0..a.rows { u[i] = av[i] - beta * u[i] }
+        let alpha = normalise(mut u)
+        diagonal.push(alpha * alpha + beta * beta)
+        // v := a'u - alpha v
+        at.multiply_into(u, mut w)
+        for i in 0..a.cols { w[i] = w[i] - alpha * v[i] }
+        beta = normalise(mut w)
+        off.push(alpha * beta)
+        prima.kernels.copy(w, mut v)
+        let steps = diagonal.len()
+        // An exact end: the vectors span a space `a` maps into itself.
+        let ended = !(alpha > 0.0) || !(beta > 0.0)
+        if ended || steps % 10 == 0 || steps == MAX_LANCZOS_STEPS {
+            found = largest_eigenvalue(diagonal, off).sqrt()
+            going = !ended && steps < MAX_LANCZOS_STEPS && found - previous > 1e-7 * found
+            previous = found
+        }
+    }
+    found
+}
+
+/// Of the symmetric tridiagonal matrix, positive semidefinite here, by bisection. The last entry
+/// of `off` lies outside it.
+fn largest_eigenvalue(diagonal: [f64], off: [f64]) -> f64 {
+    let n = diagonal.len()
+    // Gershgorin's bound above; the largest diagonal entry below.
+    let high: f64 = 0.0
+    let low: f64 = 0.0
+    for i in 0..n {
+        let before = if i > 0 { off[i - 1].abs() } else { 0.0 }
+        let after = if i + 1 < n { off[i].abs() } else { 0.0 }
+        let reach = diagonal[i] + (before + after)
+        if reach > high { high = reach }
+        if diagonal[i] > low { low = diagonal[i] }
+    }
+    let halvings: u64 = 0
+    while halvings < 60 && high - low > 1e-15 * high {
+        let middle = low + 0.5 * (high - low)
+        if all_below(diagonal, off, middle) { high = middle } else { low = middle }
+        halvings = halvings + 1
+    }
+    low
+}
+
+/// Whether every eigenvalue is under `s`: whether the pivots of `T - s I` are all negative.
+fn all_below(diagonal: [f64], off: [f64], s: f64) -> bool {
+    let pivot = diagonal[0] - s
+    let j: u64 = 1
+    while j < diagonal.len() && pivot < 0.0 {
+        pivot = diagonal[j] - s - off[j - 1] * off[j - 1] / pivot
+        j = j + 1
+    }
+    pivot < 0.0
+}
+
+/// Divide by the 2-norm, which is returned; left alone, with 0 returned, if that is not positive
+/// and finite.
+fn normalise(mut a: [f64]) -> f64 {
+    let norm = norm2(a)
+    if !(norm > 0.0) || !norm.is_finite() { return 0.0 }
+    for i in 0..a.len() { a[i] = a[i] / norm }
+    norm
+}
+
+/// Entries that are the same everywhere and have no pattern a matrix could be orthogonal to: a
+/// linear congruential generator's, between -1/2 and 1/2.
+fn spread(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let seed: u64 = 1
+    for _i in 0..n {
+        seed = seed * 48271 % 2147483647
+        out.push(seed.to_f64() / 2147483647.0 - 0.5)
+    }
+    out
+}

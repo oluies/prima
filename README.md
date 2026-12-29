@@ -169,7 +169,8 @@ sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"
 ### The Halpern method
 
 A newer form of the method, restarted Halpern PDHG, can be chosen instead of the default. It is in
-Scala from 0.5.0, and in Rust, Python and JavaScript from the release after that.
+Scala from 0.5.0, and in Rust, Python and JavaScript from the release after that. The Blood port has
+it too.
 
 ```scala
 Pdhg.solve(problem, PdhgParams(method = PdhgMethod.Halpern))
@@ -334,8 +335,8 @@ reaches, and every other implementation is tested against those files.
 
 "LP core" is the sparse matrix, the LP problem, scaling, restarted PDHG, KKT evaluation, the
 infeasibility certificates and presolve. The C++, SPARK and Blood ports leave out mixed precision,
-the SIMD kernels, the Halpern method, branch-and-bound and the modelling layer, and SPARK and Blood
-also the MPS reader, warm starts, time limits and cancellation.
+the SIMD kernels, branch-and-bound and the modelling layer, C++ and SPARK also the Halpern method,
+and SPARK and Blood also the MPS reader, warm starts, time limits and cancellation.
 
 Bit for bit covers the solution of an optimal solve, with its status, iterations and restarts,
 and in the Rust, C++, SPARK and Blood ports the certificate of an infeasible or unbounded one.

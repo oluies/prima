@@ -192,3 +192,25 @@ test "of two singleton rows with nearly one bound, the one that supplied it take
     assert s.dual == [1e9, 0.0, 1.0]
     assert s.kkt.dual_objective == 4.0
 }
+
+test "the spectral norm of matrices whose norm is known" {
+    let a = prima.Matrix.from_triplets(3, 3, [at(0, 0, 1.0), at(1, 1, -7.0), at(2, 2, 2.0)])?
+    assert (a.spectral_norm() - 7.0).abs() < 1e-5
+    // [[3, 0], [4, 5]] has singular values sqrt(45) and sqrt(5).
+    let b = prima.Matrix.from_triplets(2, 2, [at(0, 0, 3.0), at(1, 0, 4.0), at(1, 1, 5.0)])?
+    let root: f64 = 45.0
+    assert (b.spectral_norm() - root.sqrt()).abs() < 1e-5
+    assert prima.Matrix.from_triplets(4, 3, [])?.spectral_norm() == 0.0
+    assert prima.Matrix.from_triplets(0, 3, [])?.spectral_norm() == 0.0
+}
+
+test "Halpern's method stopped at a limit gives the point it had, and not the drift" {
+    // max x + y with x + y <= 5 and x, y in [2, 3]: no way between two points of that box is in it.
+    // The limit falls between two evaluations.
+    let p = problem([-1.0, -1.0], [at(0, 0, -1.0), at(0, 1, -1.0)], [-5.0], [2.0, 2.0], [3.0, 3.0])?
+    let s = p.solve(prima.Params { eps_abs: 0.0, eps_rel: 0.0, max_iterations: 5, method: prima.Method.Halpern })?
+    assert s.status == prima.Status.IterationLimit && s.iterations == 5
+    for v in s.primal { assert v >= 2.0 && v <= 3.0 }
+    assert s.dual[0] >= 0.0
+    assert s.objective == -s.primal[0] - s.primal[1]
+}

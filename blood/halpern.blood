@@ -1,0 +1,198 @@
+/// Restarted Halpern PDHG, following `rust/prima-core/src/halpern.rs` step by step, so that both
+/// take the same path to the same bits.
+///
+/// With `T(z)` one step of PDHG from `z = (x, y)` and `z0` the point of the last restart, the
+/// `k`-th iteration of a period is
+///
+///     z := (k+1)/(k+2) (2 T(z) - z) + 1/(k+2) z0
+///
+/// a step taken twice as far, and drawn back to where the period began. The method is Lu and
+/// Yang's (arXiv 2407.16144); the restarts, the constant step and the rule for the primal weight
+/// are those of cuPDLPx (arXiv 2507.14051), with its constants. What is judged and returned is
+/// `T(z)`, which is in its box and its cone.
+namespace prima
+
+const STEP_FRACTION: f64 = 0.998
+const SUFFICIENT_REDUCTION: f64 = 0.2
+const NECESSARY_REDUCTION: f64 = 0.5
+const PROPORTIONAL_GAIN: f64 = 0.99
+const INTEGRAL_GAIN: f64 = 0.01
+const ERROR_DECAY: f64 = 0.3
+
+struct Halpern {
+    base: Base
+    /// The iterate `z`, and `K'y` for the next step.
+    x: Vec<f64>
+    y: Vec<f64>
+    kty: Vec<f64>
+    /// `T(z)` and, where it is evaluated, its products.
+    xt: Vec<f64>
+    yt: Vec<f64>
+    kxt: Vec<f64>
+    ktyt: Vec<f64>
+    /// `z0` and its products.
+    x0: Vec<f64>
+    y0: Vec<f64>
+    kx0: Vec<f64>
+    kty0: Vec<f64>
+    x_bar: Vec<f64>
+    kx_bar: Vec<f64>
+    dx: Vec<f64>
+    dy: Vec<f64>
+    kdx: Vec<f64>
+    ktdy: Vec<f64>
+    step_size: f64
+    weight: f64
+    /// The running product of the weight's past errors, each to a power that fades.
+    past_errors: f64
+    iteration: u64
+    restarts: u64
+}
+
+fn Halpern.new(p: Problem, params: Params) -> Halpern {
+    let base = Base.new(p, params)
+    let n = base.n
+    let m = base.m
+    // Any constant step under 1 / ||K|| converges. The estimate comes from below, and far nearer
+    // than the 0.2% this leaves.
+    let norm = base.scaled.problem.matrix.spectral_norm()
+    // The right-hand sides, and the finite bounds.
+    let sides: Vec<f64> = []
+    for v in base.scaled.problem.rhs { sides.push(v) }
+    for v in base.scaled.problem.lower { if v.is_finite() { sides.push(v) } }
+    for v in base.scaled.problem.upper { if v.is_finite() { sides.push(v) } }
+    let weight = (norm2(base.scaled.problem.objective) + 1.0) / (norm2(sides) + 1.0)
+    let x = base.start()
+    Halpern {
+        base, x
+        y: zeros(m), kty: zeros(n)
+        xt: zeros(n), yt: zeros(m), kxt: zeros(m), ktyt: zeros(n)
+        x0: zeros(n), y0: zeros(m), kx0: zeros(m), kty0: zeros(n)
+        x_bar: zeros(n), kx_bar: zeros(m)
+        dx: zeros(n), dy: zeros(m), kdx: zeros(m), ktdy: zeros(n)
+        step_size: if norm > 0.0 { STEP_FRACTION / norm } else { 1.0 }
+        weight
+        past_errors: 1.0
+        iteration: 0, restarts: 0
+    }
+}
+
+/// `(xt, yt) := T(x, y)`
+fn Halpern.step(mut s: Halpern) {
+    prima.kernels.primal_step(s.x, s.kty, s.base.scaled.problem.objective, s.base.scaled.problem.lower,
+        s.base.scaled.problem.upper, s.step_size / s.weight, mut s.xt)
+    prima.kernels.axpby(2.0, s.xt, -1.0, s.x, mut s.x_bar)
+    s.base.scaled.problem.matrix.multiply_into(s.x_bar, mut s.kx_bar)
+    prima.kernels.dual_step(s.y, s.kx_bar, s.base.scaled.problem.rhs, s.step_size * s.weight,
+        s.base.scaled.problem.num_equalities, mut s.yt)
+}
+
+/// `||z - T(z)||` in the norm the method contracts in, given `K dx` for `dx = xt - x`:
+/// `w/s ||dx||^2 + 2 dy' K dx + ||dy||^2 / (s w)`, with `s` the step and `w` the primal weight.
+fn Halpern.movement(mut s: Halpern) -> f64 {
+    prima.kernels.axpby(1.0, s.xt, -1.0, s.x, mut s.dx)
+    prima.kernels.axpby(1.0, s.yt, -1.0, s.y, mut s.dy)
+    let (dx_sq, dy_sq, dy_kdx) = prima.kernels.squared_norms_and_dot(s.dx, s.dy, s.kdx)
+    let square = s.weight / s.step_size * dx_sq + 2.0 * dy_kdx + dy_sq / (s.step_size * s.weight)
+    // Below zero only by rounding. A NaN stays one.
+    if square < 0.0 { 0.0 } else { square.sqrt() }
+}
+
+/// How the solve ends, if `T(z)`, its products just computed, ends it.
+fn Halpern.verdict(mut s: Halpern, p: Problem, params: Params, last: bool) -> Option<(Status, Kkt)> {
+    let current = s.base.evaluate(p, 1.0, s.xt, s.yt, s.kxt, s.ktyt)
+    if s.base.converged(params, current) { return .Some((Status.Optimal, current)) }
+    if s.base.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, current)) }
+    // On a problem without a solution the iterates run away along a certificate, and how far they
+    // have come since the restart points along it better than where they are.
+    prima.kernels.axpby(1.0, s.xt, -1.0, s.x0, mut s.dx)
+    prima.kernels.axpby(1.0, s.yt, -1.0, s.y0, mut s.dy)
+    prima.kernels.axpby(1.0, s.kxt, -1.0, s.kx0, mut s.kdx)
+    prima.kernels.axpby(1.0, s.ktyt, -1.0, s.kty0, mut s.ktdy)
+    let _drift = s.base.evaluate(p, 1.0, s.dx, s.dy, s.kdx, s.ktdy)
+    // Those products are differences of rounded ones, and once the solve has stalled nothing but
+    // rounding. So they only say when to look: what decides is the products of the drift itself.
+    if s.base.certified(p, params.infeasibility_tolerance) is .Some(_) {
+        if s.base.confirmed(p, params.infeasibility_tolerance) is .Some(ended) { return .Some(ended) }
+    }
+    if !last { return .None }
+    // The point again, which the drift has replaced in the host buffers.
+    .Some((Status.IterationLimit, s.base.evaluate(p, 1.0, s.xt, s.yt, s.kxt, s.ktyt)))
+}
+
+/// Begin a period at `T(z)`, with the primal weight set by how far each block came in the last.
+/// The error is 1 when the two are balanced.
+fn Halpern.restart(mut s: Halpern) {
+    prima.kernels.axpby(1.0, s.xt, -1.0, s.x0, mut s.dx)
+    prima.kernels.axpby(1.0, s.yt, -1.0, s.y0, mut s.dy)
+    let error = s.weight * prima.kernels.squared_norm(s.dx).sqrt() / prima.kernels.squared_norm(s.dy).sqrt()
+    if error > 0.0 && error.is_finite() {
+        let errors = prima.reproducible.pow(s.past_errors, ERROR_DECAY) * error
+        let next = s.weight * prima.reproducible.pow(error, -PROPORTIONAL_GAIN)
+            * prima.reproducible.pow(errors, -INTEGRAL_GAIN)
+        if next > 0.0 && next.is_finite() {
+            s.past_errors = errors
+            s.weight = next
+        }
+    }
+    prima.kernels.copy(s.xt, mut s.x0)
+    prima.kernels.copy(s.yt, mut s.y0)
+    prima.kernels.copy(s.kxt, mut s.kx0)
+    prima.kernels.copy(s.ktyt, mut s.kty0)
+    prima.kernels.copy(s.xt, mut s.x)
+    prima.kernels.copy(s.yt, mut s.y)
+    prima.kernels.copy(s.ktyt, mut s.kty)
+    s.restarts = s.restarts + 1
+}
+
+fn Halpern.run(mut s: Halpern, p: Problem, params: Params) -> (Status, Kkt) {
+    s.base.scaled.problem.matrix.multiply_into(s.x, mut s.kx0)
+    s.base.matrix_t.multiply_into(s.y, mut s.kty)
+    let initial = s.base.evaluate(p, 1.0, s.x, s.y, s.kx0, s.kty)
+    if s.base.converged(params, initial) { return (Status.Optimal, initial) }
+    prima.kernels.copy(s.x, mut s.x0)
+    prima.kernels.copy(s.y, mut s.y0)
+    prima.kernels.copy(s.kty, mut s.kty0)
+    let in_period: u64 = 0
+    let first_move: f64 = 0.0
+    let previous_move = std.f64.INFINITY
+    while true {
+        s.step()
+        s.iteration = s.iteration + 1
+        if in_period == 0 {
+            // K x is at hand, x being x0, and K dx = (K xBar - K x) / 2.
+            prima.kernels.axpby(0.5, s.kx_bar, -0.5, s.kx0, mut s.kdx)
+            first_move = s.movement()
+            previous_move = first_move
+        }
+        let last = s.iteration >= params.max_iterations
+        let restarting = false
+        if last || s.iteration % params.evaluation_frequency == 0 {
+            s.base.scaled.problem.matrix.multiply_into(s.xt, mut s.kxt)
+            s.base.matrix_t.multiply_into(s.yt, mut s.ktyt)
+            if s.verdict(p, params, last) is .Some(outcome) { return outcome }
+            // K dx again without a product: K xBar = 2 K xT - K x.
+            prima.kernels.axpby(1.0, s.kx_bar, -1.0, s.kxt, mut s.kdx)
+            let moved = s.movement()
+            restarting = in_period > 0
+                && (moved <= SUFFICIENT_REDUCTION * first_move
+                    || (moved <= NECESSARY_REDUCTION * first_move && moved > previous_move)
+                    || in_period.to_f64() >= params.restart_artificial * s.iteration.to_f64())
+            previous_move = moved
+        }
+        if restarting {
+            s.restart()
+            in_period = 0
+        } else {
+            let keep = (in_period.to_f64() + 1.0) / (in_period.to_f64() + 2.0)
+            let back = 1.0 / (in_period.to_f64() + 2.0)
+            prima.kernels.axpby_into(2.0 * keep, s.xt, -keep, mut s.x)
+            prima.kernels.axpby_into(back, s.x0, 1.0, mut s.x)
+            prima.kernels.axpby_into(2.0 * keep, s.yt, -keep, mut s.y)
+            prima.kernels.axpby_into(back, s.y0, 1.0, mut s.y)
+            s.base.matrix_t.multiply_into(s.y, mut s.kty)
+            in_period = in_period + 1
+        }
+    }
+    (Status.NumericalError, initial)
+}

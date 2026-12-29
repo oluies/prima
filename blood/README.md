@@ -6,7 +6,7 @@ certificates, scaling, restarted PDHG on float64 by either of its methods, and p
 postsolve.
 
 This is an experiment. Blood is in early pre-alpha and promises no compatibility between
-releases, so the port is tied to one compiler, 0.0.23, and may need changes for the next. It is
+releases, so the port is tied to one compiler, 0.0.26, and may need changes for the next. It is
 not published, and nothing else in Prima depends on it.
 
 ## How it is held to Scala
@@ -38,7 +38,7 @@ arguments.
 ## What makes the bits match
 
 - Blood rounds each `+`, `-`, `*` and `/` on its own, in debug and release builds. It fuses a
-  multiply and an add only where `std.f64.fma` asks for it. That was measured, on 0.0.23. Blood's
+  multiply and an add only where `std.f64.fma` asks for it. That was measured, on 0.0.23 and 0.0.26. Blood's
   language guide has [said so](https://github.com/anomalyco/blood/issues/7972) since after 0.0.25.
 - `reproducible.blood` has fdlibm's `pow`, as every other port does, because Blood's own is a
   different algorithm.
@@ -47,8 +47,8 @@ arguments.
 
 ## Running it
 
-Take the 0.0.23 release for your system from
-<https://github.com/anomalyco/blood/releases/tag/v0.0.23>, put `blood` on the PATH (it needs
+Take the 0.0.26 release for your system from
+<https://github.com/anomalyco/blood/releases/tag/v0.0.26>, put `blood` on the PATH (it needs
 Clang 16 or later), and from this directory:
 
 ```bash

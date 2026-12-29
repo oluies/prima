@@ -582,14 +582,14 @@ jobs:
           lake exe fixturecheck ../fixtures/lp | tee fixturecheck.log
           # A run over no fixtures, or over fewer than there are, must not pass.
           count=$(grep -oE '^all [0-9]+ fixtures pass' fixturecheck.log | grep -oE '[0-9]+' || echo 0)
-          MINIMUM_FIXTURES=28
+          MINIMUM_FIXTURES=31
           if [ "$count" -lt "$MINIMUM_FIXTURES" ]; then
             echo "::error::Only $count fixtures checked, below the floor of $MINIMUM_FIXTURES"
             exit 1
           fi
           # A fixture can pass with its solves skipped, so the solves have a floor of their own.
           solves=$(grep -oE '^solves checked: [0-9]+' fixturecheck.log | grep -oE '[0-9]+' || echo 0)
-          MINIMUM_SOLVES=83
+          MINIMUM_SOLVES=91
           if [ "$solves" -lt "$MINIMUM_SOLVES" ]; then
             echo "::error::Only $solves solves checked, below the floor of $MINIMUM_SOLVES"
             exit 1

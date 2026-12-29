@@ -1,5 +1,7 @@
 package io.github.oluies.prima
 
+import io.github.oluies.prima.kernels.Float32Kernels
+
 /** Direct tests for the Farkas certificates.
   *
   * Reaching these only through end-to-end solves leaves most of their branches
@@ -562,6 +564,18 @@ class CertificatesSuite extends munit.FunSuite:
     b.lessThan(Seq(0 -> 1.0), 0.0)
     b.greaterThan(Seq(1 -> 1.0), -1e20)
     assertEquals(Certificates.primalInfeasibility(b.build()._1, Array(1.0, 1.0, 0.0)), Some(0.0))
+  }
+
+  test("what float32 products hide does not make a certificate") {
+    val i = LpFixtures.gainlessInFloat32
+    PdhgMethod.values.foreach { method =>
+      val params = PdhgParams(epsAbs = 1e-5, epsRel = 1e-5, maxIterations = 5_000, method = method)
+      val s      = Pdhg.solveWith(i.problem, params, Float32Kernels())
+      assert(s.status == SolveStatus.IterationLimit || s.status == SolveStatus.Optimal, s"$method: ${s.status}")
+    }
+    // And one that is there is still found.
+    val unbounded = Pdhg.solveWith(LpFixtures.unbounded.problem, PdhgParams(epsAbs = 1e-5, epsRel = 1e-5), Float32Kernels())
+    assertEquals(unbounded.status, SolveStatus.DualInfeasible)
   }
 
   test("random problems with a solution are never called infeasible or unbounded") {

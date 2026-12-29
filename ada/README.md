@@ -284,16 +284,16 @@ precision are not ported. The last run:
 
 ```text
 regressions: 53 of 53
-fixtures: 30
-  CONSISTENT: 30 of 30
-  PDHG_PATH: 30 of 30
-  PDHG_ANSWER: 26 of 26
+fixtures: 31
+  CONSISTENT: 31 of 31
+  PDHG_PATH: 31 of 31
+  PDHG_ANSWER: 27 of 27
   CERTIFICATE: 4 of 4
-  KKT_SECTION: 26 of 26
-  PRESOLVE_SECTION: 30 of 30
-  RESTORED_SECTION: 29 of 29
-  SOLVED_SECTION: 29 of 29
-  KKT fields bit for bit: 104 of 104
+  KKT_SECTION: 27 of 27
+  PRESOLVE_SECTION: 31 of 31
+  RESTORED_SECTION: 30 of 30
+  SOLVED_SECTION: 30 of 30
+  KKT fields bit for bit: 108 of 108
   presolve solves that fell back to the original: 1
   skipped: float32 and mixed (single-precision kernels and mixed precision are not ported)
 PASSED

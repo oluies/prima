@@ -17,6 +17,9 @@ use crate::reproducible::{min, pow};
 use crate::scaling::{self, ScaledProblem, ScalingParams};
 use crate::sparse::SparseMatrix;
 
+/// The least tolerance a certificate from a float32 backend is held to.
+const FLOAT32_TOLERANCE: f64 = 1e-6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolveStatus {
     Optimal,
@@ -604,6 +607,31 @@ impl<'a> Solve<'a> {
         k.axpby_into(weight, &self.kty, 1.0, &mut self.sum_kty);
     }
 
+    /// Whether what is in the host buffers is a certificate.
+    ///
+    /// Products computed in float32 are off by about 1e-7 of their terms, which can make a
+    /// shortfall look like none. So what passes on them is tested again on products computed
+    /// here in double precision (oluies/prima#90), at a tolerance float32 iterates can meet.
+    fn classify(&self) -> Option<SolveStatus> {
+        let test = |tolerance: f64, kx: Option<&[f64]>, kty: Option<&[f64]>| {
+            certificates::classify_with(
+                self.problem,
+                &self.host_x,
+                &self.host_y,
+                tolerance,
+                kx,
+                kty,
+                &self.column_norms,
+                &self.row_norms,
+            )
+        };
+        let tolerance = self.params.infeasibility_tolerance;
+        let found = test(tolerance, Some(&self.host_kx), Some(&self.host_kty))?;
+        let holds = self.k.supports_float64()
+            || test(tolerance.max(FLOAT32_TOLERANCE), None, None) == Some(found);
+        holds.then_some(found)
+    }
+
     fn checkpoint(&mut self) -> Option<(SolveStatus, KktError)> {
         // Recompute K x rather than trust the incremental update's accumulated rounding.
         self.k.spmv(&self.matrix, &self.x, &mut self.kx);
@@ -611,16 +639,7 @@ impl<'a> Solve<'a> {
         if self.converged(&current) {
             return Some((SolveStatus::Optimal, current));
         }
-        if let Some(status) = certificates::classify_with(
-            self.problem,
-            &self.host_x,
-            &self.host_y,
-            self.params.infeasibility_tolerance,
-            Some(&self.host_kx),
-            Some(&self.host_kty),
-            &self.column_norms,
-            &self.row_norms,
-        ) {
+        if let Some(status) = self.classify() {
             return Some((status, current));
         }
         let current_error = current.weighted(self.primal_weight);
@@ -635,16 +654,7 @@ impl<'a> Solve<'a> {
         // settles on it. `evaluate_average` has just left the average in the host buffers, so
         // `classify` reads it and `finish` returns it as the certificate.
         if let Some(avg) = average
-            && let Some(status) = certificates::classify_with(
-                self.problem,
-                &self.host_x,
-                &self.host_y,
-                self.params.infeasibility_tolerance,
-                Some(&self.host_kx),
-                Some(&self.host_kty),
-                &self.column_norms,
-                &self.row_norms,
-            )
+            && let Some(status) = self.classify()
         {
             return Some((status, avg));
         }

@@ -233,17 +233,19 @@ After the fixtures' reports the checker prints two lines a caller can put floors
 second only when every fixture passes:
 
 ```
-solves checked: 89 (78 optimal, 8 Farkas, 3 ray); skipped: 1
+solves checked: 91 (80 optimal, 8 Farkas, 3 ray); skipped: 2
+  skipped  gainless-in-float32.json float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
-all 30 fixtures pass (binary64 data)
+all 31 fixtures pass (binary64 data)
 ```
 
 A solve counts as checked when its checks were made, whether or not they passed; a solve that
 was skipped, or could not be read, does not. The number of fixtures alone does not show how
 much was checked: a fixture whose solves were all skipped would still be a fixture. On the
-current fixtures the 90 solves (30 fixtures, three each) are 78 `Optimal`, 8 `PrimalInfeasible`,
-3 `DualInfeasible` and one `IterationLimit`, `float32` on `presolve-slows-infeasibility`, which
-at single precision does not reach a certificate in its 20,000 iterations.
+current fixtures the 93 solves (31 fixtures, three each) are 80 `Optimal`, 8 `PrimalInfeasible`,
+3 `DualInfeasible` and two `IterationLimit`, both `float32`: `presolve-slows-infeasibility`, which
+at single precision does not reach a certificate in its 20,000 iterations, and
+`gainless-in-float32`, which does not reach its optimum there.
 
 The `certificate` field is new: `FixtureExport.scala` writes it for a solve of the problem itself
 that ends `PrimalInfeasible` or `DualInfeasible`. Presolve's `restored` and `solved` have none,
@@ -252,7 +254,7 @@ a certificate for the original.
 
 ### What it finds
 
-On the current fixtures, all 30 pass by default. Two things are reported rather than failed,
+On the current fixtures, all 31 pass by default. Two things are reported rather than failed,
 and `--strict` fails on them:
 
 - **Primal points outside their box.** On the eight `random-feasible-*` instances the exported
@@ -263,9 +265,11 @@ and `--strict` fails on them:
   `optimal_of_kkt` needs it to be zero.
 - **A float32 certificate looser than declared.** `presolve-hides-infeasibility`'s `float32`
   solve declared `PrimalInfeasible` at the default 1e-8, measured from float32 matrix products.
-  Recomputed exactly, its shortfall is 7.1e-8. Prima itself does not take a float32 certificate
-  at 1e-8: `MixedPrecision` loosens the device's tolerance to 1e-5 and re-tests in double, so by
-  default the checker holds `float32` certificates to 1e-5. Its value is positive, and
+  Recomputed exactly, its shortfall is 7.1e-8. Prima recomputes those products in double precision
+  before it accepts one, but holds it to 1e-6 at the tightest, which is what float32 iterates can
+  meet. To get one at 1e-8 use `MixedPrecision`, which loosens the device's tolerance to 1e-5 and
+  re-tests in double at the caller's. By default the checker therefore holds `float32`
+  certificates to 1e-5. Its value is positive, and
   `farkas_radius` with `ε = 7.1e-8` still excludes feasible points of `‖x‖₂` below 5e10.
 
 Two certificates are exact. `infeasible`'s `float32` dual has a shortfall of exactly zero, so

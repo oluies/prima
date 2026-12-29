@@ -217,6 +217,16 @@ object LpFixtures:
     b.equalityConstraint(Seq(0 -> -1.0, 2 -> 0.53, 3 -> 0.5), 0.0)
     Instance("gainless-unboundedness", b.build()._1, Some(1.7424), None, SolveStatus.Optimal)
 
+  /** As [[gainlessUnboundedness]], and called unbounded only on float32 kernels, whose rounded
+    * products hide what the direction falls short by.
+    */
+  val gainlessInFloat32: Instance =
+    val b = LpProblem.builder(4)
+    Seq(1200000.0, -182.9, 2400000.0, 708.0).zipWithIndex.foreach((c, j) => b.objectiveCoefficient(j, c))
+    (0 until 4).foreach(j => b.bounds(j, 0.0, inf))
+    b.equalityConstraint(Seq(1 -> 0.31, 3 -> -1.2), 0.0)
+    Instance("gainless-in-float32", b.build()._1, Some(0.0), None, SolveStatus.Optimal)
+
   /** oluies/prima#27 again: noaidi's `store-bank` network at a hundredfold load (86 rows,
     * 49 columns, 24 equalities), infeasible as HiGHS also finds. Unlike
     * [[presolveHidesInfeasibility]] its presolved form is slower, not stuck: the average

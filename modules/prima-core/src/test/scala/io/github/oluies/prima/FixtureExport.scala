@@ -171,8 +171,8 @@ object FixtureExport:
     write(hidden.name, json(hidden.name, hidden.problem, Some(hidden)))
     val slow = LpFixtures.presolveSlowsInfeasibility
     write(slow.name, json(slow.name, slow.problem, Some(slow)))
-    // #86: solvable, and called infeasible and unbounded by directions that gain nothing.
-    Seq(LpFixtures.gainlessInfeasibility, LpFixtures.gainlessUnboundedness)
+    // #86 and #90: solvable, and called infeasible and unbounded by directions that gain nothing.
+    Seq(LpFixtures.gainlessInfeasibility, LpFixtures.gainlessUnboundedness, LpFixtures.gainlessInFloat32)
       .foreach(i => write(i.name, json(i.name, i.problem, Some(i))))
 
   /** min 1e9*x over x in [0, inf) and the singleton row x >= -5e-8, which x's bound beats. */

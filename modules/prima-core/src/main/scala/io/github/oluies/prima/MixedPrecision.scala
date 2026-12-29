@@ -134,10 +134,9 @@ object MixedPrecision:
       val reduced = Pdhg.solveWith(problem, reducedParams, device, cancelled)
 
       // A certificate found on the device was established at the loosened
-      // tolerance above — a thousandfold relaxation by default — from matrix
-      // products computed in float32. Returning that as the final answer would
-      // mean reporting a problem infeasible on evidence the caller never asked
-      // to be enough, with no double-precision check anywhere in the path.
+      // tolerance above — a thousandfold relaxation by default. Returning that as
+      // the final answer would mean reporting a problem infeasible on evidence
+      // the caller never asked to be enough.
       //
       // So it is re-tested here in full precision at the caller's own tolerance.
       // That costs a couple of sparse products against a whole refinement pass,

@@ -127,8 +127,8 @@ pub fn solve(
     };
     let reduced = pdhg::solve_on(problem, &reduced_params, device, None, cancelled);
 
-    // A device certificate was established at the loosened tolerance from float32 products,
-    // so it is re-tested here in double precision at the caller's own before it is trusted.
+    // A device certificate was established at the loosened tolerance, so it is
+    // re-tested here in double precision at the caller's own before it is trusted.
     let certificate_holds = matches!(
         reduced.status,
         SolveStatus::PrimalInfeasible | SolveStatus::DualInfeasible

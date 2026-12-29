@@ -121,9 +121,20 @@ private[prima] abstract class PdhgSolve(
 
   /** Certificates are tested on the host mirror, which [[evaluate]] has just
     * filled with the unscaled iterate and its matrix products.
+    *
+    * Products computed in float32 are off by about 1e-7 of their terms, which can make a shortfall
+    * look like none. So what passes on them is tested again on products computed here in double
+    * precision (oluies/prima#90). That test is no tighter than float32 iterates can meet: held to
+    * the default 1e-8 it would refuse true certificates too.
     */
   protected def classify(): Option[SolveStatus] =
-    Certificates.classify(problem, hostX, hostY, params.infeasibilityTolerance, hostKx, hostKtY)
+    val tolerance = params.infeasibilityTolerance
+    val found     = Certificates.classify(problem, hostX, hostY, tolerance, hostKx, hostKtY)
+    if k.capabilities.supportsFloat64 then found
+    else
+      found.filter { status =>
+        Certificates.classify(problem, hostX, hostY, math.max(tolerance, PdhgSolve.Float32Tolerance)).contains(status)
+      }
 
   protected def converged(error: KktError): Boolean =
     Kkt.convergence(error, rhsNorm, objectiveNorm, params.epsAbs, params.epsRel).converged
@@ -166,3 +177,7 @@ private[prima] abstract class PdhgSolve(
     )
 
 end PdhgSolve
+
+private[prima] object PdhgSolve:
+  /** The least tolerance a certificate from a float32 backend is held to. */
+  private val Float32Tolerance = 1e-6

@@ -17,6 +17,15 @@ pub fn Status.name(s: Status) -> str {
 /// Whether the status settles the problem.
 pub fn Status.is_conclusive(s: Status) -> bool { s is .Optimal | .PrimalInfeasible | .DualInfeasible }
 
+/// How the iterates are accelerated.
+@derive(Copy, Eq, Show) pub enum Method {
+    /// An adaptive step, and restarts at the current iterate or the average.
+    Average
+    /// Restarted Halpern PDHG; see `halpern.blood`. Of the restart parameters it reads
+    /// `restart_artificial`, and it does not read `weight_smoothing`.
+    Halpern
+}
+
 @derive(Copy, Eq) pub struct Params {
     eps_abs: f64 = 1e-8
     eps_rel: f64 = 1e-8
@@ -28,6 +37,7 @@ pub fn Status.is_conclusive(s: Status) -> bool { s is .Optimal | .PrimalInfeasib
     restart_necessary: f64 = 0.8
     restart_artificial: f64 = 0.36
     weight_smoothing: f64 = 0.5
+    method: Method = Method.Average
 }
 
 @derive(Eq) pub struct Solution {
@@ -46,11 +56,26 @@ pub fn Status.is_conclusive(s: Status) -> bool { s is .Optimal | .PrimalInfeasib
 
 const MAX_STEP_TRIALS: u64 = 60
 
-struct Solver {
+/// What the methods have in common: the scaled problem, and the evaluation of an iterate against
+/// the problem as it was given.
+struct Base {
     n: u64
     m: u64
     scaled: Scaled
     matrix_t: Matrix
+    /// The iterate last evaluated, in the original problem's coordinates.
+    host_x: Vec<f64>
+    host_y: Vec<f64>
+    host_kx: Vec<f64>
+    host_kty: Vec<f64>
+    rhs_norm: f64
+    objective_norm: f64
+    column_norms: Vec<f64>
+    row_norms: Vec<f64>
+}
+
+struct Solver {
+    base: Base
     x: Vec<f64>
     y: Vec<f64>
     kx: Vec<f64>
@@ -68,15 +93,6 @@ struct Solver {
     sum_kty: Vec<f64>
     x_restart: Vec<f64>
     y_restart: Vec<f64>
-    /// The iterate last evaluated, in the original problem's coordinates.
-    host_x: Vec<f64>
-    host_y: Vec<f64>
-    host_kx: Vec<f64>
-    host_kty: Vec<f64>
-    rhs_norm: f64
-    objective_norm: f64
-    column_norms: Vec<f64>
-    row_norms: Vec<f64>
     step_size: f64
     weight: f64
     weight_sum: f64
@@ -89,36 +105,95 @@ struct Solver {
 
 fn zeros(n: u64) -> Vec<f64> { Vec.filled<f64>(n, 0.0) }
 
-fn Solver.new(p: Problem, params: Params) -> Solver {
+fn Base.new(p: Problem, params: Params) -> Base {
     let n = p.num_variables()
     let m = p.num_constraints()
     let scaled = p.scaled(params.scaling)
     let matrix_t = scaled.problem.matrix.transpose()
-    let bound = scaled.problem.matrix.spectral_norm_bound()
-    let c_norm = norm2(scaled.problem.objective)
-    let q_norm = norm2(scaled.problem.rhs)
-    // Zero, projected into the box.
-    let x = zeros(n)
-    for i in 0..n {
-        let l = scaled.problem.lower[i]
-        let u = scaled.problem.upper[i]
+    Base {
+        n, m, scaled, matrix_t
+        host_x: zeros(n), host_y: zeros(m), host_kx: zeros(m), host_kty: zeros(n)
+        rhs_norm: norm2(p.rhs)
+        objective_norm: norm2(p.objective)
+        column_norms: p.matrix.column_norms()
+        row_norms: p.matrix.row_norms()
+    }
+}
+
+/// Zero, projected into the box.
+fn Base.start(b: Base) -> Vec<f64> {
+    let x = zeros(b.n)
+    for i in 0..b.n {
+        let l = b.scaled.problem.lower[i]
+        let u = b.scaled.problem.upper[i]
         x[i] = if 0.0 < l { l } else if 0.0 > u { u } else { 0.0 }
     }
-    let kx = scaled.problem.matrix.multiply(x)
-    let kty = matrix_t.multiply(zeros(m))
+    x
+}
+
+/// Evaluate `factor` times an iterate and its products, leaving it in the host buffers. The
+/// factor, which makes an average of a sum, comes first and the unscaling second, as two
+/// roundings; a factor of one changes no bit.
+fn Base.evaluate(mut b: Base, p: Problem, factor: f64, x: [f64], y: [f64], kx: [f64], kty: [f64]) -> Kkt {
+    for i in 0..b.n {
+        b.host_x[i] = factor * x[i] * b.scaled.col_scale[i]
+        b.host_kty[i] = factor * kty[i] / b.scaled.col_scale[i]
+    }
+    for r in 0..b.m {
+        b.host_y[r] = factor * y[r] * b.scaled.row_scale[r]
+        b.host_kx[r] = factor * kx[r] / b.scaled.row_scale[r]
+    }
+    p.evaluate_with(b.host_x, b.host_y, b.host_kx, b.host_kty)
+}
+
+fn Base.converged(b: Base, params: Params, k: Kkt) -> bool {
+    let gap = (k.primal_objective - k.dual_objective).abs()
+    k.is_finite()
+        && k.primal_residual <= params.eps_abs + params.eps_rel * b.rhs_norm
+        && k.dual_residual <= params.eps_abs + params.eps_rel * b.objective_norm
+        && gap <= params.eps_abs + params.eps_rel * (k.primal_objective.abs() + k.dual_objective.abs())
+}
+
+/// What the evaluated iterate certifies, infeasibility first.
+fn Base.certified(b: Base, p: Problem, tolerance: f64) -> Option<Status> {
+    if p.primal_infeasibility(b.host_y, b.host_kty, b.column_norms) is .Some(v) {
+        if v <= tolerance { return .Some(.PrimalInfeasible) }
+    }
+    if p.dual_infeasibility(b.host_x, b.host_kx, b.row_norms) is .Some(v) {
+        if v <= tolerance { return .Some(.DualInfeasible) }
+    }
+    .None
+}
+
+/// The verdict on the direction in the host buffers, and its evaluation, with its products
+/// computed from it in the problem's own units.
+fn Base.confirmed(mut b: Base, p: Problem, tolerance: f64) -> Option<(Status, Kkt)> {
+    p.matrix.multiply_into(b.host_x, mut b.host_kx)
+    p.matrix.transpose().multiply_into(b.host_y, mut b.host_kty)
+    if b.certified(p, tolerance) is .Some(status) {
+        return .Some((status, p.evaluate_with(b.host_x, b.host_y, b.host_kx, b.host_kty)))
+    }
+    .None
+}
+
+fn Solver.new(p: Problem, params: Params) -> Solver {
+    let base = Base.new(p, params)
+    let n = base.n
+    let m = base.m
+    let bound = base.scaled.problem.matrix.spectral_norm_bound()
+    let c_norm = norm2(base.scaled.problem.objective)
+    let q_norm = norm2(base.scaled.problem.rhs)
+    let x = base.start()
+    let kx = base.scaled.problem.matrix.multiply(x)
+    let kty = base.matrix_t.multiply(zeros(m))
     Solver {
-        n, m, scaled, matrix_t
+        base
         x_restart: x.clone()
         x, kx, kty
         y: zeros(m), y_restart: zeros(m)
         x_next: zeros(n), y_next: zeros(m), x_bar: zeros(n), kx_bar: zeros(m)
         dx: zeros(n), dy: zeros(m), kdx: zeros(m)
         sum_x: zeros(n), sum_y: zeros(m), sum_kx: zeros(m), sum_kty: zeros(n)
-        host_x: zeros(n), host_y: zeros(m), host_kx: zeros(m), host_kty: zeros(n)
-        rhs_norm: norm2(p.rhs)
-        objective_norm: norm2(p.objective)
-        column_norms: p.matrix.column_norms()
-        row_norms: p.matrix.row_norms()
         step_size: if bound > 0.0 { 1.0 / bound } else { 1.0 }
         weight: if c_norm > 0.0 && q_norm > 0.0 { c_norm / q_norm } else { 1.0 }
         weight_sum: 0.0
@@ -128,42 +203,10 @@ fn Solver.new(p: Problem, params: Params) -> Solver {
     }
 }
 
-/// Evaluate the iterate, or the average since the last restart, leaving it in the host buffers.
-/// The average is formed first and unscaled second, as two roundings.
+/// Evaluate the iterate, or the average since the last restart.
 fn Solver.evaluate(mut s: Solver, p: Problem, average: bool) -> Kkt {
-    let inv = 1.0 / s.weight_sum
-    for i in 0..s.n {
-        let x = if average { inv * s.sum_x[i] } else { s.x[i] }
-        let kty = if average { inv * s.sum_kty[i] } else { s.kty[i] }
-        s.host_x[i] = x * s.scaled.col_scale[i]
-        s.host_kty[i] = kty / s.scaled.col_scale[i]
-    }
-    for r in 0..s.m {
-        let y = if average { inv * s.sum_y[r] } else { s.y[r] }
-        let kx = if average { inv * s.sum_kx[r] } else { s.kx[r] }
-        s.host_y[r] = y * s.scaled.row_scale[r]
-        s.host_kx[r] = kx / s.scaled.row_scale[r]
-    }
-    p.evaluate_with(s.host_x, s.host_y, s.host_kx, s.host_kty)
-}
-
-fn Solver.converged(s: Solver, params: Params, k: Kkt) -> bool {
-    let gap = (k.primal_objective - k.dual_objective).abs()
-    k.is_finite()
-        && k.primal_residual <= params.eps_abs + params.eps_rel * s.rhs_norm
-        && k.dual_residual <= params.eps_abs + params.eps_rel * s.objective_norm
-        && gap <= params.eps_abs + params.eps_rel * (k.primal_objective.abs() + k.dual_objective.abs())
-}
-
-/// What the evaluated iterate certifies, infeasibility first.
-fn Solver.certified(s: Solver, p: Problem, tolerance: f64) -> Option<Status> {
-    if p.primal_infeasibility(s.host_y, s.host_kty, s.column_norms) is .Some(v) {
-        if v <= tolerance { return .Some(.PrimalInfeasible) }
-    }
-    if p.dual_infeasibility(s.host_x, s.host_kx, s.row_norms) is .Some(v) {
-        if v <= tolerance { return .Some(.DualInfeasible) }
-    }
-    .None
+    if average { s.base.evaluate(p, 1.0 / s.weight_sum, s.sum_x, s.sum_y, s.sum_kx, s.sum_kty) }
+    else { s.base.evaluate(p, 1.0, s.x, s.y, s.kx, s.kty) }
 }
 
 /// One accepted step, or the trials that led to a fixed point; gives the movement.
@@ -173,12 +216,12 @@ fn Solver.step(mut s: Solver) -> f64 {
         trials = trials + 1
         let tau = s.step_size / s.weight
         let sigma = s.step_size * s.weight
-        prima.kernels.primal_step(s.x, s.kty, s.scaled.problem.objective, s.scaled.problem.lower,
-            s.scaled.problem.upper, tau, mut s.x_next)
+        prima.kernels.primal_step(s.x, s.kty, s.base.scaled.problem.objective, s.base.scaled.problem.lower,
+            s.base.scaled.problem.upper, tau, mut s.x_next)
         // Extrapolate the primal before the dual sees it.
         prima.kernels.axpby(2.0, s.x_next, -1.0, s.x, mut s.x_bar)
-        s.scaled.problem.matrix.multiply_into(s.x_bar, mut s.kx_bar)
-        prima.kernels.dual_step(s.y, s.kx_bar, s.scaled.problem.rhs, sigma, s.scaled.problem.num_equalities, mut s.y_next)
+        s.base.scaled.problem.matrix.multiply_into(s.x_bar, mut s.kx_bar)
+        prima.kernels.dual_step(s.y, s.kx_bar, s.base.scaled.problem.rhs, sigma, s.base.scaled.problem.num_equalities, mut s.y_next)
         prima.kernels.axpby(1.0, s.x_next, -1.0, s.x, mut s.dx)
         prima.kernels.axpby(1.0, s.y_next, -1.0, s.y, mut s.dy)
         // K dx from the extrapolation, without another sparse product.
@@ -197,7 +240,7 @@ fn Solver.step(mut s: Solver) -> f64 {
             prima.kernels.axpby_into(0.5, s.kx_bar, 0.5, mut s.kx)
             prima.kernels.copy(s.x_next, mut s.x)
             prima.kernels.copy(s.y_next, mut s.y)
-            s.matrix_t.multiply_into(s.y, mut s.kty)
+            s.base.matrix_t.multiply_into(s.y, mut s.kty)
             let w = s.step_size
             s.weight_sum = s.weight_sum + w
             prima.kernels.axpby_into(w, s.x, 1.0, mut s.sum_x)
@@ -213,17 +256,17 @@ fn Solver.step(mut s: Solver) -> f64 {
 
 fn Solver.checkpoint(mut s: Solver, p: Problem, params: Params) -> Option<(Status, Kkt)> {
     // Recomputed, so the incremental update's rounding does not build up.
-    s.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
+    s.base.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
     let current = s.evaluate(p, false)
-    if s.converged(params, current) { return .Some((Status.Optimal, current)) }
-    if s.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, current)) }
+    if s.base.converged(params, current) { return .Some((Status.Optimal, current)) }
+    if s.base.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, current)) }
     let current_error = current.weighted(s.weight)
     let average_error = std.f64.INFINITY
     if s.weight_sum > 0.0 {
         let average = s.evaluate(p, true)
-        if s.converged(params, average) { return .Some((Status.Optimal, average)) }
+        if s.base.converged(params, average) { return .Some((Status.Optimal, average)) }
         // The current iterate can orbit a ray that the average settles on.
-        if s.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, average)) }
+        if s.base.certified(p, params.infeasibility_tolerance) is .Some(status) { return .Some((status, average)) }
         average_error = average.weighted(s.weight)
     }
     let candidate = prima.reproducible.min(current_error, average_error)
@@ -241,11 +284,11 @@ fn Solver.checkpoint(mut s: Solver, p: Problem, params: Params) -> Option<(Statu
 fn Solver.restart(mut s: Solver, p: Problem, params: Params, use_average: bool) {
     if use_average {
         let inv = 1.0 / s.weight_sum
-        for i in 0..s.n {
+        for i in 0..s.base.n {
             s.x[i] = inv * s.sum_x[i]
             s.kty[i] = inv * s.sum_kty[i]
         }
-        for r in 0..s.m {
+        for r in 0..s.base.m {
             s.y[r] = inv * s.sum_y[r]
             s.kx[r] = inv * s.sum_kx[r]
         }
@@ -275,16 +318,16 @@ fn Solver.restart(mut s: Solver, p: Problem, params: Params, use_average: bool) 
 
 fn Solver.run(mut s: Solver, p: Problem, params: Params) -> (Status, Kkt) {
     let initial = s.evaluate(p, false)
-    if s.converged(params, initial) { return (Status.Optimal, initial) }
+    if s.base.converged(params, initial) { return (Status.Optimal, initial) }
     s.error_at_restart = initial.weighted(s.weight)
     while true {
         let movement = s.step()
         s.iteration = s.iteration + 1
         if movement == 0.0 {
             // A fixed point; whether it is optimal is decided on a fresh K x.
-            s.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
+            s.base.scaled.problem.matrix.multiply_into(s.x, mut s.kx)
             let k = s.evaluate(p, false)
-            return (if s.converged(params, k) { Status.Optimal } else { Status.NumericalError }, k)
+            return (if s.base.converged(params, k) { Status.Optimal } else { Status.NumericalError }, k)
         }
         if s.iteration % params.evaluation_frequency == 0 {
             if s.checkpoint(p, params) is .Some(outcome) { return outcome }
@@ -300,20 +343,35 @@ pub fn Problem.solve(p: Problem, params: Params) -> Solution fails { Invalid } {
     if params.max_iterations == 0 || params.evaluation_frequency == 0 {
         fail Invalid { why: "max_iterations and evaluation_frequency must be positive" }
     }
-    let s = Solver.new(p, params)
-    let (status, kkt) = s.run(p, params)
+    match params.method {
+        .Average => {
+            let s = Solver.new(p, params)
+            let (status, kkt) = s.run(p, params)
+            s.base.solution(p, status, kkt, s.iteration, s.restarts, s.step_size, s.weight)
+        }
+        .Halpern => {
+            let s = Halpern.new(p, params)
+            let (status, kkt) = s.run(p, params)
+            s.base.solution(p, status, kkt, s.iteration, s.restarts, s.step_size, s.weight)
+        }
+    }
+}
+
+/// The solution in the host buffers, where every end of a solve evaluates last.
+fn Base.solution(b: Base, p: Problem, status: Status, kkt: Kkt, iterations: u64, restarts: u64,
+    step_size: f64, primal_weight: f64) -> Solution {
     let reduced_costs: Vec<f64> = []
-    for i in 0..s.n { reduced_costs.push(p.objective[i] - s.host_kty[i]) }
+    for i in 0..b.n { reduced_costs.push(p.objective[i] - b.host_kty[i]) }
     Solution {
         status
-        primal: s.host_x.clone()
-        dual: s.host_y.clone()
+        primal: b.host_x.clone()
+        dual: b.host_y.clone()
         reduced_costs
         objective: kkt.primal_objective
-        iterations: s.iteration
-        restarts: s.restarts
+        iterations
+        restarts
         kkt
-        step_size: s.step_size
-        primal_weight: s.weight
+        step_size
+        primal_weight
     }
 }

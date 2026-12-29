@@ -719,7 +719,7 @@ jobs:
           blood check
           blood test 2>&1 | tee test.log
           passed=$(grep -oE 'passed=[0-9]+' test.log | grep -oE '[0-9]+' | tail -n 1 || true)
-          MINIMUM_BLOOD_TESTS=10
+          MINIMUM_BLOOD_TESTS=14
           if [ "${passed:-0}" -lt "$MINIMUM_BLOOD_TESTS" ]; then
             echo "::error::Only ${passed:-0} Blood tests passed, below the floor of $MINIMUM_BLOOD_TESTS"
             exit 1
@@ -731,7 +731,7 @@ jobs:
         run: |
           set -euo pipefail
           blood run --release -- ../fixtures/lp | tee conformance.log
-          tail -n 5 conformance.log >> "$GITHUB_STEP_SUMMARY"
+          tail -n 6 conformance.log >> "$GITHUB_STEP_SUMMARY"
 
       # The optional HiGHS package, last, so that everything above is seen to need no HiGHS. The
       # program fails if it compared less than the fixtures hold.

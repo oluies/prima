@@ -2,7 +2,8 @@
 
 Prima's LP core in [Blood](https://github.com/anomalyco/blood), a systems language from Anomaly.
 It follows the Rust port function by function: the sparse matrix, the LP, KKT evaluation, the
-certificates, scaling, restarted PDHG on float64, and presolve with postsolve.
+certificates, scaling, restarted PDHG on float64 by either of its methods, and presolve with
+postsolve.
 
 This is an experiment. Blood is in early pre-alpha and promises no compatibility between
 releases, so the port is tied to one compiler, 0.0.23, and may need changes for the next. It is
@@ -12,17 +13,21 @@ not published, and nothing else in Prima depends on it.
 
 `conformance.blood` runs every fixture in `../fixtures/lp` and compares bits:
 
-- the status, iterations and restarts of each solve; the solution of an optimal one; the
+- the status, iterations and restarts of each solve, by the default method and by Halpern's; the
+  solution of an optimal one; the
   certificate of an infeasible or unbounded one;
+- that a Halpern solve of a problem with a solution, kept going after rounding has stopped it, is
+  never called infeasible or unbounded;
 - presolve's counts, its reduced problem, the restored solution, and the solve that falls back to
   the original problem;
 - the KKT error of each optimal answer, evaluated afresh.
 
 ```text
 fixtures: 31
-  solves on Scala's path: 31, certificates 4
+  solves on Scala's path: 31, by Halpern's method 31, certificates 8
+  kept going by Halpern's method after it stalled: 27
   presolve: reduced 30, restored 30, solved 30, fell back 1
-  optima compared bit for bit: 81
+  optima compared bit for bit: 108
 PASSED
 ```
 
@@ -79,6 +84,9 @@ made the difference, in case it helps another numeric program in Blood:
 - **Check where the hot loop lands.** On Apple silicon the same instructions took
   1.27 s a solve or 1.55 s, by the address of the matrix-vector product's inner loop alone; the
   comment on `kernels.multiply` says more.
+
+`Params { method: Method.Halpern }` solves by restarted Halpern PDHG, which `halpern.blood` describes.
+It took TIMES demo12 to 1e-4 in 5.1 s, where the default took 15.3 s.
 
 The compiler's own options (`--opt 3`, `--lto thin`, `BLOOD_CPU=native`) made no difference.
 `blood profile prima.bench.main --lines --no-checksum -- FILE.json 2` finds the hot lines.

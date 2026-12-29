@@ -9,7 +9,7 @@ WebAssembly, for a clock).
 
 ```toml
 [dependencies]
-prima-lp = "0.4"
+prima-lp = "0.5"
 ```
 
 ```rust

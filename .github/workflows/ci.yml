@@ -731,7 +731,7 @@ jobs:
         run: |
           set -euo pipefail
           blood run --release -- ../fixtures/lp | tee conformance.log
-          tail -n 5 conformance.log >> "$GITHUB_STEP_SUMMARY"
+          tail -n 6 conformance.log >> "$GITHUB_STEP_SUMMARY"
 
       # The optional HiGHS package, last, so that everything above is seen to need no HiGHS. The
       # program fails if it compared less than the fixtures hold.

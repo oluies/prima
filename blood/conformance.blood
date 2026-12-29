@@ -79,6 +79,7 @@ struct Tally {
     fixtures: u64
     paths: u64
     halpern: u64
+    stalls: u64
     optima: u64
     certificates: u64
     reduced: u64
@@ -172,6 +173,17 @@ fn Tally.solved_as(mut t: Tally, what: str, p: prima.Problem, params: prima.Para
     }
 }
 
+/// At tolerances nothing meets, a solve goes on after rounding has stopped it. The way since the
+/// last restart is rounding too by then, and must not pass for a certificate.
+fn Tally.stalled(mut t: Tally, name: str, p: prima.Problem) fails { prima.Invalid } {
+    let s = p.solve(prima.Params {
+        eps_abs: 0.0, eps_rel: 0.0, max_iterations: 5000, evaluation_frequency: 7, method: prima.Method.Halpern
+    })?
+    t.expect(s.status == prima.Status.IterationLimit || s.status == prima.Status.Optimal,
+        "$name: ${s.status.name()} after ${s.iterations} iterations, of a problem with a solution")
+    t.stalls = t.stalls + 1
+}
+
 fn Tally.check(mut t: Tally, f: Fixture) fails { prima.Invalid } {
     let p = problem(f)
     t.fixtures = t.fixtures + 1
@@ -190,6 +202,7 @@ fn Tally.check(mut t: Tally, f: Fixture) fails { prima.Invalid } {
     t.paths = t.paths + 1
     t.solved_as("${f.name}.halpern", p, prima.Params { method: prima.Method.Halpern, ..params }, f.halpern)?
     t.halpern = t.halpern + 1
+    if f.scala.status == "Optimal" { t.stalled(f.name, p)? }
 
     let want = f.presolve
     match p.presolve()? {
@@ -245,7 +258,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invali
         for e in std.sys.Fs.list(dir)? { if e.name.ends_with(".json") { names.push(e.name.clone()) } }
         names.sort()
         let t = Tally {
-            failures: [], fixtures: 0, paths: 0, halpern: 0, optima: 0, certificates: 0, reduced: 0, restored: 0, solved: 0
+            failures: [], fixtures: 0, paths: 0, halpern: 0, stalls: 0, optima: 0, certificates: 0, reduced: 0, restored: 0, solved: 0
             fell_back: 0
         }
         for name in names {
@@ -255,10 +268,11 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invali
         for line in t.failures { std.sys.Stdio.write_out("FAIL $line\n")? }
         std.sys.Stdio.write_out("fixtures: ${t.fixtures}\n")?
         std.sys.Stdio.write_out("  solves on Scala's path: ${t.paths}, by Halpern's method ${t.halpern}, certificates ${t.certificates}\n")?
+        std.sys.Stdio.write_out("  kept going by Halpern's method after it stalled: ${t.stalls}\n")?
         std.sys.Stdio.write_out("  presolve: reduced ${t.reduced}, restored ${t.restored}, solved ${t.solved}, fell back ${t.fell_back}\n")?
         std.sys.Stdio.write_out("  optima compared bit for bit: ${t.optima}\n")?
         // The counts of the fixtures as they stand, so that a comparison that stops running shows.
-        t.expect(t.fixtures >= 31 && t.halpern >= 31 && t.certificates >= 8 && t.reduced >= 30 && t.restored >= 30
+        t.expect(t.fixtures >= 31 && t.halpern >= 31 && t.stalls >= 27 && t.certificates >= 8 && t.reduced >= 30 && t.restored >= 30
             && t.solved >= 30 && t.fell_back >= 1, "fewer comparisons than there are fixtures for")
         if t.failures.len() > 0 {
             std.sys.Stdio.write_out("FAILED: ${t.failures.len()}\n")?

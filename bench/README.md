@@ -33,7 +33,7 @@ noaidi, which has that model, and its numbers are in the page.
 
 ## What it needs
 
-`cargo`, a C++17 compiler with `cmake` and `ninja`, `node`, `java`, `sbt`, `alr`, `blood` 0.0.23
+`cargo`, a C++17 compiler with `cmake` and `ninja`, `node`, `java`, `sbt`, `alr`, `blood` 0.0.26
 and `uv` on the PATH. The WebAssembly and Python packages are the published ones, at the version
 in `rust/prima-wasm/js/package.json`; the rest is built from the working tree.
 

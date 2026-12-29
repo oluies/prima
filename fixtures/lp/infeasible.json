@@ -19,5 +19,7 @@
     "unbounded_if_feasible": false
   },
   "float32": {"status": "PrimalInfeasible", "iterations": 768, "restarts": 5, "certificate": [3.94077184E10,3.94077184E10]},
+  "halpern": {"status": "PrimalInfeasible", "iterations": 256, "restarts": 2, "certificate": [1.242496255306291E7,1.2424962320265014E7]},
+  "halpern_float32": {"status": "PrimalInfeasible", "iterations": 3200, "restarts": 8, "certificate": [4.815517178343572E20,4.815517178343572E20]},
   "mixed": {"reduced_iterations": 384, "reduced_restarts": 3, "refinement_iterations": 576, "refined": true, "solution": {"status": "PrimalInfeasible", "iterations": 576, "restarts": 4, "certificate": [2.7794329534740854E12,2.779432969153059E12]}}
 }

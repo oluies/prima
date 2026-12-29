@@ -25,7 +25,8 @@ The problem has the same fields as `scipy.optimize.linprog` and the Python `prim
   meaning no bound.
 - **`integrality`** is non-zero for an integer column; a single number applies to all columns.
 - **Options** go in a second argument: `tol`, `maxIterations`, `timeLimit` (seconds), `presolve`,
-  `maxNodes` and `gap`.
+  `maxNodes`, `gap`, and `method`: `"halpern"` for restarted Halpern PDHG, a newer form of the
+  method that needs fewer iterations on most large models and more on some.
 - **The marginals** follow scipy's sign convention: each one is the derivative of the optimal
   objective with respect to its right-hand side.
 

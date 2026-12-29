@@ -103,13 +103,27 @@ const canonical = (d) => [
 ];
 const signed = (v) => (typeof v === "string" ? Number(v) : v);
 
+describe("method", () => {
+  const cover = { c: [30, 60], A_eq: [[1, 1]], b_eq: [120], bounds: [[0, 100], [0, 50]] };
+  test("halpern reaches the same optimum, for an LP and a MILP", () => {
+    for (const problem of [cover, { ...cover, integrality: 1 }]) {
+      const r = linprog(problem, { method: "halpern" });
+      assert.equal(r.status, "Optimal");
+      assert.ok(Math.abs(r.fun - 4200) < 1e-3, `${r.fun}`);
+    }
+  });
+  test("an unknown one is refused", () => {
+    assert.throws(() => linprog(cover, { method: "simplex" }), RangeError);
+  });
+});
+
 describe("the shared fixtures, bit for bit", () => {
   const lp = json("lp/");
   test("there are LP fixtures", () => assert.ok(lp.length >= 25, `${lp.length}`));
   for (const d of lp) {
-    test(`LP ${d.name}`, () => {
-      const r = solveLp(...canonical(d), 1e-9, 1e-9, 200_000, undefined, false);
-      const want = d.scala;
+    for (const section of ["scala", "halpern"]) test(`LP ${d.name}, ${section}`, () => {
+      const r = solveLp(...canonical(d), 1e-9, 1e-9, 200_000, undefined, false, section === "halpern");
+      const want = d[section];
       assert.equal(r.status, want.status);
       assert.deepEqual([r.iterations, r.restarts], [want.iterations, want.restarts]);
       if (want.status === "Optimal") {

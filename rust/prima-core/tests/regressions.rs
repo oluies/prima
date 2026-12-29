@@ -703,3 +703,82 @@ fn of_two_singleton_rows_with_nearly_one_bound_the_one_that_supplied_it_takes_th
     assert_eq!(s.dual, vec![1e9, 0.0, 1.0]);
     assert_eq!(s.dual_objective_value, 4.0);
 }
+
+#[test]
+fn halpern_reaches_the_same_answers_through_presolve_and_branch_and_bound() {
+    use prima_lp::PdhgMethod::Halpern;
+    let halpern = PdhgParams {
+        method: Halpern,
+        ..params()
+    };
+    let p = fixture("economic-dispatch");
+    let (a, h) = (
+        prima_lp::solve(&p, &params()),
+        prima_lp::solve(&p, &halpern),
+    );
+    let presolved = presolve(&p).solve(&halpern, &|| false);
+    for s in [&h, &presolved] {
+        assert_eq!(s.status, SolveStatus::Optimal);
+        assert!((s.objective_value - a.objective_value).abs() < 1e-5 * a.objective_value.abs());
+    }
+    assert_ne!(a.iterations, h.iterations, "the method was not passed on");
+    // Starting from its own answer takes no iterations.
+    let again = prima_lp::pdhg::solve_with(
+        &p,
+        &halpern,
+        Some(&prima_lp::WarmStart::from_solution(&h)),
+        &|| false,
+    );
+    assert_eq!((again.status, again.iterations), (SolveStatus::Optimal, 0));
+
+    // max 5x + 4y over 6x + 4y <= 24, x + 2y <= 6, integers: 20 at (4, 0).
+    let mut b = LpBuilder::new(2);
+    b.objective_coefficient(0, -5.0)
+        .objective_coefficient(1, -4.0);
+    b.bounds(0, 0.0, 10.0).bounds(1, 0.0, 10.0);
+    b.greater_than(vec![(0, -6.0), (1, -4.0)], -24.0);
+    b.greater_than(vec![(0, -1.0), (1, -2.0)], -6.0);
+    let bnb = prima_lp::BnbParams {
+        lp: halpern,
+        ..Default::default()
+    };
+    let s = prima_lp::milp::solve(&b.build().0, &[0, 1], &bnb);
+    assert_eq!(s.status, prima_lp::MilpStatus::Optimal);
+    assert!(
+        (s.objective_value + 20.0).abs() < 1e-5,
+        "{}",
+        s.objective_value
+    );
+}
+
+#[test]
+fn halpern_never_calls_a_stalled_solvable_problem_infeasible_or_unbounded() {
+    use prima_lp::kernels::{F32Kernels, F64Kernels, Kernels};
+    let never = PdhgParams {
+        eps_abs: 0.0,
+        eps_rel: 0.0,
+        max_iterations: 5_000,
+        evaluation_frequency: 7,
+        method: prima_lp::PdhgMethod::Halpern,
+        ..Default::default()
+    };
+    for name in [
+        "gainless-infeasibility",
+        "gainless-unboundedness",
+        "gainless-in-float32",
+        "degenerate",
+        "free-sign",
+        "random-feasible-1",
+    ] {
+        let kernels: [&dyn Kernels; 2] = [&F64Kernels, &F32Kernels];
+        for k in kernels {
+            let s = prima_lp::pdhg::solve_on(&fixture(name), &never, k, None, &|| false);
+            assert!(
+                matches!(s.status, SolveStatus::IterationLimit | SolveStatus::Optimal),
+                "{name} on {}: {:?}",
+                k.name(),
+                s.status
+            );
+        }
+    }
+}

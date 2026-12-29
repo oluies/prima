@@ -8,6 +8,7 @@
 
 pub mod certificates;
 mod clock;
+mod halpern;
 #[cfg(feature = "highs")]
 pub mod highs;
 pub mod kernels;
@@ -22,10 +23,11 @@ pub mod problem;
 pub mod reproducible;
 pub mod scaling;
 pub mod sparse;
+mod spectral_norm;
 
 pub use kkt::{KktError, evaluate};
 pub use milp::{BnbParams, MilpSolution, MilpStatus};
-pub use pdhg::{LpSolution, PdhgParams, SolveStatus, WarmStart, solve};
+pub use pdhg::{LpSolution, PdhgMethod, PdhgParams, SolveStatus, WarmStart, solve};
 pub use presolve::{PresolveResult, presolve};
 pub use problem::{LpBuilder, LpProblem};
 pub use sparse::SparseMatrix;

@@ -96,19 +96,6 @@ and one of TIMES demo12, which has 4,485, 1.8 times. More threads added little. 
 operations and need cores to themselves: with several solves running at once this was up to twice
 as slow as the default, so there, run each solve on one thread.
 
-A newer form of the method, restarted Halpern PDHG, can be chosen instead. It is in Scala only,
-from 0.5.0.
-
-```scala
-Pdhg.solve(problem, PdhgParams(method = PdhgMethod.Halpern))
-```
-
-On 15 variants of five real models it took 1.8 times fewer iterations at a tolerance of 1e-4 and 2.4
-times fewer at 1e-6, over those both methods solved. On one thread demo12 was 3.5 times as fast at
-1e-4, and scigrid-de 1.4 times at 1e-4 and 2.2 times at 1e-6. It is not always faster: one variant
-took a third more iterations. It works with `ParallelKernels` too, again to the same last bit, and
-its answers are as accurate as the tolerance asks but not bit for bit those of the default.
-
 **Scala.js** needs **Scala.js 1.23.0 or later**, which the artifacts are built with; an older
 linker fails with missing classes. Name the platform artifact: `%%%` in sbt where the Scala.js
 plugin provides it, the explicit suffix where it does not, and `::` before the version in
@@ -178,6 +165,35 @@ error against the original problem. Run one with:
 ```bash
 sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"
 ```
+
+### The Halpern method
+
+A newer form of the method, restarted Halpern PDHG, can be chosen instead of the default. It is in
+Scala from 0.5.0, and in Rust, Python and JavaScript from the release after that.
+
+```scala
+Pdhg.solve(problem, PdhgParams(method = PdhgMethod.Halpern))
+```
+
+```rust
+solve(&problem, &PdhgParams { method: PdhgMethod::Halpern, ..Default::default() })
+```
+
+```python
+linprog(c, A_ub, b_ub, method="halpern")
+```
+
+```js
+linprog(problem, { method: "halpern" })
+```
+
+On 15 variants of five real models it took 1.8 times fewer iterations at a tolerance of 1e-4 and 2.4
+times fewer at 1e-6, over those both methods solved. In Scala, on one thread, demo12 was 3.5 times as
+fast at 1e-4, and scigrid-de 1.4 times at 1e-4 and 2.2 times at 1e-6; in Rust demo12 was 2.8 times as
+fast. It is not always faster: one variant took a third more iterations.
+
+Its answers are as accurate as the tolerance asks, but not bit for bit those of the default. Scala
+and Rust give the same bits as each other, and so does `ParallelKernels`. [References](#references) has the papers.
 
 ### HiGHS instead of Prima
 
@@ -308,7 +324,7 @@ reaches, and every other implementation is tested against those files.
 | | Where | Covers | Against the fixtures | Published |
 | --- | --- | --- | --- | --- |
 | Scala 3 | `modules/` | everything | writes them | Maven Central, JVM and Scala.js |
-| Rust | `rust/prima-core` | everything but the Halpern method | bit for bit, same iterations and restarts | crates.io |
+| Rust | `rust/prima-core` | everything | bit for bit, same iterations and restarts | crates.io |
 | Python | `rust/prima-py` | bindings over Rust | Scala's exact bits | PyPI |
 | JavaScript | `rust/prima-wasm` | Rust as WebAssembly | Scala's exact bits | npm |
 | C++17 | `cpp/` | LP core and MPS reader | bit for bit | no |
@@ -318,8 +334,8 @@ reaches, and every other implementation is tested against those files.
 
 "LP core" is the sparse matrix, the LP problem, scaling, restarted PDHG, KKT evaluation, the
 infeasibility certificates and presolve. The C++, SPARK and Blood ports leave out mixed precision,
-the SIMD kernels, branch-and-bound and the modelling layer, and SPARK and Blood also the MPS
-reader, warm starts, time limits and cancellation.
+the SIMD kernels, the Halpern method, branch-and-bound and the modelling layer, and SPARK and Blood
+also the MPS reader, warm starts, time limits and cancellation.
 
 Bit for bit covers the solution of an optimal solve, with its status, iterations and restarts,
 and in the Rust, C++, SPARK and Blood ports the certificate of an infeasible or unbounded one.
@@ -447,6 +463,27 @@ shared fixtures the WebAssembly build reaches Scala's bits too: WebAssembly's fl
 IEEE 754 throughout, and the solver's only transcendental function is fdlibm's `pow` in pure
 Rust. The `clock` module swaps `std::time::Instant`, which panics on `wasm32-unknown-unknown`,
 for `performance.now()`. `rust/prima-wasm/js/README.md` has the details. Install it with `npm install prima-lp`.
+
+## References
+
+The methods Prima implements, and where they come from:
+
+- **PDHG.** A. Chambolle and T. Pock, "A First-Order Primal-Dual Algorithm for Convex Problems with
+  Applications to Imaging", *Journal of Mathematical Imaging and Vision* 40 (2011), 120-145.
+  [doi:10.1007/s10851-010-0251-1](https://doi.org/10.1007/s10851-010-0251-1)
+- **PDLP, the default method.** D. Applegate, M. Díaz, O. Hinder, H. Lu, M. Lubin, B. O'Donoghue and
+  W. Schudy, "Practical Large-Scale Linear Programming using Primal-Dual Hybrid Gradient" (2021).
+  [arXiv:2106.04756](https://arxiv.org/abs/2106.04756). The scaling, the adaptive step, the restarts
+  and the primal weight follow it.
+- **Halpern's iteration.** B. Halpern, "Fixed points of nonexpanding maps", *Bulletin of the American
+  Mathematical Society* 73 (1967), 957-961.
+  [doi:10.1090/S0002-9904-1967-11864-0](https://doi.org/10.1090/S0002-9904-1967-11864-0). Each step is
+  drawn back towards the starting point, by less every time.
+- **Restarted Halpern PDHG.** H. Lu and J. Yang, "Restarted Halpern PDHG for Linear Programming"
+  (2024). [arXiv:2407.16144](https://arxiv.org/abs/2407.16144)
+- **cuPDLPx, whose restarts, constant step and primal weight the Halpern method takes.** H. Lu,
+  Z. Peng and J. Yang, "cuPDLPx: A Further Enhanced GPU-Based First-Order Solver for Linear
+  Programming" (2025). [arXiv:2507.14051](https://arxiv.org/abs/2507.14051)
 
 ## Contributing
 

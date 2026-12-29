@@ -4,8 +4,11 @@
 //! The scaled problem is `min (Dc c) . x~` subject to `(Dr A Dc) x~ (= or >=) Dr q` and
 //! `l / Dc <= x~ <= u / Dc`, with `x = Dc x~` and `y = Dr y~`.
 
+use std::sync::{Arc, OnceLock};
+
 use crate::problem::LpProblem;
 use crate::sparse::SparseMatrix;
+use crate::spectral_norm;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScalingParams {
@@ -36,9 +39,21 @@ pub struct ScaledProblem {
     pub problem: LpProblem,
     pub row_scale: Vec<f64>,
     pub col_scale: Vec<f64>,
+    /// See [`spectral_norm`](Self::spectral_norm).
+    norm: Arc<OnceLock<f64>>,
 }
 
 impl ScaledProblem {
+    /// The scaled matrix's spectral norm, estimated from below. Kept with the plan, because
+    /// branch-and-bound solves every node over one scaled matrix. Only
+    /// [`PdhgMethod::Halpern`](crate::PdhgMethod::Halpern) reads it, so the default method does
+    /// not pay for it.
+    pub(crate) fn spectral_norm(&self) -> f64 {
+        *self
+            .norm
+            .get_or_init(|| spectral_norm::estimate(&self.problem.constraint_matrix))
+    }
+
     pub fn unscale_primal(&self, x: &[f64]) -> Vec<f64> {
         x.iter().zip(&self.col_scale).map(|(v, d)| v * d).collect()
     }
@@ -63,6 +78,7 @@ pub(crate) struct ScalingPlan {
     matrix: SparseMatrix,
     row_scale: Vec<f64>,
     col_scale: Vec<f64>,
+    norm: Arc<OnceLock<f64>>,
 }
 
 impl ScalingPlan {
@@ -97,6 +113,7 @@ impl ScalingPlan {
             },
             row_scale: row_scale.clone(),
             col_scale: col_scale.clone(),
+            norm: Arc::clone(&self.norm),
         }
     }
 }
@@ -144,6 +161,7 @@ pub(crate) fn plan(problem: &LpProblem, params: &ScalingParams) -> ScalingPlan {
         matrix,
         row_scale,
         col_scale,
+        norm: Arc::default(),
     }
 }
 

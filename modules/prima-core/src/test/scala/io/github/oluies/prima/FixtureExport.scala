@@ -132,6 +132,11 @@ object FixtureExport:
     // checked, the second warm-started from the first.
     val float32 = Pdhg.solveWith(p, float32Params, Float32Kernels())
     sb ++= s"  \"float32\": ${solutionJson(p, float32, certificate = true)},\n"
+    // The other method, on both precisions.
+    val halpern = Pdhg.solve(p, params.copy(method = PdhgMethod.Halpern))
+    sb ++= s"  \"halpern\": ${solutionJson(p, halpern, certificate = true)},\n"
+    val halpern32 = Pdhg.solveWith(p, float32Params.copy(method = PdhgMethod.Halpern), Float32Kernels())
+    sb ++= s"  \"halpern_float32\": ${solutionJson(p, halpern32, certificate = true)},\n"
     val mixed = MixedPrecision.solve(p, params, Float32Kernels())
     sb ++= s"  \"mixed\": {\"reduced_iterations\": ${mixed.reducedIterations}, " +
       s"\"reduced_restarts\": ${mixed.reducedRestarts}, " +

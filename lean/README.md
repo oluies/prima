@@ -156,8 +156,8 @@ nothing, which is the point `Presolve.scala` makes about `unboundedIfFeasible`, 
 ## The fixture checker
 
 `FixtureCheck.lean` imports only Lean's core (`Lean.Data.Json`), so the executable does not
-link Mathlib. For each fixture it reads the problem and the `scala`, `float32` and
-`mixed.solution` solves, all three of which must be there:
+link Mathlib. For each fixture it reads the problem and the `scala`, `float32`,
+`halpern`, `halpern_float32` and `mixed.solution` solves, all five of which must be there:
 
 - `Optimal`: recomputes the primal and dual residuals, both objectives and the gap exactly from
   the exported primal and dual, and compares them with `Kkt.convergence`'s tolerances at the
@@ -233,19 +233,20 @@ After the fixtures' reports the checker prints two lines a caller can put floors
 second only when every fixture passes:
 
 ```
-solves checked: 91 (80 optimal, 8 Farkas, 3 ray); skipped: 2
+solves checked: 151 (134 optimal, 12 Farkas, 5 ray); skipped: 4
   skipped  gainless-in-float32.json float32: IterationLimit, no verdict to check
+  skipped  presolve-hides-infeasibility.json halpern_float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
+  skipped  presolve-slows-infeasibility.json halpern_float32: IterationLimit, no verdict to check
 all 31 fixtures pass (binary64 data)
 ```
 
 A solve counts as checked when its checks were made, whether or not they passed; a solve that
 was skipped, or could not be read, does not. The number of fixtures alone does not show how
 much was checked: a fixture whose solves were all skipped would still be a fixture. On the
-current fixtures the 93 solves (31 fixtures, three each) are 80 `Optimal`, 8 `PrimalInfeasible`,
-3 `DualInfeasible` and two `IterationLimit`, both `float32`: `presolve-slows-infeasibility`, which
-at single precision does not reach a certificate in its 20,000 iterations, and
-`gainless-in-float32`, which does not reach its optimum there.
+current fixtures the 155 solves (31 fixtures, five each) are 134 `Optimal`, 12 `PrimalInfeasible`,
+5 `DualInfeasible` and four `IterationLimit`, all at single precision, which in its 20,000
+iterations reaches neither an answer nor a certificate there.
 
 The `certificate` field is new: `FixtureExport.scala` writes it for a solve of the problem itself
 that ends `PrimalInfeasible` or `DualInfeasible`. Presolve's `restored` and `solved` have none,

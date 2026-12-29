@@ -361,6 +361,62 @@ fn pdhg_takes_scalas_path_on_every_fixture() {
     );
 }
 
+/// The restarted Halpern method, on both precisions: Scala's path, answer and certificate.
+#[test]
+fn halpern_takes_scalas_path_and_reaches_its_answer() {
+    use prima_lp::PdhgMethod::Halpern;
+    let double = prima_lp::PdhgParams {
+        method: Halpern,
+        ..fixture_params()
+    };
+    let single = prima_lp::PdhgParams {
+        eps_abs: 1e-5,
+        eps_rel: 1e-5,
+        max_iterations: 20_000,
+        ..double.clone()
+    };
+    let (mut optima, mut certificates) = (0, 0);
+    for (name, d) in lp_fixtures() {
+        let p = problem(&d);
+        let runs: [(&str, _, &dyn prima_lp::kernels::Kernels); 2] = [
+            ("halpern", &double, &prima_lp::kernels::F64Kernels),
+            ("halpern_float32", &single, &prima_lp::kernels::F32Kernels),
+        ];
+        for (section, params, kernels) in runs {
+            let want = &d[section];
+            let s = prima_lp::pdhg::solve_on(&p, params, kernels, None, &|| false);
+            let what = format!("{name}.{section}");
+            assert_eq!(s.status.name(), want["status"].as_str().unwrap(), "{what}");
+            assert_eq!(
+                (s.iterations as u64, s.restarts as u64),
+                (
+                    want["iterations"].as_u64().unwrap(),
+                    want["restarts"].as_u64().unwrap()
+                ),
+                "{what}: iterations, restarts"
+            );
+            if want["status"] == "Optimal" {
+                for (field, got) in [
+                    ("primal", &s.primal),
+                    ("dual", &s.dual),
+                    ("reduced_costs", &s.reduced_costs),
+                ] {
+                    assert_bits(&what, field, got, &floats(&want[field], f64::NAN));
+                }
+                let objective = want["objective"].as_f64().unwrap();
+                assert_bits(&what, "objective", &[s.objective_value], &[objective]);
+                optima += 1;
+            }
+            certificates += assert_certificate(&name, section, &s, want);
+        }
+    }
+    assert!(optima >= 50, "only {optima} optima compared");
+    assert!(
+        certificates >= 6,
+        "only {certificates} certificates compared"
+    );
+}
+
 fn reduced_problem(d: &Value) -> LpProblem {
     problem(d)
 }

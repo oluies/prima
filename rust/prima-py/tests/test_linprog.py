@@ -133,8 +133,9 @@ def _lp_fixtures():
     return sorted((FIXTURES / "lp").glob("*.json"))
 
 
+@pytest.mark.parametrize("section", ["scala", "halpern"])
 @pytest.mark.parametrize("path", _lp_fixtures(), ids=lambda p: p.stem)
-def test_reaches_scalas_bits_on_the_shared_fixtures(path):
+def test_reaches_scalas_bits_on_the_shared_fixtures(path, section):
     # The binding adds nothing between Python and the Rust core, which the conformance tests
     # hold to Scala bit for bit; so the same holds from here.
     d = json.loads(path.read_text())
@@ -153,8 +154,9 @@ def test_reaches_scalas_bits_on_the_shared_fixtures(path):
         max_iterations=200_000,
         time_limit=None,
         presolve=False,
+        halpern=section == "halpern",
     )
-    want = d["scala"]
+    want = d[section]
     assert r["status"] == want["status"]
     assert (r["iterations"], r["restarts"]) == (want["iterations"], want["restarts"])
     if want["status"] == "Optimal":
@@ -366,6 +368,20 @@ def test_highs_refuses_what_prima_refuses(kwargs, integrality):
 def test_highs_refuses_a_coefficient_it_would_drop():
     with pytest.raises(ValueError, match="HiGHS would take for zero"):
         linprog([1], A_ub=[[-1e-12]], b_ub=[-1], method="highs")
+
+
+@pytest.mark.parametrize("integrality", [None, 1])
+def test_halpern_reaches_the_same_optimum(integrality):
+    res = linprog(
+        [30, 60],
+        A_eq=[[1, 1]],
+        b_eq=[120],
+        bounds=[(0, 100), (0, 50)],
+        integrality=integrality,
+        method="halpern",
+    )
+    assert res.status == "Optimal"
+    assert res.fun == pytest.approx(4200, rel=1e-6)
 
 
 def test_an_unknown_method_is_refused():

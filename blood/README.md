@@ -19,10 +19,10 @@ not published, and nothing else in Prima depends on it.
 - the KKT error of each optimal answer, evaluated afresh.
 
 ```text
-fixtures: 28
-  solves on Scala's path: 28, certificates 4
-  presolve: reduced 27, restored 27, solved 27, fell back 1
-  optima compared bit for bit: 72
+fixtures: 31
+  solves on Scala's path: 31, certificates 4
+  presolve: reduced 30, restored 30, solved 30, fell back 1
+  optima compared bit for bit: 81
 PASSED
 ```
 

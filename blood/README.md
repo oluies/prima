@@ -23,11 +23,11 @@ not published, and nothing else in Prima depends on it.
 - the KKT error of each optimal answer, evaluated afresh.
 
 ```text
-fixtures: 31
-  solves on Scala's path: 31, by Halpern's method 31, certificates 8
-  kept going by Halpern's method after it stalled: 27
-  presolve: reduced 30, restored 30, solved 30, fell back 1
-  optima compared bit for bit: 108
+fixtures: 32
+  solves on Scala's path: 32, by Halpern's method 32, certificates 8
+  kept going by Halpern's method after it stalled: 28
+  presolve: reduced 31, restored 31, solved 31, fell back 1
+  optima compared bit for bit: 112
 PASSED
 ```
 

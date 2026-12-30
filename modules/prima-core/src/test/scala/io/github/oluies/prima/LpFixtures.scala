@@ -227,6 +227,34 @@ object LpFixtures:
     b.equalityConstraint(Seq(1 -> 0.31, 3 -> -1.2), 0.0)
     Instance("gainless-in-float32", b.build()._1, Some(0.0), None, SolveStatus.Optimal)
 
+  /** oluies/prima#98, noaidi's `signed` network: its dual converges so much faster than its primal
+    * that the Halpern method's weight followed it down to rounding, and the solve stalled.
+    */
+  val dualConvergesFirst: Instance =
+    val matrix = SparseMatrix.fromTriplets(
+      12,
+      30,
+      Seq(
+        (0, 0, 1.0), (0, 1, 1.0), (0, 3, -1.0), (1, 2, 1.0), (1, 3, 1.0), (1, 4, -1.0),
+        (1, 5, 1.0), (1, 9, -1.0), (2, 10, 1.0), (2, 11, 1.0), (2, 13, -1.0), (3, 12, 1.0),
+        (3, 13, 1.0), (3, 14, -1.0), (3, 15, 1.0), (3, 19, -1.0), (4, 20, 1.0), (4, 21, 1.0),
+        (4, 23, -1.0), (5, 22, 1.0), (5, 23, 1.0), (5, 24, -1.0), (5, 25, 1.0), (5, 29, -1.0),
+        (6, 4, 1.1111111111111112), (6, 5, -0.9), (6, 6, 1.0), (6, 7, 1.0), (7, 6, -1.0), (7, 14, 1.1111111111111112),
+        (7, 15, -0.9), (7, 16, 1.0), (7, 17, 1.0), (8, 16, -1.0), (8, 24, 1.1111111111111112), (8, 25, -0.9),
+        (8, 26, 1.0), (8, 27, 1.0), (9, 8, 1.0), (9, 9, 1.0), (10, 8, -1.0), (10, 18, 1.0),
+        (10, 19, 1.0), (11, 18, -1.0), (11, 28, 1.0), (11, 29, 1.0),
+      ),
+    )
+    val problem = LpProblem(
+      objective = IArray(10.0, -20.0, 30.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 10.0, -20.0, 40.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 10.0, -20.0, 35.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5),
+      constraintMatrix = matrix,
+      rhs = IArray(50.0, 95.0, 60.0, 110.0, 40.0, 85.0, 20.0, 0.0, 0.0, 5.0, 0.0, 0.0),
+      numEqualities = 12,
+      variableLower = IArray(0.0, 0.0, 0.0, -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, ninf, 0.0, 0.0, 0.0, -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, ninf, 0.0, 0.0, 0.0, -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, ninf),
+      variableUpper = IArray(300.0, 30.0, 300.0, 60.0, 20.0, 20.0, 40.0, 0.0, 15.0, inf, 300.0, 30.0, 300.0, 60.0, 20.0, 20.0, 40.0, 0.0, 15.0, inf, 300.0, 30.0, 300.0, 60.0, 20.0, 20.0, 40.0, 0.0, 15.0, inf),
+    )
+    Instance("dual-converges-first", problem, Some(2971.6), None, SolveStatus.Optimal)
+
   /** oluies/prima#27 again: noaidi's `store-bank` network at a hundredfold load (86 rows,
     * 49 columns, 24 equalities), infeasible as HiGHS also finds. Unlike
     * [[presolveHidesInfeasibility]] its presolved form is slower, not stuck: the average

@@ -284,16 +284,16 @@ method, single-precision kernels and mixed precision are not ported. The last ru
 
 ```text
 regressions: 53 of 53
-fixtures: 31
-  CONSISTENT: 31 of 31
-  PDHG_PATH: 31 of 31
-  PDHG_ANSWER: 27 of 27
+fixtures: 32
+  CONSISTENT: 32 of 32
+  PDHG_PATH: 32 of 32
+  PDHG_ANSWER: 28 of 28
   CERTIFICATE: 4 of 4
-  KKT_SECTION: 27 of 27
-  PRESOLVE_SECTION: 31 of 31
-  RESTORED_SECTION: 30 of 30
-  SOLVED_SECTION: 30 of 30
-  KKT fields bit for bit: 108 of 108
+  KKT_SECTION: 28 of 28
+  PRESOLVE_SECTION: 32 of 32
+  RESTORED_SECTION: 31 of 31
+  SOLVED_SECTION: 31 of 31
+  KKT fields bit for bit: 112 of 112
   presolve solves that fell back to the original: 1
   skipped: halpern, halpern_float32, float32 and mixed (the Halpern method, single-precision kernels and mixed precision are not ported)
 PASSED

@@ -260,7 +260,7 @@ many optimal points.
   answer was thrown away.
 - **OR-Tools** (`prima-ortools`): GLOP and PDLP.
 - **HiGHS**, in every language: on random problems and Prima's own in Scala and Python, and on all
-  31 shared LP fixtures in the others.
+  32 shared LP fixtures in the others.
 - **Netlib** (`prima-netlib`): when Prima claims an optimum it has to be the published one, and
   it may never claim one for the infeasible problems. It does not solve them all; a named subset
   has to be solved. The corpus is a download, so this is run by hand and not in CI.

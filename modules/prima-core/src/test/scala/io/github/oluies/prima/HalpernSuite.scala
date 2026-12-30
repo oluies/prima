@@ -106,6 +106,13 @@ class HalpernSuite extends munit.FunSuite:
     }
   }
 
+  test("nor does it on float32 kernels, where rounding is larger") {
+    val i = LpFixtures.dualConvergesFirst
+    val s = Pdhg.solveWith(i.problem, params.copy(epsAbs = 1e-5, epsRel = 1e-5, maxIterations = 10_000), Float32Kernels())
+    assertEquals(s.status, SolveStatus.Optimal)
+    assert(relative(s.objectiveValue, i.expectedObjective.get) < 1e-4, s"${s.objectiveValue}")
+  }
+
   test("a solve that can only stall is never called infeasible or unbounded") {
     // Nothing meets these tolerances, so the solve goes on after rounding has stopped it. The way
     // since the last restart is then rounding too, and must not pass for a certificate.

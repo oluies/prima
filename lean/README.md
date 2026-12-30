@@ -235,8 +235,8 @@ second only when every fixture passes:
 
 ```
 solves checked: 155 (138 optimal, 12 Farkas, 5 ray); skipped: 5
-  skipped  dual-converges-first.json halpern_float32: IterationLimit, no verdict to check
   skipped  gainless-in-float32.json float32: IterationLimit, no verdict to check
+  skipped  gainless-unboundedness.json halpern_float32: IterationLimit, no verdict to check
   skipped  presolve-hides-infeasibility.json halpern_float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json halpern_float32: IterationLimit, no verdict to check

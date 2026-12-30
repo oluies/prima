@@ -30,6 +30,9 @@ const ERROR_DECAY: f64 = 0.3;
 /// Well above rounding, and well below a way that matters; see [`HalpernSolve::restart`].
 const LEAST_WAY: f64 = 1e-9;
 
+/// The same for a float32 backend, whose rounding is about 1e-7 (oluies/prima#102).
+const LEAST_WAY_FLOAT32: f64 = 1e-4;
+
 pub(crate) struct HalpernSolve<'a> {
     base: Base<'a>,
 
@@ -274,10 +277,15 @@ impl<'a> HalpernSolve<'a> {
         let k = self.base.k;
         k.axpby(1.0, &self.xt, -1.0, &self.x0, &mut self.dx);
         k.axpby(1.0, &self.yt, -1.0, &self.y0, &mut self.dy);
+        let least = if k.supports_float64() {
+            LEAST_WAY
+        } else {
+            LEAST_WAY_FLOAT32
+        };
         let way = |moved: &[f64], at: &[f64]| {
             let came = k.squared_norm(moved).sqrt();
             if came > 0.0 {
-                max(came, LEAST_WAY * k.squared_norm(at).sqrt())
+                max(came, least * k.squared_norm(at).sqrt())
             } else {
                 0.0
             }

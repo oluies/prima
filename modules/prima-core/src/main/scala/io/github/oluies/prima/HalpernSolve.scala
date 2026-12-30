@@ -224,9 +224,11 @@ private[prima] final class HalpernSolve(
     k.copy(ktYT, ktY)
     restarts += 1
 
+  private val leastWay = if k.capabilities.supportsFloat64 then LeastWay else LeastWayFloat32
+
   private def way(moved: k.Vec, at: k.Vec): Double =
     val came = math.sqrt(k.squaredNorm(moved))
-    if came > 0.0 then math.max(came, LeastWay * math.sqrt(k.squaredNorm(at))) else 0.0
+    if came > 0.0 then math.max(came, leastWay * math.sqrt(k.squaredNorm(at))) else 0.0
 
 end HalpernSolve
 
@@ -242,5 +244,8 @@ private[prima] object HalpernSolve:
   // Well above rounding, and well below a way that matters. On 3,800 random problems anything from
   // 1e-8 to 1e-10 did as well.
   private val LeastWay = 1e-9
+
+  // The same for a float32 backend, whose rounding is about 1e-7 (oluies/prima#102).
+  private val LeastWayFloat32 = 1e-4
 
   private def finite(bounds: Array[Double]): Array[Double] = bounds.filter(_.isFinite)

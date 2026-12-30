@@ -44,14 +44,14 @@ implementations and on several threads, compare Prima with HiGHS, and show where
 
 ## Installing
 
-The latest release is **0.6.0** (2026-12-29), published from one tag to all four registries.
+The latest release is **0.6.1** (2026-12-30), published from one tag to all four registries.
 
 | For | Package | Coordinates |
 | --- | --- | --- |
-| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.6.0` |
-| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.6.0` |
-| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.6.0` |
-| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.6.0` |
+| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.6.1` |
+| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.6.1` |
+| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.6.1` |
+| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.6.1` |
 | Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.6"` |
 
 ### Scala, from Maven Central
@@ -62,13 +62,13 @@ cannot read it, and **JDK 21 or later**.
 ```scala
 // sbt
 libraryDependencies ++= Seq(
-  "io.github.oluies" %% "prima-core"  % "0.6.0",
-  "io.github.oluies" %% "prima-model" % "0.6.0",   // the modelling layer, optional
+  "io.github.oluies" %% "prima-core"  % "0.6.1",
+  "io.github.oluies" %% "prima-model" % "0.6.1",   // the modelling layer, optional
 )
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core:0.6.0   // scala-cli
+//> using dep io.github.oluies::prima-core:0.6.1   // scala-cli
 ```
 
 | Module | What it adds | JVM | Scala.js |
@@ -102,12 +102,12 @@ plugin provides it, the explicit suffix where it does not, and `::` before the v
 scala-cli.
 
 ```scala
-libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.6.0"           // sbt with %%%
-libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.6.0"    // sbt without it
+libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.6.1"           // sbt with %%%
+libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.6.1"    // sbt without it
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core::0.6.0   // scala-cli, with --js
+//> using dep io.github.oluies::prima-core::0.6.1   // scala-cli, with --js
 //> using jsVersion 1.23.0
 ```
 
@@ -169,7 +169,8 @@ sbt "primaExamples/runMain io.github.oluies.prima.examples.ModelExample"
 ### The Halpern method
 
 A newer form of the method, restarted Halpern PDHG, can be chosen instead of the default. It is in
-Scala from 0.5.0, and in Rust, Python and JavaScript from 0.6.0. The Blood port has it too.
+Scala from 0.5.0, and in Rust, Python and JavaScript from 0.6.0; use 0.6.1 or later, as
+it could stall at tight tolerances before. The Blood port has it too.
 
 ```scala
 Pdhg.solve(problem, PdhgParams(method = PdhgMethod.Halpern))

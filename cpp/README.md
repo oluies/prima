@@ -33,12 +33,12 @@ Every check the Rust suite makes for this scope, at the Rust suite's bar or stri
 
 | Check | Fixtures | Compared |
 | --- | --- | --- |
-| Each LP fixture is a consistent problem and survives `FromTriplets` unchanged | 31 | structure and values |
-| KKT of Scala's primal and dual | 27 optimal | all four fields bit for bit (Rust allows 1e-12) |
-| PDHG at 1e-9 | 31 | status, iterations and restarts exactly; for the 27 optima objective, primal, dual and reduced costs bit for bit |
-| Presolve | 31 | statistics and flags; for the 30 not proven infeasible, the reduced problem bit for bit |
-| Presolve, solve the reduced problem, restore | 30 | status, iterations, restarts; for optima objective, primal, dual and reduced costs bit for bit |
-| `PresolveResult::Solve` at `fallback_max_iterations` | 30, one taking the fallback | status, summed iterations, restarts; dual bit for bit for optima |
+| Each LP fixture is a consistent problem and survives `FromTriplets` unchanged | 32 | structure and values |
+| KKT of Scala's primal and dual | 28 optimal | all four fields bit for bit (Rust allows 1e-12) |
+| PDHG at 1e-9 | 32 | status, iterations and restarts exactly; for the 28 optima objective, primal, dual and reduced costs bit for bit |
+| Presolve | 32 | statistics and flags; for the 31 not proven infeasible, the reduced problem bit for bit |
+| Presolve, solve the reduced problem, restore | 31 | status, iterations, restarts; for optima objective, primal, dual and reduced costs bit for bit |
+| `PresolveResult::Solve` at `fallback_max_iterations` | 31, one taking the fallback | status, summed iterations, restarts; dual bit for bit for optima |
 | MPS reader on `tiny.mps` and `demo12.mps.gz` | 2 | shape and eight checksums, bit for bit (Rust allows 1e-12) |
 
 Two things make that possible, and the build and the code keep both:

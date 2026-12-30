@@ -97,6 +97,15 @@ class HalpernSuite extends munit.FunSuite:
     }
   }
 
+  test("a dual that converges first does not take the primal's step with it") {
+    val i = LpFixtures.dualConvergesFirst
+    Seq(1e-8, 1e-9).foreach { eps =>
+      val s = Pdhg.solve(i.problem, params.copy(epsAbs = eps, epsRel = eps, maxIterations = 10_000))
+      assertOptimal(i.problem, s, s"at $eps")
+      assert(relative(s.objectiveValue, i.expectedObjective.get) < 1e-6, s"at $eps: ${s.objectiveValue}")
+    }
+  }
+
   test("a solve that can only stall is never called infeasible or unbounded") {
     // Nothing meets these tolerances, so the solve goes on after rounding has stopped it. The way
     // since the last restart is then rounding too, and must not pass for a certificate.

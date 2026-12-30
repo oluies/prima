@@ -18,6 +18,8 @@ const NECESSARY_REDUCTION: f64 = 0.5
 const PROPORTIONAL_GAIN: f64 = 0.99
 const INTEGRAL_GAIN: f64 = 0.01
 const ERROR_DECAY: f64 = 0.3
+/// Well above rounding, and well below a way that matters.
+const LEAST_WAY: f64 = 1e-9
 
 struct Halpern {
     base: Base
@@ -120,12 +122,22 @@ fn Halpern.verdict(mut s: Halpern, p: Problem, params: Params, last: bool) -> Op
     .Some((Status.IterationLimit, s.base.evaluate(p, 1.0, s.xt, s.yt, s.kxt, s.ktyt)))
 }
 
+/// How far a block has come, and at least `LEAST_WAY` of its own size, or zero if it has not moved
+/// at all, which leaves the weight as it is. Without that, where one block converges first, its way
+/// shrinks to rounding, the weight follows it there, and the other block never settles
+/// (oluies/prima#98).
+fn way(moved: [f64], at: [f64]) -> f64 {
+    let least = LEAST_WAY * prima.kernels.squared_norm(at).sqrt()
+    let came = prima.kernels.squared_norm(moved).sqrt()
+    if !(came > 0.0) { 0.0 } else if came >= least { came } else { least }
+}
+
 /// Begin a period at `T(z)`, with the primal weight set by how far each block came in the last.
 /// The error is 1 when the two are balanced.
 fn Halpern.restart(mut s: Halpern) {
     prima.kernels.axpby(1.0, s.xt, -1.0, s.x0, mut s.dx)
     prima.kernels.axpby(1.0, s.yt, -1.0, s.y0, mut s.dy)
-    let error = s.weight * prima.kernels.squared_norm(s.dx).sqrt() / prima.kernels.squared_norm(s.dy).sqrt()
+    let error = s.weight * way(s.dx, s.xt) / way(s.dy, s.yt)
     if error > 0.0 && error.is_finite() {
         let errors = prima.reproducible.pow(s.past_errors, ERROR_DECAY) * error
         let next = s.weight * prima.reproducible.pow(error, -PROPORTIONAL_GAIN)

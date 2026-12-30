@@ -834,3 +834,46 @@ fn halpern_stops_at_its_limits_with_the_point_it_had() {
     assert_eq!((s.status, s.iterations), (SolveStatus::TimeLimit, 2));
     is_the_point(&s);
 }
+
+#[test]
+fn halpern_proves_what_branch_and_bound_needs_of_it() {
+    // Node LPs where one block does not move at all in a period. Counting that as a small way took
+    // the weight off, and half of such searches ended without a proof.
+    let mut seed = 5u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((seed >> 33) % 50) as f64 + 5.0
+    };
+    for case in 0..12 {
+        let value: Vec<f64> = (0..12).map(|_| next()).collect();
+        let weight: Vec<f64> = (0..12).map(|_| next()).collect();
+        let mut b = LpBuilder::new(12);
+        for (j, v) in value.iter().enumerate() {
+            b.objective_coefficient(j, -v).bounds(j, 0.0, 1.0);
+        }
+        let room = (weight.iter().sum::<f64>() * 0.35).round();
+        b.greater_than(weight.iter().map(|w| -w).enumerate().collect(), -room);
+        let p = b.build().0;
+        let solved = |method| {
+            let lp = PdhgParams {
+                max_iterations: 20_000,
+                method,
+                ..params()
+            };
+            let bnb = prima_lp::BnbParams {
+                lp,
+                ..Default::default()
+            };
+            prima_lp::milp::solve(&p, &(0..12).collect::<Vec<_>>(), &bnb)
+        };
+        let s = solved(prima_lp::PdhgMethod::Halpern);
+        assert_eq!(s.status, prima_lp::MilpStatus::Optimal, "case {case}");
+        let other = solved(prima_lp::PdhgMethod::Average);
+        assert!(
+            (s.objective_value - other.objective_value).abs() < 1e-6,
+            "case {case}"
+        );
+    }
+}

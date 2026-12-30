@@ -27,6 +27,9 @@ const PROPORTIONAL_GAIN: f64 = 0.99;
 const INTEGRAL_GAIN: f64 = 0.01;
 const ERROR_DECAY: f64 = 0.3;
 
+/// Well above rounding, and well below a way that matters; see [`HalpernSolve::restart`].
+const LEAST_WAY: f64 = 1e-9;
+
 pub(crate) struct HalpernSolve<'a> {
     base: Base<'a>,
 
@@ -262,12 +265,24 @@ impl<'a> HalpernSolve<'a> {
     /// the two are balanced. This is cuPDLPx's rule for the logarithm of the weight, with its
     /// gains, written with powers: they are computed alike on every platform, see
     /// [`crate::reproducible`].
+    ///
+    /// A way counts as at least [`LEAST_WAY`] of the block's own size, or as none if the block has
+    /// not moved at all, which leaves the weight as it is. Without that, where one block converges
+    /// first, its way shrinks to rounding, the weight follows it there, and the other block never
+    /// settles (oluies/prima#98).
     fn restart(&mut self) {
         let k = self.base.k;
         k.axpby(1.0, &self.xt, -1.0, &self.x0, &mut self.dx);
         k.axpby(1.0, &self.yt, -1.0, &self.y0, &mut self.dy);
-        let error =
-            self.primal_weight * k.squared_norm(&self.dx).sqrt() / k.squared_norm(&self.dy).sqrt();
+        let way = |moved: &[f64], at: &[f64]| {
+            let came = k.squared_norm(moved).sqrt();
+            if came > 0.0 {
+                max(came, LEAST_WAY * k.squared_norm(at).sqrt())
+            } else {
+                0.0
+            }
+        };
+        let error = self.primal_weight * way(&self.dx, &self.xt) / way(&self.dy, &self.yt);
         if error > 0.0 && error.is_finite() {
             let errors = pow(self.past_errors, ERROR_DECAY) * error;
             let next =

@@ -234,19 +234,20 @@ After the fixtures' reports the checker prints two lines a caller can put floors
 second only when every fixture passes:
 
 ```
-solves checked: 151 (134 optimal, 12 Farkas, 5 ray); skipped: 4
+solves checked: 155 (138 optimal, 12 Farkas, 5 ray); skipped: 5
+  skipped  dual-converges-first.json halpern_float32: IterationLimit, no verdict to check
   skipped  gainless-in-float32.json float32: IterationLimit, no verdict to check
   skipped  presolve-hides-infeasibility.json halpern_float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json float32: IterationLimit, no verdict to check
   skipped  presolve-slows-infeasibility.json halpern_float32: IterationLimit, no verdict to check
-all 31 fixtures pass (binary64 data)
+all 32 fixtures pass (binary64 data)
 ```
 
 A solve counts as checked when its checks were made, whether or not they passed; a solve that
 was skipped, or could not be read, does not. The number of fixtures alone does not show how
 much was checked: a fixture whose solves were all skipped would still be a fixture. On the
-current fixtures the 155 solves (31 fixtures, five each) are 134 `Optimal`, 12 `PrimalInfeasible`,
-5 `DualInfeasible` and four `IterationLimit`, all at single precision, which in its 20,000
+current fixtures the 160 solves (32 fixtures, five each) are 138 `Optimal`, 12 `PrimalInfeasible`,
+5 `DualInfeasible` and five `IterationLimit`, all at single precision, which in its 20,000
 iterations reaches neither an answer nor a certificate there.
 
 The `certificate` field is new: `FixtureExport.scala` writes it for a solve of the problem itself
@@ -256,13 +257,13 @@ a certificate for the original.
 
 ### What it finds
 
-On the current fixtures, all 31 pass by default. Two things are reported rather than failed,
+On the current fixtures, all 32 pass by default. Two things are reported rather than failed,
 and `--strict` fails on them:
 
 - **Primal points outside their box.** On the eight `random-feasible-*` instances the exported
   primal leaves its box by up to 2.3e-14 (2-norm) in double precision (`scala`, `halpern`, `mixed`)
-  and 8.3e-6 in single (`float32`, `halpern_float32`), and on `gainless-infeasibility` by 1.1e-7 in
-  single. PDHG projects onto the box in the scaled space; mapping back multiplies by the column scale
+  and 8.3e-6 in single (`float32`, `halpern_float32`), on `gainless-infeasibility` by 1.1e-7 in
+  single, and on `dual-converges-first` by 1.1e-5 in `float32`. PDHG projects onto the box in the scaled space; mapping back multiplies by the column scale
   and rounds, so a component at a bound can land a rounding error outside it. Each violation is
   within the primal tolerance of its solve. `Kkt.evaluate` does not measure it, and `optimal_of_kkt`
   needs it to be zero.

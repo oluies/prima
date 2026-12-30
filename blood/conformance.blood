@@ -272,8 +272,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad, prima.Invali
         std.sys.Stdio.write_out("  presolve: reduced ${t.reduced}, restored ${t.restored}, solved ${t.solved}, fell back ${t.fell_back}\n")?
         std.sys.Stdio.write_out("  optima compared bit for bit: ${t.optima}\n")?
         // The counts of the fixtures as they stand, so that a comparison that stops running shows.
-        t.expect(t.fixtures >= 31 && t.halpern >= 31 && t.stalls >= 27 && t.certificates >= 8 && t.reduced >= 30 && t.restored >= 30
-            && t.solved >= 30 && t.fell_back >= 1, "fewer comparisons than there are fixtures for")
+        t.expect(t.fixtures >= 32 && t.halpern >= 32 && t.stalls >= 28 && t.certificates >= 8 && t.reduced >= 31 && t.restored >= 31
+            && t.solved >= 31 && t.fell_back >= 1, "fewer comparisons than there are fixtures for")
         if t.failures.len() > 0 {
             std.sys.Stdio.write_out("FAILED: ${t.failures.len()}\n")?
             fail prima.Invalid { why: "the port does not match the fixtures" }

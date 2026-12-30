@@ -196,11 +196,18 @@ private[prima] final class HalpernSolve(
     * The error is the weight times the ratio of the primal's way to the dual's, which is 1 when the
     * two are balanced. This is cuPDLPx's rule for the logarithm of the weight, with its gains,
     * written with powers: they are computed alike on every platform, see [[Reproducible]].
+    *
+    * A way counts as at least `LeastWay` of the block's own size, or as none if the block has not
+    * moved at all, which leaves the weight as it is. Without that, where one block
+    * converges first, its way shrinks to rounding, the weight follows it there, and the other block
+    * never settles (oluies/prima#98). cuPDLPx guards against this in its code by going back to an
+    * earlier weight once the residuals are far apart. That took up to five times the iterations
+    * where every variable is bounded, for the dual residual is then zero from the start.
     */
   private def restart(): Unit =
     k.axpby(1.0, xT, -1.0, x0, dx)
     k.axpby(1.0, yT, -1.0, y0, dy)
-    val error = primalWeight * math.sqrt(k.squaredNorm(dx)) / math.sqrt(k.squaredNorm(dy))
+    val error = primalWeight * way(dx, xT) / way(dy, yT)
     if error > 0.0 && error.isFinite then
       val errors = Reproducible.pow(pastErrors, ErrorDecay) * error
       val next = primalWeight * Reproducible.pow(error, -ProportionalGain) * Reproducible.pow(errors, -IntegralGain)
@@ -217,6 +224,10 @@ private[prima] final class HalpernSolve(
     k.copy(ktYT, ktY)
     restarts += 1
 
+  private def way(moved: k.Vec, at: k.Vec): Double =
+    val came = math.sqrt(k.squaredNorm(moved))
+    if came > 0.0 then math.max(came, LeastWay * math.sqrt(k.squaredNorm(at))) else 0.0
+
 end HalpernSolve
 
 private[prima] object HalpernSolve:
@@ -227,5 +238,9 @@ private[prima] object HalpernSolve:
   private val ProportionalGain    = 0.99
   private val IntegralGain        = 0.01
   private val ErrorDecay          = 0.3
+
+  // Well above rounding, and well below a way that matters. On 3,800 random problems anything from
+  // 1e-8 to 1e-10 did as well.
+  private val LeastWay = 1e-9
 
   private def finite(bounds: Array[Double]): Array[Double] = bounds.filter(_.isFinite)

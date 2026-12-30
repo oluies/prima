@@ -179,6 +179,9 @@ object FixtureExport:
     // #86 and #90: solvable, and called infeasible and unbounded by directions that gain nothing.
     Seq(LpFixtures.gainlessInfeasibility, LpFixtures.gainlessUnboundedness, LpFixtures.gainlessInFloat32)
       .foreach(i => write(i.name, json(i.name, i.problem, Some(i))))
+    // #98: the Halpern method stalled on it.
+    val first = LpFixtures.dualConvergesFirst
+    write(first.name, json(first.name, first.problem, Some(first)))
 
   /** min 1e9*x over x in [0, inf) and the singleton row x >= -5e-8, which x's bound beats. */
   private def dominatedSingletonRow: LpProblem =

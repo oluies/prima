@@ -44,15 +44,15 @@ implementations and on several threads, compare Prima with HiGHS, and show where
 
 ## Installing
 
-The latest release is **0.6.2** (2026-12-31), published from one tag to all four registries.
+The latest release is **0.7.0** (2026-12-31), published from one tag to all four registries.
 
 | For | Package | Coordinates |
 | --- | --- | --- |
-| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.6.2` |
-| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.6.2` |
-| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.6.2` |
-| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.6.2` |
-| Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.6"` |
+| Scala, JVM | [Maven Central](https://central.sonatype.com/namespace/io.github.oluies) | `io.github.oluies:prima-core_3:0.7.0` |
+| Scala.js | Maven Central | `io.github.oluies:prima-core_sjs1_3:0.7.0` |
+| Python 3.10+ | [PyPI](https://pypi.org/project/prima-lp/) | `prima-lp==0.7.0` |
+| JavaScript (Node 20+, browsers) | [npm](https://www.npmjs.com/package/prima-lp) | `prima-lp@0.7.0` |
+| Rust | [crates.io](https://crates.io/crates/prima-lp) | `prima-lp = "0.7"` |
 
 ### Scala, from Maven Central
 
@@ -62,13 +62,13 @@ cannot read it, and **JDK 21 or later**.
 ```scala
 // sbt
 libraryDependencies ++= Seq(
-  "io.github.oluies" %% "prima-core"  % "0.6.2",
-  "io.github.oluies" %% "prima-model" % "0.6.2",   // the modelling layer, optional
+  "io.github.oluies" %% "prima-core"  % "0.7.0",
+  "io.github.oluies" %% "prima-model" % "0.7.0",   // the modelling layer, optional
 )
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core:0.6.2   // scala-cli
+//> using dep io.github.oluies::prima-core:0.7.0   // scala-cli
 ```
 
 | Module | What it adds | JVM | Scala.js |
@@ -102,12 +102,12 @@ plugin provides it, the explicit suffix where it does not, and `::` before the v
 scala-cli.
 
 ```scala
-libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.6.2"           // sbt with %%%
-libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.6.2"    // sbt without it
+libraryDependencies += "io.github.oluies" %%% "prima-core" % "0.7.0"           // sbt with %%%
+libraryDependencies += "io.github.oluies" %  "prima-core_sjs1_3" % "0.7.0"    // sbt without it
 ```
 
 ```scala
-//> using dep io.github.oluies::prima-core::0.6.2   // scala-cli, with --js
+//> using dep io.github.oluies::prima-core::0.7.0   // scala-cli, with --js
 //> using jsVersion 1.23.0
 ```
 
@@ -133,7 +133,7 @@ See [JavaScript](#javascript).
 
 ```toml
 [dependencies]
-prima-lp = "0.6"     # or: cargo add prima-lp
+prima-lp = "0.7"     # or: cargo add prima-lp
 ```
 
 It imports as `prima_lp`. One dependency, `libm`, and it builds for `wasm32-unknown-unknown`

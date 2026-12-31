@@ -7,13 +7,16 @@
 //!   more than `pruning_safety_factor` times that node's own duality gap, both after solving
 //!   and, against the parent's margin-corrected bound, before.
 //! - **An inconclusive relaxation proves nothing.** Its objective is no bound and its point is
-//!   no incumbent; it is branched, counted in `unproven_nodes`, and any incumbent found while
-//!   such nodes exist is reported `Feasible`, not `Optimal`.
+//!   no incumbent. It is branched under the bound it inherited, and its children can settle it.
+//!   With nothing to branch on it is given up: its bound goes into the answer's, and an answer it
+//!   could still improve on is `Feasible`, not `Optimal`.
 //!
-//! The search is depth-first on the most fractional integer column, floor branch first, each
-//! child warm-started from its parent. Every step follows the Scala one in order and in its
-//! arithmetic (Java `min`, `max` and `round` included), so on the same problem the two explore
-//! the same nodes and return the same bits; `tests/conformance.rs` holds them to that.
+//! The search branches on the most fractional integer column. It dives until there is an
+//! incumbent, taking the child the relaxation's value is nearer to, and then takes the open node
+//! with the lowest bound. Each child is warm-started from its parent. Every step follows the Scala
+//! one in order and in its arithmetic (Java `min`, `max` and `round` included), so on the same
+//! problem the two explore the same nodes and return the same bits; `tests/conformance.rs` holds
+//! them to that.
 
 use crate::clock::Instant;
 
@@ -64,10 +67,13 @@ pub struct MilpSolution {
     pub primal: Vec<f64>,
     /// `c . x + offset` at `primal`; `+inf` when there is no incumbent.
     pub objective_value: f64,
-    /// The best proven bound over the unexplored nodes.
+    /// The best proven bound: no integer solution has an objective below it, to within the
+    /// tolerances of the relaxations. It covers the nodes not explored and those given up.
     pub best_bound: f64,
     pub nodes_explored: usize,
-    /// Relaxations that ended without a conclusive status. Non-zero rules out `Optimal`.
+    /// Nodes given up without a proof that they hold nothing better than `primal`: the
+    /// relaxation ended without a conclusive status at a point with nothing to branch on.
+    /// Non-zero rules out `Optimal`.
     pub unproven_nodes: usize,
     pub solve_time_millis: u64,
 }
@@ -111,10 +117,15 @@ impl Default for BnbParams {
     }
 }
 
+/// How many numbers the open nodes may hold, at a node's rows and columns each, while the search
+/// still picks among them: a few hundred megabytes. Past it the search dives.
+const OPEN_ENTRIES: usize = 10_000_000;
+
 struct Node {
     lower: Vec<f64>,
     upper: Vec<f64>,
-    /// The parent's bound less its margin; `-inf` when the parent proved nothing.
+    /// The parent's bound less its margin, or what the parent was given if that says more;
+    /// `-inf` when nothing is known.
     safe_bound: f64,
     warm: Option<WarmStart>,
 }
@@ -184,7 +195,8 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
 
     // One problem for every node: only its box changes, so the plan's matrix is its matrix.
     let mut sub = problem.clone();
-    let mut stack = vec![Node {
+    // Appended to and, in a dive, taken from the end.
+    let mut open = vec![Node {
         lower: problem.lower.clone(),
         upper: problem.upper.clone(),
         safe_bound: f64::NEG_INFINITY,
@@ -193,12 +205,15 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
     let mut incumbent: Vec<f64> = Vec::new();
     let mut incumbent_value = f64::INFINITY;
     let mut nodes = 0usize;
-    let mut unproven = 0usize;
+    // The bounds of the nodes given up.
+    let mut abandoned: Vec<f64> = Vec::new();
     let mut root_unbounded = false;
     let out_of_time = || params.time_limit_millis.is_some_and(|l| elapsed() > l);
 
-    while !stack.is_empty() && nodes < params.max_nodes && !out_of_time() {
-        let node = stack.pop().expect("checked non-empty");
+    while !open.is_empty() && nodes < params.max_nodes && !out_of_time() {
+        let dive =
+            incumbent.is_empty() || open.len() * (n + problem.num_constraints()) > OPEN_ENTRIES;
+        let node = open.remove(next_of(&open, dive));
         // A negation, so a NaN bound is solved rather than skipped.
         if skips_before_solving(node.safe_bound, incumbent_value, !incumbent.is_empty()) {
             continue;
@@ -221,18 +236,16 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                 if nodes == 1 {
                     root_unbounded = true;
                 } else {
-                    unproven += 1;
+                    abandoned.push(node.safe_bound);
                 }
             }
             status => {
                 let conclusive = is_conclusive(status);
-                if !conclusive {
-                    unproven += 1;
-                }
                 let bound = relaxation.objective_value;
                 let slack = params.pruning_safety_factor
                     * max(relaxation.kkt.absolute_gap().abs(), params.lp.eps_abs);
-                let safe = safe_bound_of(conclusive, bound, slack);
+                // Or what this node was given, if that says more. A child's box is inside both.
+                let safe = max(node.safe_bound, safe_bound_of(conclusive, bound, slack));
                 let prunable = conclusive && !incumbent.is_empty() && safe >= incumbent_value;
                 if !prunable {
                     match most_fractional(
@@ -250,8 +263,8 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                                 incumbent = snapped;
                             }
                         }
-                        // Integral but unconverged: not a verified point, already counted.
-                        None => {}
+                        // Integral but unconverged: not a verified point, so given up.
+                        None => abandoned.push(safe),
                         Some(j) => {
                             let value = relaxation.primal[j];
                             let floor = value.floor();
@@ -261,26 +274,34 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                             } else {
                                 None
                             };
-                            // Ceiling pushed first, so the floor branch is explored first.
-                            if ceil <= node.upper[j] {
+                            let above = (ceil <= node.upper[j]).then(|| {
                                 let mut lower = node.lower.clone();
                                 lower[j] = max(lower[j], ceil);
-                                stack.push(Node {
+                                Node {
                                     lower,
                                     upper: node.upper.clone(),
                                     safe_bound: safe,
                                     warm: warm.clone(),
-                                });
-                            }
-                            if floor >= node.lower[j] {
+                                }
+                            });
+                            let below = (floor >= node.lower[j]).then(|| {
                                 let mut upper = node.upper;
                                 upper[j] = min(upper[j], floor);
-                                stack.push(Node {
+                                Node {
                                     lower: node.lower,
                                     upper,
                                     safe_bound: safe,
                                     warm,
-                                });
+                                }
+                            });
+                            // The side the value is nearer to goes last, where a dive takes it
+                            // first.
+                            if value - floor > 0.5 {
+                                open.extend(below);
+                                open.extend(above);
+                            } else {
+                                open.extend(above);
+                                open.extend(below);
                             }
                         }
                     }
@@ -289,43 +310,50 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
         }
     }
 
-    let bound = if stack.is_empty() {
-        incumbent_value
-    } else {
-        // `math.min(incumbent, stack.map(_.safeBound).min)`, with Java's NaN handling.
-        let lowest = stack
-            .iter()
-            .map(|n| n.safe_bound)
-            .reduce(min)
-            .expect("checked non-empty");
-        min(incumbent_value, lowest)
-    };
+    // The best a subtree not explored, or given up, could still deliver, with Java's NaN handling.
+    let bound = (open.iter().map(|n| n.safe_bound))
+        .chain(abandoned.iter().copied())
+        .fold(incumbent_value, min);
+    let unproven = (abandoned.iter())
+        .filter(|&&b| !skips_before_solving(b, incumbent_value, !incumbent.is_empty()))
+        .count();
     let status = if root_unbounded {
         MilpStatus::Unbounded
-    } else if incumbent.is_empty() && stack.is_empty() && unproven == 0 {
+    } else if incumbent.is_empty() && open.is_empty() && unproven == 0 {
         MilpStatus::Infeasible
     } else if incumbent.is_empty() {
         MilpStatus::NoSolutionFound
     } else if unproven > 0 {
         MilpStatus::Feasible
-    } else if stack.is_empty() || closed(incumbent_value, bound, params) {
+    } else if open.is_empty() || closed(incumbent_value, bound, params) {
         MilpStatus::Optimal
     } else {
         MilpStatus::Feasible
     };
     MilpSolution {
         status,
-        best_bound: if incumbent.is_empty() {
-            bound
-        } else {
-            min(bound, incumbent_value)
-        },
+        best_bound: bound,
         primal: incumbent,
         objective_value: incumbent_value,
         nodes_explored: nodes,
         unproven_nodes: unproven,
         solve_time_millis: elapsed(),
     }
+}
+
+/// Which open node is next: the last in a dive, else the one with the lowest bound, the latest of
+/// equals.
+fn next_of(open: &[Node], dive: bool) -> usize {
+    let last = open.len() - 1;
+    let mut best = last;
+    if !dive {
+        for i in (0..last).rev() {
+            if open[i].safe_bound < open[best].safe_bound {
+                best = i;
+            }
+        }
+    }
+    best
 }
 
 fn is_conclusive(s: SolveStatus) -> bool {

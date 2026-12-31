@@ -242,7 +242,7 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
         let patience = (PATIENCE * root_iterations).max(LEAST_PATIENCE);
         let first_try = PdhgParams {
             max_iterations: all.max_iterations.min(patience),
-            ..all
+            ..all.clone()
         };
         let relaxation = match pdhg::solve_planned(&sub, &first_try, &plan, warm) {
             first
@@ -256,11 +256,18 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                     nodes += 1;
                     continue;
                 }
-                let second = presolved.restore(&pdhg::solve(presolved.reduced(), &node_lp()));
-                if is_conclusive(second.status) {
-                    second
-                } else {
+                // With nothing taken out, a try that had every iteration and no start would only
+                // be repeated.
+                if presolved.stats.total() == 0 && patience >= all.max_iterations && warm.is_none()
+                {
                     first
+                } else {
+                    let second = presolved.restore(&pdhg::solve(presolved.reduced(), &node_lp()));
+                    if is_conclusive(second.status) {
+                        second
+                    } else {
+                        first
+                    }
                 }
             }
             first => first,
@@ -325,10 +332,11 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                                         warm: None,
                                     });
                                 };
-                                if value > node.lower[j] {
+                                // A fractional bound can leave no whole number on its side.
+                                if value - 1.0 >= node.lower[j] {
                                     part(node.lower[j], value - 1.0);
                                 }
-                                if value < node.upper[j] {
+                                if value + 1.0 <= node.upper[j] {
                                     part(value + 1.0, node.upper[j]);
                                 }
                                 part(value, value);

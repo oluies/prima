@@ -238,6 +238,24 @@ class BranchAndBoundSuite extends munit.FunSuite:
     assertEquals((s.status, s.objectiveValue, s.bestBound, s.unprovenNodes), (MilpStatus.Optimal, -20.0, -20.0, 0), s"$s")
   }
 
+  test("a node is not split into a box a fractional bound leaves empty") {
+    // Integer columns that start at 0 and have a bound half a unit away: there is no whole number
+    // left on that side. The two continuous columns are coupled, so that presolve does not settle
+    // a node by itself and it is split.
+    val b = LpProblem.builder(4)
+    b.bounds(0, -0.5, 1.0).bounds(1, -1.0, 0.5)
+    (2 to 3).foreach(j => b.objectiveCoefficient(j, 1.0).bounds(j, 0.0, 10.0))
+    b.greaterThan(Seq(2 -> 2.0, 3 -> 1.0), 3.0)
+    b.greaterThan(Seq(2 -> 1.0, 3 -> 2.0), 3.0)
+    val p = b.build()._1
+    assertEqualsDouble(BranchAndBound.solve(p, Set(0, 1), params).objectiveValue, 2.0, 1e-6)
+    val starved = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)
+    val s       = BranchAndBound.solve(p, Set(0, 1), params.copy(lp = starved))
+    assertEquals((s.status, s.bestBound), (MilpStatus.NoSolutionFound, Double.NegativeInfinity), s"$s")
+    // Each column has two whole numbers in its box, and every pair of them is given up once.
+    assertEquals(s.unprovenNodes, 4, s"$s")
+  }
+
   /** min c x over eight integers in [0, 50] and four continuous columns, with five covering rows. */
   private def covering(seed: Int): LpProblem =
     val r = scala.util.Random(seed)

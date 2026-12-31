@@ -65,6 +65,15 @@ object MilpFixtureExport:
     b.greaterThan(Seq((1, 1.0), (2, 2.0)), 3.0)
     b.build()._1
 
+  /** Integer columns with a bound half a unit from where they start, beside two coupled ones. */
+  private def fractionalBounds: LpProblem =
+    val b = LpProblem.builder(4)
+    b.bounds(0, -0.5, 1.0).bounds(1, -1.0, 0.5)
+    (2 to 3).foreach(j => b.objectiveCoefficient(j, 1.0).bounds(j, 0.0, 10.0))
+    b.greaterThan(Seq((2, 2.0), (3, 1.0)), 3.0)
+    b.greaterThan(Seq((2, 1.0), (3, 2.0)), 3.0)
+    b.build()._1
+
   /** 2x = 1 with x integer in [0, 1]: a feasible relaxation and no integer point. */
   private def twoXIsOne: LpProblem =
     val b = LpProblem.builder(1)
@@ -126,7 +135,11 @@ object MilpFixtureExport:
       Set(0, 1),
       base.copy(lp = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)),
     )
+    // Some nodes' first tries are cut short, at twice the root's iterations.
+    val (maintenance, statuses) = LpFixtures.maintenance
+    write("maintenance", maintenance, statuses)
     write("coupled-starved", coupled, Set(0), base.copy(lp = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)))
+    write("fractional-bounds-starved", fractionalBounds, Set(0, 1), base.copy(lp = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)))
     write("two-x-is-one", twoXIsOne, Set(0))
     write("best-two-of-three", bestTwoOfThree, Set(0, 1, 2))
     write("unbounded-column", unboundedColumn, Set(0))

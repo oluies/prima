@@ -245,7 +245,7 @@ object BranchAndBound:
     //
     // So the bound goes down into the relaxation as well, where it comes back as
     // `SolveStatus.TimeLimit`. That is not conclusive, which is exactly the
-    // handling this needs: the node is counted unproven, its objective is not
+    // handling this needs: the node is branched, split or given up, its objective is not
     // treated as a bound and prunes nothing, and an integral iterate from it
     // cannot become the incumbent. A degenerate search ends as `Feasible` with
     // the loss recorded rather than as an opaque kill.
@@ -332,7 +332,10 @@ object BranchAndBound:
       first.status match
         case SolveStatus.IterationLimit | SolveStatus.NumericalError =>
           val presolved = Presolve(sub)
+          // With nothing taken out, a try that had every iteration and no start would only be repeated.
+          val repeat = presolved.stats.isEmpty && patience >= all.maxIterations && (warm.isEmpty || !params.warmStart)
           if presolved.provenStatus.isDefined then None
+          else if repeat then Some(first)
           else
             val second = presolved.restore(Pdhg.solveWith(presolved.reduced, nodeLp, kernels))
             Some(if second.status.isConclusive then second else first)
@@ -451,9 +454,10 @@ object BranchAndBound:
                   // node is given up.
                   widest(node.lower, node.upper, ordered).map(j => j -> math.round(relaxation.primal(j)).toDouble) match
                     case Some((j, value)) if value >= node.lower(j) && value <= node.upper(j) =>
-                      if value > node.lower(j) then
+                      // A fractional bound can leave no whole number on its side.
+                      if value - 1.0 >= node.lower(j) then
                         open.append(Node(node.lower, lowerTo(node.upper, j, value - 1.0), safe, None))
-                      if value < node.upper(j) then
+                      if value + 1.0 <= node.upper(j) then
                         open.append(Node(raise(node.lower, j, value + 1.0), node.upper, safe, None))
                       open.append(Node(raise(node.lower, j, value), lowerTo(node.upper, j, value), safe, None))
                     case _ => abandoned.append(safe)

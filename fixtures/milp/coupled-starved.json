@@ -1,0 +1,17 @@
+{
+  "name": "coupled-starved",
+  "rows": 2,
+  "cols": 3,
+  "num_equalities": 0,
+  "objective": [1.0,1.0,1.0],
+  "objective_offset": 0.0,
+  "rhs": [3.0,3.0],
+  "lower": [0.0,0.0,0.0],
+  "upper": [1.0,10.0,10.0],
+  "row_ptr": [0,3,5],
+  "col_indices": [0,1,2,1,2],
+  "values": [1.0,2.0,1.0,1.0,2.0],
+  "integers": [0],
+  "params": {"eps_abs": 1.0E-14, "eps_rel": 1.0E-14, "max_iterations": 2, "integrality_tolerance": 1.0E-6, "gap_abs": 1.0E-6, "gap_rel": 1.0E-6, "pruning_safety_factor": 10.0, "max_nodes": 100000, "warm_start": true},
+  "scala": {"status": "NoSolutionFound", "objective": "Infinity", "best_bound": "-Infinity", "nodes": 3, "unproven": 2, "primal": []}
+}

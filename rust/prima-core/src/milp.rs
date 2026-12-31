@@ -8,8 +8,13 @@
 //!   and, against the parent's margin-corrected bound, before.
 //! - **An inconclusive relaxation proves nothing.** Its objective is no bound and its point is
 //!   no incumbent. It is branched under the bound it inherited, and its children can settle it.
-//!   With nothing to branch on it is given up: its bound goes into the answer's, and an answer it
-//!   could still improve on is `Feasible`, not `Optimal`.
+//!   Where its point is integral it is split at the value of its widest integer column. With every
+//!   integer column fixed it is given up: its bound goes into the answer's, and an answer it could
+//!   still improve on is `Feasible`, not `Optimal`.
+//! - **A relaxation that takes long is presolved.** Fixing integer columns can leave one much
+//!   harder than its parent's, and taking the fixed columns out most often settles it. That gives
+//!   up the warm start, so it is the second try, once the first has had twice the root's
+//!   iterations.
 //!
 //! The search branches on the most fractional integer column. It dives until there is an
 //! incumbent, taking the child the relaxation's value is nearer to, and then takes the open node
@@ -21,6 +26,7 @@
 use crate::clock::Instant;
 
 use crate::pdhg::{self, LpSolution, PdhgParams, SolveStatus, WarmStart};
+use crate::presolve::presolve;
 use crate::problem::LpProblem;
 use crate::reproducible::{java_round, max, min};
 use crate::scaling;
@@ -72,7 +78,7 @@ pub struct MilpSolution {
     pub best_bound: f64,
     pub nodes_explored: usize,
     /// Nodes given up without a proof that they hold nothing better than `primal`: the
-    /// relaxation ended without a conclusive status at a point with nothing to branch on.
+    /// relaxation ended without a conclusive status and every integer column was fixed.
     /// Non-zero rules out `Optimal`.
     pub unproven_nodes: usize,
     pub solve_time_millis: u64,
@@ -120,6 +126,11 @@ impl Default for BnbParams {
 /// How many numbers the open nodes may hold, at a node's rows and columns each, while the search
 /// still picks among them: a few hundred megabytes. Past it the search dives.
 const OPEN_ENTRIES: usize = 10_000_000;
+
+/// A node's first try gets this many times the iterations of the root, and never less than
+/// [`LEAST_PATIENCE`].
+const PATIENCE: usize = 2;
+const LEAST_PATIENCE: usize = 10_000;
 
 struct Node {
     lower: Vec<f64>,
@@ -208,6 +219,8 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
     // The bounds of the nodes given up.
     let mut abandoned: Vec<f64> = Vec::new();
     let mut root_unbounded = false;
+    // The iterations of the root's relaxation, once it has settled.
+    let mut root_iterations = usize::MAX / PATIENCE;
     let out_of_time = || params.time_limit_millis.is_some_and(|l| elapsed() > l);
 
     while !open.is_empty() && nodes < params.max_nodes && !out_of_time() {
@@ -225,8 +238,44 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
         } else {
             None
         };
-        let relaxation = pdhg::solve_planned(&sub, &node_lp(), &plan, warm);
+        let all = node_lp();
+        let patience = (PATIENCE * root_iterations).max(LEAST_PATIENCE);
+        let first_try = PdhgParams {
+            max_iterations: all.max_iterations.min(patience),
+            ..all.clone()
+        };
+        let relaxation = match pdhg::solve_planned(&sub, &first_try, &plan, warm) {
+            first
+                if matches!(
+                    first.status,
+                    SolveStatus::IterationLimit | SolveStatus::NumericalError
+                ) =>
+            {
+                let presolved = presolve(&sub);
+                if presolved.proven_status().is_some() {
+                    nodes += 1;
+                    continue;
+                }
+                // With nothing taken out, a try that had every iteration and no start would only
+                // be repeated.
+                if presolved.stats.total() == 0 && patience >= all.max_iterations && warm.is_none()
+                {
+                    first
+                } else {
+                    let second = presolved.restore(&pdhg::solve(presolved.reduced(), &node_lp()));
+                    if is_conclusive(second.status) {
+                        second
+                    } else {
+                        first
+                    }
+                }
+            }
+            first => first,
+        };
         nodes += 1;
+        if nodes == 1 && is_conclusive(relaxation.status) {
+            root_iterations = relaxation.iterations;
+        }
 
         match relaxation.status {
             SolveStatus::PrimalInfeasible => {}
@@ -263,8 +312,37 @@ pub fn solve(problem: &LpProblem, integers: &[usize], params: &BnbParams) -> Mil
                                 incumbent = snapped;
                             }
                         }
-                        // Integral but unconverged: not a verified point, so given up.
-                        None => abandoned.push(safe),
+                        // Integral but unconverged: not a verified point. Smaller boxes may be
+                        // easier; with none to be had the node is given up.
+                        None => match widest(&node.lower, &node.upper, &ordered)
+                            .map(|j| (j, java_round(relaxation.primal[j])))
+                        {
+                            Some((j, value))
+                                if value >= node.lower[j] && value <= node.upper[j] =>
+                            {
+                                let mut part = |lo: f64, hi: f64| {
+                                    let (mut lower, mut upper) =
+                                        (node.lower.clone(), node.upper.clone());
+                                    lower[j] = lo;
+                                    upper[j] = hi;
+                                    open.push(Node {
+                                        lower,
+                                        upper,
+                                        safe_bound: safe,
+                                        warm: None,
+                                    });
+                                };
+                                // A fractional bound can leave no whole number on its side.
+                                if value - 1.0 >= node.lower[j] {
+                                    part(node.lower[j], value - 1.0);
+                                }
+                                if value + 1.0 <= node.upper[j] {
+                                    part(value + 1.0, node.upper[j]);
+                                }
+                                part(value, value);
+                            }
+                            _ => abandoned.push(safe),
+                        },
                         Some(j) => {
                             let value = relaxation.primal[j];
                             let floor = value.floor();
@@ -351,6 +429,20 @@ fn next_of(open: &[Node], dive: bool) -> usize {
             if open[i].safe_bound < open[best].safe_bound {
                 best = i;
             }
+        }
+    }
+    best
+}
+
+/// The integer column with the most room, the first of equals, or `None` if all are fixed.
+fn widest(lower: &[f64], upper: &[f64], integers: &[usize]) -> Option<usize> {
+    let mut best = None;
+    let mut room = 0.0;
+    for &j in integers {
+        let r = upper[j] - lower[j];
+        if r >= 1.0 && r > room {
+            best = Some(j);
+            room = r;
         }
     }
     best

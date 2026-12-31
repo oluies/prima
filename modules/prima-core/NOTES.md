@@ -602,12 +602,23 @@ The cost is exploring some nodes an exact solver would have cut.
 **A non-conclusive relaxation is not a bound at all.** If a node's LP hits its
 iteration limit, pruning on its objective is unsound and so is declaring its
 solution integral. Such a node is branched rather than pruned, under the bound it
-inherited, and its children can settle it. One whose point is integral has nothing
-to branch on and is given up. Its inherited bound then goes into `bestBound`, and
+inherited, and its children can settle it. One whose point is integral has no
+fraction to branch on, and is split at the value of its widest integer column. One
+with every integer column fixed is given up. Its inherited bound then goes into `bestBound`, and
 unless that already rules the node out it counts in `MilpSolution.unprovenNodes`
 and the answer is `Feasible`, never `Optimal`. Until oluies/prima#104 `bestBound`
 left such nodes out: on a capacity expansion model a search gave up the node with
 the optimum and reported a worse answer with its gap closed.
+
+**A relaxation that will not converge gets presolve.** Fixing integer columns can
+leave a relaxation far harder than its parent's: on the capacity expansion model of
+oluies/prima#104, eight that HiGHS solved at once ran past 200,000 iterations with
+either method. Taking the fixed columns out settles most of them, but gives up the
+parent's solution as a start, which serves the other nodes well. So a node's first
+try is cut short at twice the root's iterations and presolve is the second. With
+that and the split above the model's optimum is proven at 1e-6 and 1e-8; the split
+alone ran out of time with the averaged method, and presolve alone still gave a node
+or two up.
 
 The margin has to apply at *both* pruning points. The pre-solve skip — where a
 node is discarded on its parent's bound without being solved — originally used an

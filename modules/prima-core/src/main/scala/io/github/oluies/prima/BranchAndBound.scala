@@ -47,10 +47,10 @@ final case class MilpSolution(
     /** Nodes given up without a proof that they hold nothing better than
       * [[primal]].
       *
-      * A node whose relaxation ends without a conclusive status is branched, and
-      * its children can settle it. Where there is nothing to branch on it is given
-      * up: its point is integral but not verified. It is counted unless its
-      * parent's bound already rules it out. Non-zero means `Optimal` would be
+      * A node whose relaxation ends without a conclusive status is branched, or
+      * split where its point is integral, and its children can settle it. With
+      * every integer column fixed there is nothing left to split, and it is given
+      * up. It is counted unless its parent's bound already rules it out. Non-zero means `Optimal` would be
       * overstating the result, so the status is downgraded.
       */
     unprovenNodes: Int,
@@ -143,10 +143,22 @@ final case class BnbParams(
   * '''A non-conclusive relaxation cannot be trusted either way.''' If a node's
   * LP hits its iteration limit, its objective is not a bound at all: pruning on
   * it is unsound, and so is declaring its solution integral. Such a node is
-  * branched rather than pruned, under the bound it inherited. One that has
-  * nothing left to branch on is given up, its bound goes into the answer's, and
+  * branched rather than pruned, under the bound it inherited. Where its point is
+  * integral there is no fraction to branch on, and it is split at the value of its
+  * widest integer column, into the value itself and what lies on either side. One
+  * with every integer column fixed is given up, its bound goes into the answer's, and
   * an answer it could still improve on is `Feasible` rather than `Optimal` — see
   * [[MilpSolution.unprovenNodes]].
+  *
+  * ==A relaxation that will not converge==
+  *
+  * Fixing integer columns can leave a relaxation much harder than its parent's,
+  * and such a one is most often settled by presolving it, which takes the fixed
+  * columns out. That gives up the parent's solution as a start, and most nodes do
+  * well from it. So presolve is the second try, and the first is cut short once it
+  * has taken `Patience` times the root's iterations. On the models of
+  * oluies/prima#104 this and the split above, together, prove optima that neither
+  * proves reliably alone.
   *
   * ==Search==
   *
@@ -167,6 +179,12 @@ object BranchAndBound:
     * still picks among them: a few hundred megabytes.
     */
   private val OpenEntries = 10_000_000L
+
+  /** A node's first try gets this many times the iterations of the root, and never less than
+    * `LeastPatience`.
+    */
+  private val Patience      = 2L
+  private val LeastPatience = 10_000L
 
   /** Solve `problem` with the given columns constrained to integers.
     *
@@ -227,7 +245,7 @@ object BranchAndBound:
     //
     // So the bound goes down into the relaxation as well, where it comes back as
     // `SolveStatus.TimeLimit`. That is not conclusive, which is exactly the
-    // handling this needs: the node is counted unproven, its objective is not
+    // handling this needs: the node is branched, split or given up, its objective is not
     // treated as a bound and prunes nothing, and an integral iterate from it
     // cannot become the incumbent. A degenerate search ends as `Feasible` with
     // the loss recorded rather than as an opaque kill.
@@ -297,6 +315,32 @@ object BranchAndBound:
     val abandoned     = mutable.ArrayBuffer[Double]()
     var rootUnbounded             = false
 
+    // The iterations of the root's relaxation, once it has settled.
+    var rootIterations = Long.MaxValue / Patience
+
+    // A node's relaxation, or `None` where presolve proves that it has no point.
+    def relax(sub: LpProblem, warm: Option[Pdhg.WarmStart]): Option[LpSolution] =
+      val all      = nodeLp
+      val patience = math.max(Patience * rootIterations, LeastPatience)
+      val first = Pdhg.solveWith(
+        sub,
+        all.copy(maxIterations = math.min(all.maxIterations.toLong, patience).toInt),
+        kernels,
+        warmStart = if params.warmStart then warm else None,
+        scaling = plan,
+      )
+      first.status match
+        case SolveStatus.IterationLimit | SolveStatus.NumericalError =>
+          val presolved = Presolve(sub)
+          // With nothing taken out, a try that had every iteration and no start would only be repeated.
+          val repeat = presolved.stats.isEmpty && patience >= all.maxIterations && (warm.isEmpty || !params.warmStart)
+          if presolved.provenStatus.isDefined then None
+          else if repeat then Some(first)
+          else
+            val second = presolved.restore(Pdhg.solveWith(presolved.reduced, nodeLp, kernels))
+            Some(if second.status.isConclusive then second else first)
+        case _ => Some(first)
+
     // Which open node is next: the last in a dive, else the one with the lowest
     // bound, the latest of equals.
     def next: Int =
@@ -342,13 +386,11 @@ object BranchAndBound:
           objectiveOffset = problem.objectiveOffset,
         )
 
-        val relaxation =
-          if params.warmStart then
-            Pdhg.solveWith(sub, nodeLp, kernels, warmStart = node.warm, scaling = plan)
-          else Pdhg.solveWith(sub, nodeLp, kernels, scaling = plan)
+        val relaxed = relax(sub, node.warm)
         nodes += 1
+        if nodes == 1 then relaxed.filter(_.status.isConclusive).foreach(r => rootIterations = r.iterations)
 
-        relaxation.status match
+        relaxed.foreach(relaxation => relaxation.status match
           case SolveStatus.PrimalInfeasible =>
             () // No integer point here either.
 
@@ -408,8 +450,17 @@ object BranchAndBound:
                   // Integral but the relaxation never converged, so neither its
                   // objective nor its feasibility is established. Recording it
                   // as an incumbent would put an unverified point into the
-                  // answer, so the node is given up.
-                  abandoned.append(safe)
+                  // answer. Smaller boxes may be easier; with none to be had the
+                  // node is given up.
+                  widest(node.lower, node.upper, ordered).map(j => j -> math.round(relaxation.primal(j)).toDouble) match
+                    case Some((j, value)) if value >= node.lower(j) && value <= node.upper(j) =>
+                      // A fractional bound can leave no whole number on its side.
+                      if value - 1.0 >= node.lower(j) then
+                        open.append(Node(node.lower, lowerTo(node.upper, j, value - 1.0), safe, None))
+                      if value + 1.0 <= node.upper(j) then
+                        open.append(Node(raise(node.lower, j, value + 1.0), node.upper, safe, None))
+                      open.append(Node(raise(node.lower, j, value), lowerTo(node.upper, j, value), safe, None))
+                    case _ => abandoned.append(safe)
 
                 case Some(j) =>
                   val value = relaxation.primal(j)
@@ -443,6 +494,7 @@ object BranchAndBound:
                   else
                     above()
                     below()
+        )
 
     val elapsed = System.currentTimeMillis() - started
     // The best a subtree not explored, or given up, could still deliver, by the
@@ -497,6 +549,18 @@ object BranchAndBound:
     else
       val candidate = bound - slack
       if candidate.isFinite then candidate else Double.NegativeInfinity
+
+  /** The integer column with the most room, the first of equals, or `None` if all are fixed. */
+  private def widest(lower: IArray[Double], upper: IArray[Double], integers: IndexedSeq[Int]): Option[Int] =
+    var best = -1
+    var room = 0.0
+    integers.foreach { j =>
+      val r = upper(j) - lower(j)
+      if r >= 1.0 && r > room then
+        best = j
+        room = r
+    }
+    Option.when(best >= 0)(best)
 
   private def closed(incumbent: Double, bound: Double, params: BnbParams): Boolean =
     val absolute = math.abs(incumbent - bound)

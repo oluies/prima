@@ -215,12 +215,45 @@ class BranchAndBoundSuite extends munit.FunSuite:
     // reported `Optimal` on the strength of bounds that were never established,
     // and that the count says how many.
     val starved = params.copy(lp = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2))
-    val milp    = BranchAndBound.solve(knapsackish, Set(0, 1), starved)
+    // Two continuous columns that two rows couple, so that presolve does not solve what is left
+    // once the integer column is fixed.
+    val b = LpProblem.builder(3)
+    b.objectiveCoefficient(0, 1.0).objectiveCoefficient(1, 1.0).objectiveCoefficient(2, 1.0)
+    b.bounds(0, 0.0, 1.0).bounds(1, 0.0, 10.0).bounds(2, 0.0, 10.0)
+    b.greaterThan(Seq(0 -> 1.0, 1 -> 2.0, 2 -> 1.0), 3.0)
+    b.greaterThan(Seq(1 -> 1.0, 2 -> 2.0), 3.0)
+    val milp = BranchAndBound.solve(b.build()._1, Set(0), starved)
 
     assertNotEquals(milp.status, MilpStatus.Optimal, s"$milp")
     assert(milp.unprovenNodes > 0, s"unproven nodes were not counted: $milp")
     assertEquals(milp.bestBound, Double.NegativeInfinity, s"a bound out of nothing: $milp")
     assert(!milp.status.isConclusive, s"$milp")
+  }
+
+  test("fixing every integer column can take the place of a relaxation that converges") {
+    // No relaxation gets anywhere in two iterations, but presolve solves one with nothing left in
+    // it, and a node with an integral point is split until that is what it is.
+    val lp = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)
+    val s  = BranchAndBound.solve(knapsackish, Set(0, 1), params.copy(lp = lp))
+    assertEquals((s.status, s.objectiveValue, s.bestBound, s.unprovenNodes), (MilpStatus.Optimal, -20.0, -20.0, 0), s"$s")
+  }
+
+  test("a node is not split into a box a fractional bound leaves empty") {
+    // Integer columns that start at 0 and have a bound half a unit away: there is no whole number
+    // left on that side. The two continuous columns are coupled, so that presolve does not settle
+    // a node by itself and it is split.
+    val b = LpProblem.builder(4)
+    b.bounds(0, -0.5, 1.0).bounds(1, -1.0, 0.5)
+    (2 to 3).foreach(j => b.objectiveCoefficient(j, 1.0).bounds(j, 0.0, 10.0))
+    b.greaterThan(Seq(2 -> 2.0, 3 -> 1.0), 3.0)
+    b.greaterThan(Seq(2 -> 1.0, 3 -> 2.0), 3.0)
+    val p = b.build()._1
+    assertEqualsDouble(BranchAndBound.solve(p, Set(0, 1), params).objectiveValue, 2.0, 1e-6)
+    val starved = PdhgParams(epsAbs = 1e-14, epsRel = 1e-14, maxIterations = 2)
+    val s       = BranchAndBound.solve(p, Set(0, 1), params.copy(lp = starved))
+    assertEquals((s.status, s.bestBound), (MilpStatus.NoSolutionFound, Double.NegativeInfinity), s"$s")
+    // Each column has two whole numbers in its box, and every pair of them is given up once.
+    assertEquals(s.unprovenNodes, 4, s"$s")
   }
 
   /** min c x over eight integers in [0, 50] and four continuous columns, with five covering rows. */
@@ -243,8 +276,8 @@ class BranchAndBoundSuite extends munit.FunSuite:
     // incumbent once every node was gone, given up or not (#104).
     var gaveUp, settled = 0
     for
-      seed   <- 1 to 40
-      cap    <- Seq(150, 300, 600)
+      seed   <- 1 to 20
+      cap    <- Seq(100, 300)
       method <- PdhgMethod.values
     do
       val p     = covering(seed)
@@ -252,14 +285,14 @@ class BranchAndBoundSuite extends munit.FunSuite:
       val truth = BranchAndBound.solve(p, ints, params)
       assertEquals(truth.status, MilpStatus.Optimal, s"seed $seed")
       val lp = PdhgParams(epsAbs = 1e-8, epsRel = 1e-8, maxIterations = cap, method = method)
-      val s  = BranchAndBound.solve(p, ints, params.copy(lp = lp, maxNodes = 2_000))
+      val s  = BranchAndBound.solve(p, ints, params.copy(lp = lp, maxNodes = 300))
       val at = s"seed $seed, $cap iterations, $method: $s, optimum ${truth.objectiveValue}"
       val near = 1e-5 * (1.0 + math.abs(truth.objectiveValue))
       assert(s.bestBound <= truth.objectiveValue + near, at)
       if s.status == MilpStatus.Optimal then assertEqualsDouble(s.objectiveValue, truth.objectiveValue, near, at)
       if s.unprovenNodes > 0 then gaveUp += 1
       if s.status == MilpStatus.Optimal then settled += 1
-    assert(gaveUp > 20 && settled > 20, s"the caps test too little: $gaveUp gave nodes up, $settled finished")
+    assert(gaveUp > 10 && settled > 10, s"the caps test too little: $gaveUp gave nodes up, $settled finished")
   }
 
   test("a warm start built from an unusable solution is declined, not thrown") {

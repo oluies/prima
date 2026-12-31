@@ -601,17 +601,21 @@ The cost is exploring some nodes an exact solver would have cut.
 
 **A non-conclusive relaxation is not a bound at all.** If a node's LP hits its
 iteration limit, pruning on its objective is unsound and so is declaring its
-solution integral. Such a node is branched rather than pruned, and counted in
-`MilpSolution.unprovenNodes`; an incumbent found while any exist is reported
-`Feasible`, never `Optimal`, because optimality was not proven.
+solution integral. Such a node is branched rather than pruned, under the bound it
+inherited, and its children can settle it. One whose point is integral has nothing
+to branch on and is given up. Its inherited bound then goes into `bestBound`, and
+unless that already rules the node out it counts in `MilpSolution.unprovenNodes`
+and the answer is `Feasible`, never `Optimal`. Until oluies/prima#104 `bestBound`
+left such nodes out: on a capacity expansion model a search gave up the node with
+the optimum and reported a worse answer with its gap closed.
 
 The margin has to apply at *both* pruning points. The pre-solve skip — where a
 node is discarded on its parent's bound without being solved — originally used an
 exact comparison, so it bypassed the entire argument above and could drop the
 subtree holding the optimum while the answer stayed labelled `Optimal`. Each node
 now carries its parent's bound with the margin already subtracted, and a node
-descended from an inconclusive relaxation carries `-infinity`, since such an
-objective is not a bound at all.
+descended from an inconclusive relaxation carries what that one inherited, since
+such an objective is not a bound at all.
 
 The reported objective is `c'x` at the **returned** point, not the relaxation's
 value at the fractional iterate it was snapped from. Those differ by up to
@@ -620,9 +624,12 @@ unit-commitment-scale coefficients is far more than the gap the result claims to
 have closed — so reporting the wrong one would make every downstream comparison
 measure the snapping rather than the search.
 
-The search is depth-first on the most fractional variable. Depth-first because it
-reaches an incumbent early — which is what makes pruning possible at all — and
-because a child differs from its parent in exactly one bound, so the parent's
+The search branches on the most fractional variable. It dives until there is an
+incumbent, taking the child the relaxation's value is nearer to, because an
+incumbent is what makes pruning possible at all; then it takes the open node with
+the lowest bound. It was depth-first throughout, rounding down first: 1,975 nodes
+where this takes 445 on the model of oluies/prima#104. A child is started from its
+parent's solution either way, because a child differs from its parent in exactly one bound, so the parent's
 iterate warm-starts it well. That warm-start property is the reason a first-order
 method is attractive inside branch-and-bound in the first place, and it is
 asserted to leave the answer unchanged rather than assumed to, given how far a
@@ -4336,11 +4343,8 @@ feature being wrong, and this one survived only because nothing re-reads a list 
 things that are absent.
 
 What is actually missing is everything that makes a tree *fast*: no cutting
-planes, no pseudocost or strong branching, no best-first search, no node
-presolve. The search is depth-first — chosen so a child warm-starts from its
-parent, which is the whole reason a first-order method is attractive inside
-branch-and-bound — branching on the most fractional variable, which is a separate
-choice with a separate reason: a variable at 0.5 splits the feasible set in two
+planes, no pseudocost or strong branching, no node presolve. It branches on the
+most fractional variable for this reason: a variable at 0.5 splits the feasible set in two
 where one at 0.999 makes a child almost identical to its parent. On top of that
 the pruning margin — necessary, see above, because the bound is inexact —
 deliberately explores nodes an exact solver would cut.

@@ -13,5 +13,5 @@
   "values": [-31.0,-27.0,-12.0,-34.0,-22.0,-19.0,-8.0,-16.0,-11.0,-24.0,-29.0,-9.0,-14.0,-20.0,-23.0,-13.0],
   "integers": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],
   "params": {"eps_abs": 1.0E-9, "eps_rel": 1.0E-9, "max_iterations": 100000, "integrality_tolerance": 1.0E-6, "gap_abs": 1.0E-6, "gap_rel": 1.0E-6, "pruning_safety_factor": 10.0, "max_nodes": 100000, "warm_start": true},
-  "scala": {"status": "Optimal", "objective": -271.0, "best_bound": -271.0, "nodes": 305, "unproven": 0, "primal": [0.0,0.0,1.0,0.0,1.0,1.0,0.0,1.0,0.0,1.0,0.0,0.0,1.0,0.0,0.0,1.0]}
+  "scala": {"status": "Optimal", "objective": -271.0, "best_bound": -271.0, "nodes": 153, "unproven": 0, "primal": [0.0,0.0,1.0,0.0,1.0,1.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0,1.0,0.0,1.0]}
 }

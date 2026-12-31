@@ -37,18 +37,21 @@ final case class MilpSolution(
       */
     primal: IArray[Double],
     objectiveValue: Double,
-    /** The best proven bound over all unexplored nodes. Equals
-      * [[objectiveValue]] to within the gap tolerance when [[status]] is
-      * `Optimal`.
+    /** The best proven bound: no integer solution has an objective below it, to
+      * within the tolerances of the relaxations. It covers the nodes not explored
+      * and those given up, see [[unprovenNodes]]. Equals [[objectiveValue]] to
+      * within the gap tolerance when [[status]] is `Optimal`.
       */
     bestBound: Double,
     nodesExplored: Int,
-    /** Relaxations that ended without a conclusive status.
+    /** Nodes given up without a proof that they hold nothing better than
+      * [[primal]].
       *
-      * Non-zero means the search pruned or branched on at least one bound it
-      * could not prove, so `Optimal` would be overstating the result — the
-      * status is downgraded when this happens, and the count is reported rather
-      * than folded away.
+      * A node whose relaxation ends without a conclusive status is branched, and
+      * its children can settle it. Where there is nothing to branch on it is given
+      * up: its point is integral but not verified. It is counted unless its
+      * parent's bound already rules it out. Non-zero means `Optimal` would be
+      * overstating the result, so the status is downgraded.
       */
     unprovenNodes: Int,
     solveTimeMillis: Long,
@@ -140,20 +143,30 @@ final case class BnbParams(
   * '''A non-conclusive relaxation cannot be trusted either way.''' If a node's
   * LP hits its iteration limit, its objective is not a bound at all: pruning on
   * it is unsound, and so is declaring its solution integral. Such a node is
-  * branched rather than pruned, and counted. Any incumbent found while such
-  * nodes exist is reported as `Feasible` rather than `Optimal`, because
-  * optimality was not proven — see [[MilpSolution.unprovenNodes]].
+  * branched rather than pruned, under the bound it inherited. One that has
+  * nothing left to branch on is given up, its bound goes into the answer's, and
+  * an answer it could still improve on is `Feasible` rather than `Optimal` — see
+  * [[MilpSolution.unprovenNodes]].
   *
   * ==Search==
   *
-  * Depth-first, branching on the most fractional integer variable. Depth-first
-  * because it finds an incumbent early — which is what makes pruning possible at
-  * all — and because a child differs from its parent by one bound, so the
-  * parent's solution warm-starts it well. Every open node carries the bound of
-  * the parent that spawned it, so a valid global bound is available at all times
-  * without a priority queue.
+  * Branching on the most fractional integer variable. Until there is an incumbent
+  * the search dives, taking the child on the side the relaxation's value is nearer
+  * to: an incumbent is what makes pruning possible at all. From then on it takes
+  * the open node with the lowest bound, which is where a better answer can be and
+  * which has to be explored anyway before the search can end. Always rounding
+  * down, and depth-first throughout, took four times the nodes on a capacity
+  * expansion model and up to twice on random ones (oluies/prima#104).
+  *
+  * An open node holds its box and its parent's solution, so this could keep far
+  * more in memory than diving does. Past `OpenEntries` numbers it dives again.
   */
 object BranchAndBound:
+
+  /** How many numbers the open nodes may hold, at a node's rows and columns each, while the search
+    * still picks among them: a few hundred megabytes.
+    */
+  private val OpenEntries = 10_000_000L
 
   /** Solve `problem` with the given columns constrained to integers.
     *
@@ -273,29 +286,35 @@ object BranchAndBound:
         warm: Option[Pdhg.WarmStart],
     )
 
-    val stack = mutable.Stack[Node]()
-    stack.push(Node(problem.variableLower, problem.variableUpper, Double.NegativeInfinity, None))
+    // Appended to and, in a dive, taken from the end.
+    val open = mutable.ArrayBuffer[Node]()
+    open.append(Node(problem.variableLower, problem.variableUpper, Double.NegativeInfinity, None))
 
     var incumbent: IArray[Double] = IArray.empty
     var incumbentValue            = Double.PositiveInfinity
     var nodes                     = 0
-    var unproven                  = 0
+    // The bounds of the nodes given up.
+    val abandoned     = mutable.ArrayBuffer[Double]()
     var rootUnbounded             = false
 
-    // The best any unexplored subtree could still deliver, using the same
-    // margin-corrected bounds the pruning test uses. A node whose parent was
-    // inconclusive contributes `-infinity`, which is the honest statement that
-    // nothing is known about that subtree — and it correctly prevents `Optimal`
-    // being concluded from a gap that was never established.
-    def openBound: Double =
-      if stack.isEmpty then incumbentValue
-      else math.min(incumbentValue, stack.map(_.safeBound).min)
+    // Which open node is next: the last in a dive, else the one with the lowest
+    // bound, the latest of equals.
+    def next: Int =
+      val last = open.size - 1
+      if incumbent.isEmpty || open.size.toLong * (problem.numVariables + problem.numConstraints) > OpenEntries then last
+      else
+        var best = last
+        var i    = last - 1
+        while i >= 0 do
+          if open(i).safeBound < open(best).safeBound then best = i
+          i -= 1
+        best
 
     def outOfTime: Boolean =
       params.timeLimitMillis.exists(System.currentTimeMillis() - started > _)
 
-    while stack.nonEmpty && nodes < params.maxNodes && !outOfTime do
-      val node = stack.pop()
+    while open.nonEmpty && nodes < params.maxNodes && !outOfTime do
+      val node = open.remove(next)
 
       // Prune before solving, against the *margin-corrected* parent bound.
       //
@@ -340,14 +359,12 @@ object BranchAndBound:
             // mathematics and this is a numerical method: PDHG declares dual
             // infeasibility on a Farkas certificate that passed a tolerance
             // test, so a spurious one deeper in the tree would silently drop a
-            // subtree that might hold the optimum. Counted, so the status is
-            // downgraded rather than the loss going unrecorded.
-            if nodes == 1 then rootUnbounded = true else unproven += 1
+            // subtree that might hold the optimum. Recorded, so the bound and
+            // the status say what may have been lost.
+            if nodes == 1 then rootUnbounded = true else abandoned.append(node.safeBound)
 
           case status =>
             val conclusive = status.isConclusive
-            if !conclusive then unproven += 1
-
             val bound = relaxation.objectiveValue
 
             // The margin that makes pruning sound on an inexact bound. Scaled by
@@ -357,11 +374,10 @@ object BranchAndBound:
               params.pruningSafetyFactor *
                 math.max(math.abs(relaxation.kkt.absoluteGap), params.lp.epsAbs)
 
-            // What children may prune against: the bound less its margin, or
-            // nothing at all if this relaxation was not conclusive.
-            // -infinity means "nothing is known about this subtree", which is
-            // the only safe reading of a bound that is absent or not a number.
-            val safe = safeBoundOf(conclusive, bound, slack)
+            // What children may prune against: the bound less its margin, or what
+            // this node was given if that says more, as it does where this
+            // relaxation was not conclusive. A child's box is inside both.
+            val safe = math.max(node.safeBound, safeBoundOf(conclusive, bound, slack))
 
             val prunable = conclusive && incumbent.nonEmpty && safe >= incumbentValue
 
@@ -392,8 +408,8 @@ object BranchAndBound:
                   // Integral but the relaxation never converged, so neither its
                   // objective nor its feasibility is established. Recording it
                   // as an incumbent would put an unverified point into the
-                  // answer, so it is left alone and already counted as unproven.
-                  ()
+                  // answer, so the node is given up.
+                  abandoned.append(safe)
 
                 case Some(j) =>
                   val value = relaxation.primal(j)
@@ -414,23 +430,33 @@ object BranchAndBound:
                     if params.warmStart then scala.util.Try(Pdhg.WarmStart(relaxation)).toOption
                     else None
 
-                  // Pushed ceiling-first so the floor branch is explored first,
-                  // which on a minimisation with mostly-zero binaries reaches a
-                  // feasible incumbent sooner.
-                  if ceil <= node.upper(j) then
-                    stack.push(Node(raise(node.lower, j, ceil), node.upper, safe, warm))
-                  if floor >= node.lower(j) then
-                    stack.push(Node(node.lower, lowerTo(node.upper, j, floor), safe, warm))
+                  // The side the value is nearer to goes last, where a dive takes it first.
+                  def below() =
+                    if floor >= node.lower(j) then
+                      open.append(Node(node.lower, lowerTo(node.upper, j, floor), safe, warm))
+                  def above() =
+                    if ceil <= node.upper(j) then
+                      open.append(Node(raise(node.lower, j, ceil), node.upper, safe, warm))
+                  if value - floor > 0.5 then
+                    below()
+                    above()
+                  else
+                    above()
+                    below()
 
     val elapsed = System.currentTimeMillis() - started
-    val bound   = if stack.isEmpty then incumbentValue else openBound
+    // The best a subtree not explored, or given up, could still deliver, by the
+    // same margin-corrected bounds the pruning test uses. One about which nothing is
+    // known contributes `-infinity`.
+    val bound    = (open.iterator.map(_.safeBound) ++ abandoned).foldLeft(incumbentValue)(math.min)
+    val unproven = abandoned.count(!skipsBeforeSolving(_, incumbentValue, incumbent.nonEmpty))
 
     val status =
       if rootUnbounded then MilpStatus.Unbounded
-      else if incumbent.isEmpty && stack.isEmpty && unproven == 0 then MilpStatus.Infeasible
+      else if incumbent.isEmpty && open.isEmpty && unproven == 0 then MilpStatus.Infeasible
       else if incumbent.isEmpty then MilpStatus.NoSolutionFound
       else if unproven > 0 then MilpStatus.Feasible
-      else if stack.isEmpty then MilpStatus.Optimal
+      else if open.isEmpty then MilpStatus.Optimal
       else if closed(incumbentValue, bound, params) then MilpStatus.Optimal
       else MilpStatus.Feasible
 
@@ -438,7 +464,7 @@ object BranchAndBound:
       status = status,
       primal = incumbent,
       objectiveValue = incumbentValue,
-      bestBound = if incumbent.isEmpty then bound else math.min(bound, incumbentValue),
+      bestBound = bound,
       nodesExplored = nodes,
       unprovenNodes = unproven,
       solveTimeMillis = elapsed,

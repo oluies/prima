@@ -219,7 +219,47 @@ class BranchAndBoundSuite extends munit.FunSuite:
 
     assertNotEquals(milp.status, MilpStatus.Optimal, s"$milp")
     assert(milp.unprovenNodes > 0, s"unproven nodes were not counted: $milp")
+    assertEquals(milp.bestBound, Double.NegativeInfinity, s"a bound out of nothing: $milp")
     assert(!milp.status.isConclusive, s"$milp")
+  }
+
+  /** min c x over eight integers in [0, 50] and four continuous columns, with five covering rows. */
+  private def covering(seed: Int): LpProblem =
+    val r = scala.util.Random(seed)
+    val b = LpProblem.builder(12)
+    (0 until 12).foreach { j =>
+      b.objectiveCoefficient(j, 3.0 + r.nextInt(38))
+      b.bounds(j, 0.0, if j < 8 then 50.0 else Double.PositiveInfinity)
+    }
+    (0 until 5).foreach { _ =>
+      val row = (0 until 12).filter(_ => r.nextDouble() < 0.6).map(_ -> (1.0 + r.nextInt(9)))
+      b.greaterThan(if row.isEmpty then Seq(0 -> 1.0) else row, 40.0 + r.nextInt(260))
+    }
+    b.build()._1
+
+  test("no node given up is left out of the bound, and none that its children settled counts") {
+    // Relaxations too short of iterations for many nodes, but not for all. Whatever comes back
+    // has to be true of the optimum a search with enough of them finds. The bound used to be the
+    // incumbent once every node was gone, given up or not (#104).
+    var gaveUp, settled = 0
+    for
+      seed   <- 1 to 40
+      cap    <- Seq(150, 300, 600)
+      method <- PdhgMethod.values
+    do
+      val p     = covering(seed)
+      val ints  = (0 until 8).toSet
+      val truth = BranchAndBound.solve(p, ints, params)
+      assertEquals(truth.status, MilpStatus.Optimal, s"seed $seed")
+      val lp = PdhgParams(epsAbs = 1e-8, epsRel = 1e-8, maxIterations = cap, method = method)
+      val s  = BranchAndBound.solve(p, ints, params.copy(lp = lp, maxNodes = 2_000))
+      val at = s"seed $seed, $cap iterations, $method: $s, optimum ${truth.objectiveValue}"
+      val near = 1e-5 * (1.0 + math.abs(truth.objectiveValue))
+      assert(s.bestBound <= truth.objectiveValue + near, at)
+      if s.status == MilpStatus.Optimal then assertEqualsDouble(s.objectiveValue, truth.objectiveValue, near, at)
+      if s.unprovenNodes > 0 then gaveUp += 1
+      if s.status == MilpStatus.Optimal then settled += 1
+    assert(gaveUp > 20 && settled > 20, s"the caps test too little: $gaveUp gave nodes up, $settled finished")
   }
 
   test("a warm start built from an unusable solution is declined, not thrown") {
@@ -332,11 +372,11 @@ class BranchAndBoundSuite extends munit.FunSuite:
     // Before the budget reached the relaxation, this ran the root LP to
     // `Optimal` inside a budget already spent, took its integral iterate as the
     // incumbent and reported success with nothing unproven. Now the relaxation
-    // comes back `TimeLimit`, which is not conclusive: the node is counted
-    // unproven, its objective prunes nothing, and its iterate cannot become the
-    // incumbent.
+    // comes back `TimeLimit`, which is not conclusive: its objective is no bound,
+    // where a relaxation that finished would have left a finite one, and its
+    // iterate cannot become the incumbent.
     assert(limited.nodesExplored >= 1, s"no node was attempted in ${budget}ms: $limited")
-    assert(limited.unprovenNodes >= 1,
+    assert(limited.bestBound == Double.NegativeInfinity && limited.primal.isEmpty,
       s"a relaxation ran to completion inside a ${budget}ms budget: $limited")
     assertNotEquals(limited.status, MilpStatus.Optimal, s"$limited")
     assert(limited.solveTimeMillis < relaxMs / 2,

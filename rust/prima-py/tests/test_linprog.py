@@ -3,7 +3,7 @@
 import json
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -305,6 +305,34 @@ def test_highs_solves_a_milp():
     np.testing.assert_allclose(theirs.x, ours.x, atol=1e-6)
     assert theirs.best_bound == pytest.approx(ours.fun)
     assert theirs.nodes is not None
+
+
+def test_highs_is_right_where_an_integer_column_has_a_fractional_bound():
+    # SciPy 1.18's HiGHS answers -90 when it is given these bounds as they are.
+    res = linprog(
+        [-4, 8, 20],
+        A_ub=[[8, 0, 0], [-1, -1, 4], [5, -4, 8], [7, -2, 0], [7, 1, 0]],
+        b_ub=[56, 21, 91, 53, 49],
+        bounds=[(0, 25.7), (-2.5, 22.5), (-2.5, 23.2)],
+        integrality=[1, 1, 0],
+        method="highs",
+    )
+    assert res.status == "Optimal"
+    assert res.fun == pytest.approx(-94)
+    np.testing.assert_allclose(res.x, [7, -2, -2.5], atol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["prima", "highs"])
+def test_the_whole_numbers_in_a_fractional_box(method: Literal["prima", "highs"]):
+    def least(lo, hi, cost=1):
+        return linprog([cost], bounds=(lo, hi), integrality=1, method=method)
+
+    assert least(0.5, 2.5).fun == pytest.approx(1)
+    assert least(0.5, 2.5, cost=-1).fun == pytest.approx(-2)
+    assert least(-2.5, None).fun == pytest.approx(-2)
+    # Whole but for rounding, and none at all.
+    assert least(2 + 1e-9, 5).fun == pytest.approx(2)
+    assert least(0.2, 0.8).status == "Infeasible"
 
 
 def test_highs_reports_the_limit_it_reached():

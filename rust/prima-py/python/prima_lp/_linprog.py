@@ -110,6 +110,8 @@ def _bounds(bounds: Bound | Sequence[Bound] | None, n: int) -> tuple[np.ndarray,
 
 #: HiGHS takes no smaller feasibility tolerance.
 _HIGHS_MIN_TOL = 1e-10
+#: HiGHS's ``mip_feasibility_tolerance``: how far from a whole number an integer column may be.
+_HIGHS_INTEGRALITY = 1e-6
 
 #: HiGHS takes a coefficient this small or smaller for zero, and cannot be told not to.
 _HIGHS_DROPPED = 1e-12
@@ -215,6 +217,12 @@ def _highs_milp(
     integers: np.ndarray,
     options: dict[str, Any],
 ) -> Result:
+    # HiGHS 1.12, which SciPy 1.18 has, can return a wrong optimum where presolve meets a fractional
+    # bound on an integer column. The whole numbers inside are the same problem. A bound that is
+    # whole to HiGHS's own tolerance stays that number, and a box left empty is infeasible.
+    lower = np.where(integers, np.ceil(lower - _HIGHS_INTEGRALITY), lower)
+    upper = np.where(integers, np.floor(upper + _HIGHS_INTEGRALITY), upper)
+
     def solve(o: dict[str, Any]) -> Any:
         return scipy.optimize.milp(
             cost,

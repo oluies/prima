@@ -1,5 +1,6 @@
 package io.github.oluies.prima.playground
 
+import io.github.oluies.prima.PdhgMethod
 import com.raquo.laminar.api.L
 import com.raquo.laminar.api.L.{*, given}
 import com.raquo.laminar.api.L.svg as S
@@ -81,6 +82,19 @@ object App:
         ),
         fieldSet(
           legend("Solver"),
+          label(
+            span("Method (Halpern is newer: fewer iterations on most large models, often more on small ones)"),
+            select(
+              PdhgMethod.values.toSeq.map { m =>
+                option(
+                  value := m.toString,
+                  Settings.nameOf(m).capitalize + (if m == PdhgMethod.Average then ", the default" else ""),
+                )
+              },
+              value <-- settings.signal.map(_.method.toString),
+              onChange.mapToValue --> (v => settings.update(_.copy(method = PdhgMethod.valueOf(v)))),
+            ),
+          ),
           label(
             span("Tolerance (absolute and relative)"),
             select(
@@ -178,7 +192,7 @@ object App:
           cls := "facts",
           ("variables" -> o.instance.problem.numVariables.toString) +:
             ("constraints" -> o.instance.rowNames.size.toString) +:
-            o.facts flatMap { case (k, v) => Seq(dt(k), dd(v)) },
+            o.facts map { case (k, v) => div(dt(k), dd(v)) },
         ),
         highsCheck(o, settings),
       ),

@@ -7,6 +7,7 @@ import io.github.oluies.prima.{
   LpSolution,
   MilpSolution,
   Pdhg,
+  PdhgMethod,
   PdhgParams,
   Presolve,
   RowExpansion,
@@ -28,6 +29,8 @@ final case class Settings(
       * iteration where it converged, at the price of more checks.
       */
     evaluationFrequency: Int = 8,
+    /** For an LP, and for every node of a branch-and-bound. */
+    method: PdhgMethod = PdhgMethod.Average,
 ):
   def lp: PdhgParams =
     PdhgParams(
@@ -36,7 +39,14 @@ final case class Settings(
       maxIterations = maxIterations,
       timeLimitMillis = Some(timeLimitMillis),
       evaluationFrequency = evaluationFrequency,
+      method = method,
     )
+
+object Settings:
+  /** What the page calls a method. */
+  def nameOf(method: PdhgMethod): String = method match
+    case PdhgMethod.Average => "averaging"
+    case PdhgMethod.Halpern => "Halpern"
 
 /** The KKT error after a given number of iterations. */
 final case class TracePoint(
@@ -180,6 +190,7 @@ object Run:
       point = Option.when(s.status != SolveStatus.PrimalInfeasible)(s.primal),
       relaxation = None,
       facts = Seq(
+        "method"            -> Settings.nameOf(settings.method),
         "iterations"        -> s.iterations.toString,
         "restarts"          -> s.restarts.toString,
         "primal residual"   -> sci(s.kkt.primalResidualNorm),
@@ -213,6 +224,7 @@ object Run:
       point = Option.when(found)(m.primal),
       relaxation = Option.when(relaxed.status == SolveStatus.Optimal)(relaxed.primal),
       facts = Seq(
+        "method"             -> Settings.nameOf(settings.method),
         "nodes explored"     -> m.nodesExplored.toString,
         "unproven nodes"     -> m.unprovenNodes.toString,
         "best bound"         -> num(m.bestBound),

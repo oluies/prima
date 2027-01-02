@@ -1,5 +1,7 @@
 package io.github.oluies.prima.playground
 
+import io.github.oluies.prima.PdhgMethod
+
 class PlaygroundSuite extends munit.FunSuite:
 
   private val settings = Settings()
@@ -76,6 +78,19 @@ class PlaygroundSuite extends munit.FunSuite:
     assertClose(o.objective.get, -125.0)
     assertEquals(o.variables.filter(_.value > 0.5).map(_.name), IndexedSeq("I2", "I4", "I5"))
     assert(o.variables.forall(v => v.integer && v.lower == 0.0 && v.upper == 1.0))
+  }
+
+  test("the Halpern method gives every example the same verdict and objective, by its own path") {
+    val halpern = settings.copy(method = PdhgMethod.Halpern)
+    val pairs   = Examples.all.map(e => (e.id, run(e), run(e, halpern)))
+    pairs.foreach { (id, a, h) =>
+      assertEquals(h.status, a.status, id)
+      assertEquals(h.objective.isDefined, a.objective.isDefined, id)
+      a.objective.zip(h.objective).foreach((x, y) => assertClose(y, x, 1e-4 * (1.0 + math.abs(x))))
+      assertEquals(h.facts.toMap.get("method"), Some("Halpern"), id)
+      if !h.milp && h.conclusive then assertEquals(h.trace.last.iterations.toString, h.facts.toMap.apply("iterations"), id)
+    }
+    assert(pairs.exists((_, a, h) => a.facts.toMap.get("iterations") != h.facts.toMap.get("iterations")), "no example tells them apart")
   }
 
   test("infeasibility and unboundedness are proven, not timed out") {
